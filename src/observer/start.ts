@@ -508,9 +508,11 @@ async function launch(o: StartOptions, s: ObserverSettings, feed: Feed): Promise
       s.lastMatch = matchId; saveSettings(o.settingsPath, s);
       // The client already shows the match (someone spectated it), so no playcast. Joined through a lobby, it watches
       // from a spectator slot; loaded another way, it's taken to be the broadcast. The Watch tab's log line names the
-      // broadcast itself, so the spectator reads that one and needs no deadlock-api lookup.
+      // broadcast itself, so the spectator reads that one and needs no deadlock-api lookup. Refused by the match server
+      // (-insecure), the client is in the hideout: the spectator loads the broadcast, once the roster check passes.
+      if (kind === 'refused') return o.spectate(options({ matchId }, true, 'broadcast', signal));
       return o.spectate(options({ matchId, broadcastUrl: broadcastUrl ?? undefined }, false, kind === 'formed' ? 'lobby' : 'broadcast', signal));
-    }, thisPc.ids.length > 0 || thisPc.names.length > 0);
+    }, thisPc.ids.length > 0 || thisPc.names.length > 0, { canPlaycast: !dry });
   }
   await o.spectate(options(m!, !dry && s.watch === 'playcast', s.watch === 'lobby' ? 'lobby' : 'broadcast', o.signal));
   return 0;
@@ -523,15 +525,18 @@ const hhmmss = () => new Date().toTimeString().slice(0, 8);
  * The log can't tell a lobby's spectator from its players (both get `OnMatchFormed`), so for such a match it starts only
  * when `rosterCheck` (this PC's Steam accounts are known): the spectator then does nothing until the match roster shows
  * none of them plays, and stops if one does. It also stops when deadlock.exe exits: a crash logs no shutdown, so the log
- * alone would still show the match. Returns at Ctrl+C or :quit. `o` sets how often the log (`logMs`) and the process list
- * (`processMs`) are read during a run.
+ * alone would still show the match. When the match server refuses the client for `-insecure` (gamelog.ts), it starts the
+ * spectator to load the match's broadcast instead (`canPlaycast`: the console answers), behind the same roster check: the
+ * spectator opens the console, and so sends `playcast`, only once the roster shows this PC doesn't play. Returns at Ctrl+C
+ * or :quit. `o` sets how often the log (`logMs`) and the process list (`processMs`) are read during a run.
  */
 export async function followClient(
   game: GameWatch, d: StartDeps, signal: AbortSignal | undefined,
-  run: (matchId: string, signal: AbortSignal, kind: 'formed' | 'watching', broadcastUrl: string | null) => Promise<Partial<SpectateResult> | void>,
+  run: (matchId: string, signal: AbortSignal, kind: 'formed' | 'watching' | 'refused', broadcastUrl: string | null) => Promise<Partial<SpectateResult> | void>,
   rosterCheck: boolean,
-  o: { logMs?: number; processMs?: number } = {},
+  o: { logMs?: number; processMs?: number; canPlaycast?: boolean } = {},
 ): Promise<number> {
+  const canPlaycast = o.canPlaycast ?? true;
   d.log('Following the client on this PC: spectate a match in Deadlock and the spectator starts; it stops when the client');
   d.log('leaves the match or Deadlock closes. Ctrl+C quits.');
   let said = ''; let done: string | null = null; let polls = 0; let running: boolean | null = null;
@@ -543,20 +548,29 @@ export async function followClient(
     const key = JSON.stringify(sit);
     if (key !== said) {
       said = key; d.log(`${hhmmss()}  ${describeSituation(sit)}`);
-      if (sit.kind === 'formed' && sit.matchId && sit.matchId !== done && !rosterCheck) {
+      if ((sit.kind === 'formed' || sit.kind === 'refused') && sit.matchId && sit.matchId !== done && !rosterCheck) {
         d.log('          This PC\'s Steam accounts weren\'t found, so nothing could check that it doesn\'t play this match: not starting.');
+      } else if (sit.kind === 'refused' && sit.matchId && !canPlaycast) {
+        d.log('          Without the console I can\'t load it: watch the match from the Watch tab and I\'ll pick it up.');
       }
     }
     if (!('matchId' in sit) || sit.matchId !== done) done = null;
-    if ((sit.kind === 'watching' || (sit.kind === 'formed' && rosterCheck)) && sit.matchId && sit.matchId !== done) {
+    const startable = sit.kind === 'watching' || ((sit.kind === 'formed' || (sit.kind === 'refused' && canPlaycast)) && rosterCheck);
+    if (startable && sit.matchId && sit.matchId !== done) {
       const matchId: string = sit.matchId;
+      const kind = sit.kind;
+      // A refused run starts in the hideout and goes on while the client rejoins the match, loads its broadcast or
+      // waits; any other run, while the client is in its match.
+      const stays = (g: ClientState) => (kind === 'refused'
+        ? g.matchId === matchId || (g.matchId === null && (g.inMatch || g.refused?.matchId === matchId))
+        : g.inMatch && g.matchId === matchId && !(g.formed && !rosterCheck));
       const ac = new AbortController();
       const outer = () => ac.abort();
       signal?.addEventListener('abort', outer, { once: true });
       let left: 'match' | 'closed' | null = null;
       const leave = (why: 'match' | 'closed') => { left ??= why; ac.abort(); };
       const watcher = setInterval(() => {
-        void game.poll().then((g) => { if (!g.inMatch || g.matchId !== matchId || (g.formed && !rosterCheck)) leave('match'); });
+        void game.poll().then((g) => { if (!stays(g)) leave('match'); });
       }, o.logMs ?? 1000);
       let asking = false;
       const processes = setInterval(() => {
@@ -564,10 +578,11 @@ export async function followClient(
         asking = true;
         void d.gameRunning().then((r) => { if (r === false) leave('closed'); }, () => {}).finally(() => { asking = false; });
       }, o.processMs ?? 5000);
-      d.log(`${hhmmss()}  Starting the spectator for match ${matchId}.${sit.kind === 'formed' ? ' It checks the match roster first and does nothing unless it shows this PC isn\'t playing.' : ''}\n`);
+      d.log(`${hhmmss()}  Starting the spectator for match ${matchId}.${kind === 'formed' ? ' It checks the match roster first and does nothing unless it shows this PC isn\'t playing.'
+        : kind === 'refused' ? ' It checks the match roster first, then loads the broadcast in the client (playcast).' : ''}\n`);
       let r: Partial<SpectateResult> | void;
       const url = sit.kind === 'watching' ? sit.broadcastUrl : null;
-      try { r = await run(matchId, ac.signal, sit.kind, url); } finally { clearInterval(watcher); clearInterval(processes); signal?.removeEventListener('abort', outer); }
+      try { r = await run(matchId, ac.signal, kind, url); } finally { clearInterval(watcher); clearInterval(processes); signal?.removeEventListener('abort', outer); }
       const by = r?.stoppedBy ?? 'stream';
       if (signal?.aborted || by === 'operator') return 0;
       if (left === 'closed') {

@@ -89,7 +89,20 @@ export interface PlanConfig {
   medianShotSec: number;
   shotSigma: number;
   rhythmWeight: number;
+  /**
+   * Each cut costs this. With `minShotSec` 5, `medianShotSec` 10 and `pingPongCost` 4 (raised from 3, 7.5, 1 and 2 after a
+   * live run looked choppy, December 2026) five recordings get 5.1 cuts a minute instead of 6.7 and 2 shots under 4 s
+   * instead of 55, for 6 fewer of 230 kills in the shot.
+   */
   cutCost: number;
+  /**
+   * Each second of play a shot runs past `longShotSec` costs `longShotCost` (a game pause doesn't count). The rhythm cost
+   * barely grows past the median (a shot already long costs about the same to end now or later), so without this a hero
+   * worth a little more than the rest kept the camera for up to 47 s of play on three replays (December 2026); the director
+   * rotates such a shot after 6–12 s.
+   */
+  longShotSec: number;
+  longShotCost: number;
   /** Fight members other than their side's focus are worth this share of the side's score. */
   memberShare: number;
   /** A kill on camera: the full reward with `leadInSec` of lead-in or more, less with less. */
@@ -147,14 +160,25 @@ export interface CameraConfig {
     minHeroes: number;
     /** …or into a fight at an objective under attack with at least this many. */
     objectiveMinHeroes: number;
-    /** How far back from the fight's centre and how high above it, game units: from the minimum for a tight fight to the maximum for a wide one. */
-    backMin: number;
-    backMax: number;
-    upMin: number;
-    upMax: number;
+    /**
+     * The camera's distance from the fight's centre, game units: `distMin` plus `distPerSpread` × the fight's spread (its
+     * farthest hero from the centre), at most `distMax`. The first live run's 1000–1900 was too far out.
+     */
+    distMin: number;
+    distMax: number;
+    distPerSpread: number;
+    /** How steeply it looks down (degrees; Source pitch, positive down): steep, so buildings beside a street don't block it. */
+    pitch: number;
     /** The overview lasts at most this long (seconds), then the camera returns to the director's hero. */
     maxSec: number;
-    /** The direction it looks (yaw, degrees) when the two sides' positions don't give one. */
+    /**
+     * No overview within this long (seconds) of the last one. The first live run opened 13 in 16 minutes, two 4 s apart;
+     * replayed with this and the planner's new pacing, that match opens 7 and five recordings 0.14–0.53 a minute.
+     */
+    cooldownSec: number;
+    /** With the lookahead planner, only a shot it plans to hold at least this long (seconds) opens with an overview. */
+    minPlannedSec: number;
+    /** The direction it looks (yaw, degrees) when the two sides' positions and the ground map don't give one. */
     defaultYaw: number;
   };
 }
@@ -211,16 +235,19 @@ export const DEFAULT_PROFILE: DirectorConfig = {
     otherSideShare: 0.9, sideSwapMinHoldSec: 4, sideSwapHysteresis: 0.15, followupBonus: 0.2, quietTeamPreference: 0.25,
   },
   plan: {
-    slotSec: 0.5, marginSec: 2.5, minLeadSec: 6, horizonSec: 30, minShotSec: 3, shortShotCost: 4,
-    medianShotSec: 7.5, shotSigma: 0.7, rhythmWeight: 1, cutCost: 1, memberShare: 0.85,
+    slotSec: 0.5, marginSec: 2.5, minLeadSec: 6, horizonSec: 30, minShotSec: 5, shortShotCost: 4,
+    medianShotSec: 10, shotSigma: 0.7, rhythmWeight: 1, cutCost: 2, longShotSec: 25, longShotCost: 1, memberShare: 0.85,
     killReward: 8, killSeenReward: 4, leadInSec: 3.5, fightKillShare: 0.8, aftermathSec: 2, aftermathShare: 0.25, deathValueShare: 0.25,
-    pingPongSec: 20, pingPongCost: 2, cutAwaySec: 1.5, cutAwayCost: 6, arriveDeathSec: 2, arriveDeathCost: 3, replanMargin: 1,
+    pingPongSec: 20, pingPongCost: 4, cutAwaySec: 1.5, cutAwayCost: 6, arriveDeathSec: 2, arriveDeathCost: 3, replanMargin: 1,
   },
-  // The report's start values (16 steps to close view; 800–1500 back, 600–1200 up); farSteps, the timing and the overview
-  // thresholds beyond 6 heroes are placeholders.
+  // 16 steps to close view is the report's start value. The overview's distance, pitch, cooldown and thresholds come from
+  // the first live run (too far out, too often, December 2026) and are still placeholders, as are farSteps and the timing.
   camera: {
     closeSteps: 16, farSteps: 8, afterCutMs: 0, reframeMinSec: 3, closeHeroes: [17],
-    overview: { minHeroes: 6, objectiveMinHeroes: 4, backMin: 800, backMax: 1500, upMin: 600, upMax: 1200, maxSec: 8, defaultYaw: 90 },
+    overview: {
+      minHeroes: 6, objectiveMinHeroes: 4, distMin: 600, distMax: 1100, distPerSpread: 0.6, pitch: 60, maxSec: 8,
+      cooldownSec: 60, minPlannedSec: 6, defaultYaw: 90,
+    },
   },
 };
 
@@ -232,8 +259,8 @@ const POSITIVE = [
   'engage.engageRadius', 'engage.fireRadius', 'engage.underFireRatio', 'engage.threatRadius', 'engage.supportRadius', 'engage.ttcMaxSec',
   'score.stakes.ultCastSec', 'score.stakes.pitLeadSec', 'score.stakes.cueSec', 'score.stakes.pushMinAdvantage', 'score.intensityScale', 'score.pressureEnemies', 'score.objectiveRadius', 'score.objectiveDamageScale', 'score.momentumWindowSec', 'score.momentumScale', 'score.overheadMinHeroes',
   'switching.targetShotSec', 'switching.ambientTargetShotSec', 'switching.teamHalfLifeSec',
-  'camera.closeSteps', 'camera.overview.minHeroes', 'camera.overview.objectiveMinHeroes', 'camera.overview.backMin', 'camera.overview.upMin', 'camera.overview.maxSec',
-  'plan.slotSec', 'plan.horizonSec', 'plan.minShotSec', 'plan.medianShotSec', 'plan.shotSigma', 'plan.leadInSec', 'switching.teamBalanceMin', 'switching.teamBalanceMax', 'switching.teamRunCapSec', 'switching.otherSideShare',
+  'camera.closeSteps', 'camera.overview.minHeroes', 'camera.overview.objectiveMinHeroes', 'camera.overview.distMin', 'camera.overview.maxSec',
+  'plan.slotSec', 'plan.horizonSec', 'plan.minShotSec', 'plan.medianShotSec', 'plan.longShotSec', 'plan.shotSigma', 'plan.leadInSec', 'switching.teamBalanceMin', 'switching.teamBalanceMax', 'switching.teamRunCapSec', 'switching.otherSideShare',
 ];
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -278,7 +305,7 @@ export function resolveProfile(overrides: unknown, base: DirectorConfig = DEFAUL
   for (const k of ['ultReady', 'pitAlive', 'cue'] as const) if (cfg.score.stakes[k] < 0 || cfg.score.stakes[k] > 1) throw new Error(`Profile: score.stakes.${k} must be between 0 and 1`);
   const pl = cfg.plan;
   for (const k of ['memberShare', 'fightKillShare', 'aftermathShare', 'deathValueShare'] as const) if (pl[k] < 0 || pl[k] > 1) throw new Error(`Profile: plan.${k} must be between 0 and 1`);
-  for (const k of ['marginSec', 'minLeadSec', 'shortShotCost', 'rhythmWeight', 'cutCost', 'killReward', 'killSeenReward', 'aftermathSec', 'pingPongSec', 'pingPongCost', 'cutAwaySec', 'cutAwayCost', 'arriveDeathSec', 'arriveDeathCost', 'replanMargin'] as const) {
+  for (const k of ['marginSec', 'minLeadSec', 'shortShotCost', 'rhythmWeight', 'cutCost', 'longShotCost', 'killReward', 'killSeenReward', 'aftermathSec', 'pingPongSec', 'pingPongCost', 'cutAwaySec', 'cutAwayCost', 'arriveDeathSec', 'arriveDeathCost', 'replanMargin'] as const) {
     if (pl[k] < 0) throw new Error(`Profile: plan.${k} must not be negative`);
   }
   if (pl.minLeadSec <= pl.marginSec) throw new Error('Profile: plan.minLeadSec must be more than plan.marginSec');
@@ -287,7 +314,9 @@ export function resolveProfile(overrides: unknown, base: DirectorConfig = DEFAUL
   for (const k of ['afterCutMs', 'reframeMinSec'] as const) if (cam[k] < 0) throw new Error(`Profile: camera.${k} must not be negative`);
   if (!Array.isArray(cam.closeHeroes) || !cam.closeHeroes.every((h) => Number.isInteger(h) && h > 0)) throw new Error('Profile: camera.closeHeroes must be a list of hero IDs');
   const ov = cam.overview;
-  if (ov.backMax < ov.backMin || ov.upMax < ov.upMin) throw new Error('Profile: camera.overview backMax and upMax must be at least backMin and upMin');
+  if (ov.distMax < ov.distMin) throw new Error('Profile: camera.overview.distMax must be at least distMin');
+  if (!(ov.pitch > 0 && ov.pitch < 90)) throw new Error('Profile: camera.overview.pitch must be between 0 and 90 (degrees, looking down)');
+  for (const k of ['distPerSpread', 'cooldownSec', 'minPlannedSec'] as const) if (ov[k] < 0) throw new Error(`Profile: camera.overview.${k} must not be negative`);
   return cfg;
 }
 

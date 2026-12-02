@@ -13,6 +13,12 @@ import { StringDecoder } from 'node:string_decoder';
  * ticket nor a `[Client] Map:` line, only `[HostStateManager] Host activate: Playing Broadcast (<url>)` with the match ID
  * in the URL (`/tv/<match id>_<n>`); leaving it loads the hideout, whose map line ends it. No match ID means no automatic
  * start.
+ *
+ * A client started with `-insecure` (the console needs it) is refused by the match server, a lobby's spectator slot
+ * included (a real log, December 2026): `[Client] Disconnected from server: NETWORK_DISCONNECT_KICKED_INSECURECLIENT`,
+ * then the hideout. Deadlock rejoins at its next launch, and that rejoin logs no `match_id=` ticket, only the server's
+ * address (`CCitadelClientGCSystem::ConnectToAddress( =[A:1:…:port] )`), the one the first join logged. So the tracker
+ * remembers which address served which match, and a rejoin to a known address names its match.
  */
 
 export type GameLogEvent =
@@ -27,6 +33,10 @@ export type GameLogEvent =
   | { kind: 'broadcast'; url: string; matchId: string | null }
   /** The client switched to another host state (the hideout, a match server, the menu). */
   | { kind: 'host'; desc: string }
+  /** The client is connecting to a match server at this address (`A:1:…:port`). */
+  | { kind: 'connect'; server: string }
+  /** The match server refused this client because it runs with `-insecure`. */
+  | { kind: 'insecure-kick' }
   /** A console line about the network console (`-netconport`). */
   | { kind: 'netcon'; line: string }
   | { kind: 'shutdown' };
@@ -45,6 +55,9 @@ export function parseGameLogLine(raw: string): GameLogEvent | null {
   m = /Received Steam datagram ticket for server .*\bmatch_id=(\d{1,15})\b/.exec(line);
   if (m) return { kind: 'ticket', matchId: m[1]! };
   if (line.includes('CCitadel_PlayController::OnMatchFormed')) return { kind: 'formed' };
+  m = /ConnectToAddress\(\s*=?\[([^\]\s]+)\]\s*\)/.exec(line);
+  if (m) return { kind: 'connect', server: m[1]! };
+  if (/^\[Client\] Disconnected from server: NETWORK_DISCONNECT_KICKED_INSECURECLIENT\b/.test(line)) return { kind: 'insecure-kick' };
   m = /^\[Client\] Map: "(.*)"$/.exec(line);
   if (m) return { kind: 'map', map: m[1]! };
   m = /^\[HostStateManager\] Host activate: (.*?)\s*$/.exec(line);
@@ -75,15 +88,24 @@ export interface ClientState {
   broadcastUrl: string | null;
   /** The last console line about the network console, this session. */
   netcon: string | null;
+  /** The address of the match server the client is joining (`connect`), until it leaves for the hideout. */
+  server: string | null;
+  /**
+   * The match server refused this client for running with `-insecure`; `matchId` is that match, null when the log didn't
+   * say. Kept in the hideout, until the client loads a match or a broadcast, or the game restarts.
+   */
+  refused: { matchId: string | null } | null;
 }
 
 const fresh = (sessions: number, args: string | null): ClientState => ({
-  sessions, args, map: null, matchId: null, inMatch: false, formed: false, broadcastUrl: null, netcon: null,
+  sessions, args, map: null, matchId: null, inMatch: false, formed: false, broadcastUrl: null, netcon: null, server: null, refused: null,
 });
 
 export class ClientTracker {
   state: ClientState = fresh(0, null);
   private formedPending = false;
+  /** Match server address → the match it served, from joins that logged both. Kept across game sessions. */
+  private servers = new Map<string, string>();
 
   /** Feeds one log line; returns its event when it changed anything. */
   line(raw: string): GameLogEvent | null {
@@ -97,6 +119,20 @@ export class ClientTracker {
         break;
       case 'ticket':
         s.matchId = e.matchId; s.inMatch = false; s.formed = this.formedPending; this.formedPending = false; s.broadcastUrl = null;
+        if (s.server) this.servers.set(s.server, e.matchId);
+        if (s.refused && s.refused.matchId !== e.matchId) s.refused = null;
+        break;
+      case 'connect':
+        s.server = e.server;
+        if (s.matchId && !s.inMatch) this.servers.set(e.server, s.matchId);
+        else if (!s.inMatch) {
+          // A rejoin logs no ticket: the address names the match if an earlier join here logged both.
+          const known = this.servers.get(e.server);
+          if (known) { s.matchId = known; s.formed = this.formedPending; this.formedPending = false; s.broadcastUrl = null; }
+        }
+        break;
+      case 'insecure-kick':
+        s.refused = { matchId: s.matchId }; s.inMatch = false;
         break;
       case 'formed':
         // Logged after the ticket (both real logs); kept for the next ticket in case it ever comes first.
@@ -105,16 +141,16 @@ export class ClientTracker {
       case 'map':
         s.map = e.map;
         if (OUT_OF_MATCH.has(e.map)) {
-          s.inMatch = false; s.matchId = null; s.formed = false; s.broadcastUrl = null; this.formedPending = false;
+          s.inMatch = false; s.matchId = null; s.formed = false; s.broadcastUrl = null; s.server = null; this.formedPending = false;
         } else {
           // A real log (November 2026) had OnMatchFormed and the match map with no `match_id=` ticket line between them.
-          s.inMatch = true;
+          s.inMatch = true; s.refused = null;
           if (this.formedPending) { s.formed = true; this.formedPending = false; }
         }
         break;
       case 'broadcast':
         // The real log had no map line for the broadcast, so the hideout's stood until the client left it.
-        s.broadcastUrl = e.url; s.matchId = e.matchId; s.inMatch = true; s.formed = false; this.formedPending = false;
+        s.broadcastUrl = e.url; s.matchId = e.matchId; s.inMatch = true; s.formed = false; s.refused = null; this.formedPending = false;
         break;
       case 'host':
         if (s.broadcastUrl !== null) { s.broadcastUrl = null; s.inMatch = false; s.matchId = null; }
@@ -123,7 +159,7 @@ export class ClientTracker {
         s.netcon = e.line;
         break;
       case 'shutdown':
-        this.state = { ...s, args: null, map: null, matchId: null, inMatch: false, formed: false, broadcastUrl: null };
+        this.state = { ...s, args: null, map: null, matchId: null, inMatch: false, formed: false, broadcastUrl: null, server: null, refused: null };
         this.formedPending = false;
         break;
     }
@@ -136,7 +172,7 @@ export class ClientTracker {
    * before its fresh log says so.
    */
   gone(): void {
-    this.state = { ...this.state, map: null, matchId: null, inMatch: false, formed: false, broadcastUrl: null };
+    this.state = { ...this.state, map: null, matchId: null, inMatch: false, formed: false, broadcastUrl: null, server: null, refused: null };
     this.formedPending = false;
   }
 }
@@ -209,7 +245,9 @@ export type Situation =
   /** In a match it joined through a lobby or matchmaking: as a player or from a spectator slot, the log doesn't say. */
   | { kind: 'formed'; matchId: string | null }
   /** In a match it loaded without `OnMatchFormed`; `broadcastUrl` when it plays the match's broadcast (the Watch tab). */
-  | { kind: 'watching'; matchId: string | null; broadcastUrl: string | null };
+  | { kind: 'watching'; matchId: string | null; broadcastUrl: string | null }
+  /** Back in the hideout after the match server refused it for `-insecure`; `matchId` null when the log didn't say which. */
+  | { kind: 'refused'; matchId: string | null };
 
 /** `running`: whether deadlock.exe runs (null when that can't be checked on this system). */
 export function situation(s: ClientState, running: boolean | null, problem: string | null = null): Situation {
@@ -220,6 +258,7 @@ export function situation(s: ClientState, running: boolean | null, problem: stri
   }
   if (s.inMatch) return s.formed ? { kind: 'formed', matchId: s.matchId } : { kind: 'watching', matchId: s.matchId, broadcastUrl: s.broadcastUrl };
   if (s.matchId) return { kind: 'joining', matchId: s.matchId };
+  if (s.refused) return { kind: 'refused', matchId: s.refused.matchId };
   return { kind: 'menu' };
 }
 
@@ -238,6 +277,9 @@ export function describeSituation(s: Situation): string {
       return s.broadcastUrl
         ? `The client plays a broadcast whose address doesn't name its match (${s.broadcastUrl}), so I can't start. Quit (Ctrl+C) and start again with "Type a match ID".`
         : 'The client is in a match, but its log didn\'t say which one, so I can\'t start. Quit (Ctrl+C) and start again with "Type a match ID".';
+    case 'refused': return s.matchId
+      ? `The match server refused the client for match ${s.matchId}: Deadlock runs with -insecure (the console needs it), and a match server takes no insecure client, not even in a spectator slot. Its broadcast works, so I'll load that (playcast).`
+      : 'The match server refused the client: Deadlock runs with -insecure (the console needs it), and a match server takes no insecure client, not even in a spectator slot. Its log didn\'t say which match, so watch it from the Watch tab (the broadcast works with -insecure) and I\'ll pick it up.';
   }
 }
 

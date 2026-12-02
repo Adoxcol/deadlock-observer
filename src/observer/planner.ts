@@ -99,6 +99,8 @@ interface Model {
   kills: PlanKill[];
   /** Index of the hero on camera, -1 with none or one that isn't in the window. */
   cur: number; since: number;
+  /** Seconds of game pause in the shot on camera before the window, and up to each slot of it (`pz[k]`, `pz[0]` = 0). */
+  pausedCur: number; pz: number[];
   /** Kills before the window in the shot on camera, still in their aftermath: the reward that shot earns by holding. */
   held: Array<{ time: number; reward: number }>;
   leave: number[][]; enter: number[][];
@@ -123,7 +125,7 @@ const killWeight = (p: PlanConfig, k: PlanKill, c: number) => (k.victim === c ||
 /** The share of a kill's reward a shot earns with `lead` seconds on camera before it. */
 const leadFactor = (p: PlanConfig, lead: number) => (lead >= p.leadInSec ? 1 : 0.25 + (0.75 * Math.max(0, lead)) / p.leadInSec);
 
-function model(w: PlanSlot[], p: PlanConfig, factor: (team: number) => number, shot: { target: number; since: number } | null,
+function model(w: PlanSlot[], p: PlanConfig, factor: (team: number) => number, shot: { target: number; since: number; paused: number } | null,
   recent: ReadonlyArray<{ target: number; at: number }>, past: readonly PlanKill[]): Model {
   const n = w.length; const t = w.map((s) => s.t); const end = t[n - 1]! + p.slotSec;
   const set = new Set<number>();
@@ -157,7 +159,9 @@ function model(w: PlanSlot[], p: PlanConfig, factor: (team: number) => number, s
     + (kills.some((k) => k.victim === c && k.time >= at && k.time <= at + p.arriveDeathSec) ? p.arriveDeathCost : 0)
     + (h === cur || recent.some((r) => r.target === c && at - r.at <= p.pingPongSec) ? p.pingPongCost : 0)));
   const mu = Math.log(p.medianShotSec); const mode = Math.exp(mu - p.shotSigma ** 2);
-  const m: Model = { p, n, t, end, heroes, show, cum, kills, cur, since: shot?.since ?? t[0]!, held, leave, enter, mode, modeNll: 0, mu };
+  const pz = [0];
+  for (let k = 0; k < n; k++) pz.push(pz[k]! + (w[k]!.paused ? (t[k + 1] ?? end) - t[k]! : 0));
+  const m: Model = { p, n, t, end, heroes, show, cum, kills, cur, since: shot?.since ?? t[0]!, pausedCur: shot?.paused ?? 0, pz, held, leave, enter, mode, modeNll: 0, mu };
   m.modeNll = nll(m, mode);
   return m;
 }
@@ -171,13 +175,17 @@ const nll = (m: Model, d: number) => (Math.log(d) - m.mu) ** 2 / (2 * m.p.shotSi
  */
 function segScore(m: Model, h: number, i: number, j: number, start: number): number {
   const p = m.p; const open = j === m.n; const endT = open ? m.end : m.t[j]!; const d = endT - start;
+  // The shot's length in play: a game pause counts toward neither the rhythm nor the long-shot cost (as the director's
+  // team clocks), or the shot on camera through a long pause would be cut the moment play resumes.
+  const play = d - (m.pz[j]! - m.pz[i]!) - (start < m.t[i]! ? m.pausedCur : 0);
   let s = m.cum[h]![j]! - m.cum[h]![i]!;
   if (!open && d < p.minShotSec) {
     if (m.show[h]![j]) return NEG;
     s -= p.shortShotCost;
   }
   // An open shot runs on past the window: it is charged as if it ends at the typical length or later.
-  s -= p.rhythmWeight * (nll(m, Math.max(open ? Math.max(d, m.mode) : d, p.slotSec)) - m.modeNll);
+  s -= p.rhythmWeight * (nll(m, Math.max(open ? Math.max(play, m.mode) : play, p.slotSec)) - m.modeNll);
+  if (play > p.longShotSec) s -= p.longShotCost * (play - p.longShotSec);
   const c = m.heroes[h]!;
   for (const k of m.kills) {
     if (k.k < i || k.k >= j) continue;
@@ -281,8 +289,8 @@ function rebase(m: Model, plan: PlannedShot[]): Seg[] | null {
 }
 
 export class Planner {
-  /** The hero on camera and since when. */
-  shot: { target: number; since: number } | null = null;
+  /** The hero on camera, since when, and the seconds of game pause since then. */
+  shot: { target: number; since: number; paused: number } | null = null;
   private recent: Array<{ target: number; at: number }> = [];
   private teamTime: Record<number, number> = {};
   private lastT: number | null = null;
@@ -296,7 +304,7 @@ export class Planner {
   sync(target: number | null, at: number) {
     if (target === this.shot?.target) return;
     if (this.shot) this.recent = [...this.recent.filter((r) => r.target !== this.shot!.target), { target: this.shot.target, at }];
-    this.shot = target === null ? null : { target, since: at };
+    this.shot = target === null ? null : { target, since: at, paused: 0 };
     this.plan = null;
   }
 
@@ -337,7 +345,7 @@ export class Planner {
     else if (segs[0]!.j === 0) { target = m.heroes[segs[1]!.h]!; if (!m.show[m.cur]![0]) why = gone(this.shot!.target); }
     if (target === null) return hold('hold', chosen.score, kept);
     if (this.shot) this.recent = [...this.recent.filter((r) => r.target !== this.shot!.target), { target: this.shot.target, at: s0.t }];
-    this.shot = { target, since: s0.t };
+    this.shot = { target, since: s0.t, paused: 0 };
     return { action: 'switch', target, why, score: chosen.score, plan: this.plan, kept };
   }
 
@@ -345,7 +353,7 @@ export class Planner {
   private account(s0: PlanSlot) {
     const dt = this.lastT === null ? 0 : Math.min(Math.max(0, s0.t - this.lastT), 5);
     this.lastT = s0.t;
-    if (s0.paused) return;
+    if (s0.paused) { if (this.shot) this.shot.paused += dt; return; }
     const half = this.cfg.switching.teamHalfLifeSec;
     for (const k of Object.keys(this.teamTime)) this.teamTime[Number(k)]! *= 0.5 ** (dt / half);
     const team = this.shot ? s0.teams[this.shot.target] : undefined;
