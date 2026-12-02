@@ -159,7 +159,11 @@ the sequence of shots that scores best, by dynamic programming (exact for this s
   aftermath, except on a victim the shot reached less than `arriveDeathSec` before the death: with two kills a few seconds apart in
   two fights, it pays for a short aftermath on the first to catch the second. A kill that has already passed keeps its claim until
   its aftermath is over, so the planner doesn't cut away as soon as the kill is behind it;
-- **costs:** `cutCost` per cut; a shot-length cost around `medianShotSec` (log-normal, `shotSigma`, `rhythmWeight`); a hard
+- **costs:** `cutCost` per cut; a shot-length cost around `medianShotSec` (log-normal, `shotSigma`, `rhythmWeight`), and
+  `longShotCost` (0.5) for each second past `longShotSec` (25 s), since the log-normal cost barely grows past the median and a
+  hero worth a little more than the rest kept the camera for up to 47 s of play on the three replays (none past 25 s with it,
+  kill coverage unchanged). Both count play only: a game pause is left out, as in the director's team clocks, so the shot on
+  camera through a pause isn't cut the moment play resumes. Also a hard
   `minShotSec` unless the hero dies or leaves (then `shortShotCost`); `pingPongCost` to return to a hero shown in the last
   `pingPongSec`; `cutAwayCost` to leave a hero less than `cutAwaySec` before a kill they're in; `arriveDeathCost` to cut onto a
   hero who dies within `arriveDeathSec`.
@@ -170,8 +174,8 @@ on the victim and the killer, so which side gets the camera comes from the build
 dies. The spectator agent uses it (on by default since December 2026; `--no-plan` or `"plan": false` turns it off, §7) while the
 measured or estimated picture delay is at least `plan.minLeadSec` (6 s) and no operator take is on; otherwise the director's own
 decisions cut, as before. Its cuts are labelled `planned` (or `initial`, `target-dead`, `target-lost`). It's on by default because
-with two fights at once it is the one that knows which will produce the next kill (§5, Two fights at once). **Measured on replays
-only**: it hasn't run on a live client yet.
+with two fights at once it is the one that knows which will produce the next kill (§5, Two fights at once). It has driven a live
+client once (§7, the fourth run); everything else about it is measured on replays.
 
 ---
 
@@ -458,9 +462,10 @@ root (or run `npm run observer -- start`). It installs dependencies on the first
    options (`-netconport` or `-insecure` missing), when the game printed a line about its network console, or when the game loaded
    a map without opening the console.
    **`-insecure` turns VAC off** for that session. It's Valve's own launch option, not a bypass: the game reports "VAC secure mode
-   disabled", still plays broadcasts, and (public reports, untested here) tells an insecure client to restart before it joins a
-   VAC-secured server, so it can't play. Use an account that doesn't play (the observer account), and take `-insecure` out of its
-   launch options before playing on it.
+   disabled" and still plays broadcasts, but a match server refuses it, a lobby's spectator slot included (seen December 2026:
+   `NETWORK_DISCONNECT_KICKED_INSECURECLIENT`, "Secure host does not allow insecure connection"). So it can't play, nor watch
+   from a lobby slot: it watches the match's broadcast, which follow mode loads after such a refusal (Following the client). Use
+   an account that doesn't play (the observer account), and take `-insecure` out of its launch options before playing on it.
    **Gate G3 (November 2026, one PC):** without `-insecure` no console opened, twice. The first launch, with `-netconport 2121`,
    loaded but never opened the port (it had no `-condebug`, so its log couldn't say why). The second, with `-netconport 2121
    -condebug` and `-vconsole -vconport 29000`, spectated a lobby match while listening on neither port, and its log had no line
@@ -512,6 +517,16 @@ that address and gives the spectator the address itself, so it reads that broadc
 `NETWORK_DISCONNECT_HLTVSTOP`, `Host activate: Idle (levelload)` and then loaded the hideout. Read over that real log, the
 launcher's reader saw the broadcast start and end at the right lines; following it with the spectator running is still to try.
 `playcast` typed in the console very probably logs the same line (the same host state); unverified.
+
+**Refused for `-insecure`** (a real log, December 2026). A match server takes no insecure client, not even in a lobby's spectator
+slot: the client logs `[Client] Disconnected from server: NETWORK_DISCONNECT_KICKED_INSECURECLIENT (Secure host does not allow
+insecure connection.)`, goes back to the hideout, and tries again at Deadlock's next launch. Follow mode then starts the spectator
+to load that match's broadcast (`playcast`) behind the usual roster check: the console opens, and `playcast` goes out, only once
+the roster shows none of this PC's accounts plays. That needs the console (not a dry run) and this PC's Steam accounts; without
+them it says to load the match from the Watch tab. A rejoin at the next launch logs no `match_id=` ticket, only the server's
+address (`CCitadelClientGCSystem::ConnectToAddress( =[A:1:…:port] )`), the one the first join logged. The launcher remembers
+which address served which match while it runs, so a rejoin names its match when the launcher saw the first join; otherwise it
+says to use the Watch tab. Tested with fake logs in the real format only.
 
 ### Never for a match this PC plays in
 
@@ -865,10 +880,22 @@ world model took positive health on a dead pawn, 3.2 s after the death, for a re
 for 55 s, and 50 s later the director cut to that hero, 6 s before the real respawn. **Inferred, not proven:** that a camera command
 naming a dead hero crashes Deadlock (2 of 2). Two fixes followed. The world model keeps a hero dead until the controller is back on the hero pawn. The agent also holds any cut, an operator take
 included, while its hero is dead in the picture (`target`, When it holds). Replays of the four recordings make no cut onto a dead
-hero now (one before, in the third run's). Neither has been tried on a live client yet.
+hero now (one before, in the third run's). Neither had been tried on a live client then.
 
-Still open: a live run with the dead-hero hold, G5 (a measured picture delay), the top bar order (for `--target topbar`), and a
-spectator slot in a lobby while insecure.
+**A fourth run (December 2026, same PC, a private lobby match):** the observer client took the lobby's spectator slot, and the
+match server refused it at once (`NETWORK_DISCONNECT_KICKED_INSECURECLIENT`, step 2 above), and again at each rejoin after
+Deadlock restarted. A private lobby match does have a broadcast: loaded from the Watch tab, it played, and follow mode started
+the spectator for it (roster check passed, console verified). Telemetry stayed 20–24 s ahead of where the broadcast starts a
+viewer, so the lookahead planner cut: 38 cuts in the first 5 minutes, nearly all `planned`, each sent 0.1–0.5 s after its slot
+reached the picture by the estimated delay (28–32 s; G5 stays open). That is the planner's 0.5 s slots: it plans the lead-in
+itself (`leadInSec`), so it adds no anticipation. The dead-hero hold held one cut until the respawn, and the game didn't crash
+over those minutes. Its report over 7.3 minutes of play (untuned profile): 34 switches (4.6/min), median hold 8.3 s, no shot of
+30 s or more, the victim or killer on camera for 8 of 12 kills and the victim's fight for 11. The match was then paused for
+2.6 minutes, with the camera held, until Deadlock was closed; the run stopped cleanly. Follow mode now loads the broadcast itself
+after such a refusal (Following the client).
+
+Still open: G5 (a measured picture delay), the top bar order (for `--target topbar`), and a whole match with the dead-hero hold.
+Settled: an `-insecure` client can't use a lobby's spectator slot (the fourth run).
 
 ---
 

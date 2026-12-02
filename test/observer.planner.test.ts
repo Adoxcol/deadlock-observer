@@ -203,8 +203,25 @@ describe('observer P2: the lookahead planner (synthetic slots)', () => {
     const ss = withKill(withKill(slots(0, 40, () => ({ values: { 1: 2, 2: 2, 3: 1.5, 4: 1.5 } })), kill(12, 2, 1)), kill(15, 4, 3));
     const shown = (cfg: DirectorConfig) => planReplay(ss, cfg, 20).kills.map((k) => k.onTarget);
     expect(shown(P)).toEqual([true, true]);
-    // Without killSeenReward, cutting the first kill's aftermath short costs about what the second kill earns: it stays.
-    expect(shown(resolveProfile({ plan: { killSeenReward: 0 } }))).toEqual([true, false]);
+    // Without killSeenReward, cutting the first kill's aftermath short costs about what the second kill earns: it stays
+    // (the long-shot cost is off too, since staying to the window's end would also pay it).
+    expect(shown(resolveProfile({ plan: { killSeenReward: 0, longShotCost: 0 } }))).toEqual([true, false]);
+  });
+
+  it('rotates off a hero who stays the best past longShotSec, counting play and not a game pause', () => {
+    // Hero 1 is worth a little more than hero 2 for two minutes: without the cap the camera stays on hero 1.
+    const quiet = slots(0, 120, () => ({ values: { 1: 1.5, 2: 1 } }));
+    const play = (s: { from: number; to: number; pausedSec: number }) => s.to - s.from - s.pausedSec;
+    const uncapped = planReplay(quiet, resolveProfile({ plan: { longShotCost: 0 } }), 20).segments;
+    expect(Math.max(...uncapped.map(play))).toBeGreaterThan(60);
+    const capped = planReplay(quiet, P, 20).segments;
+    for (const s of capped.slice(0, -1)) expect(play(s)).toBeLessThanOrEqual(P.plan.longShotSec + 5);
+    // A minute's pause 10 s into the first shot: play resumes on it, and it isn't cut the moment it does.
+    const paused = planReplay(slots(0, 120, (t) => ({ values: { 1: 1.5, 2: 1 }, paused: t >= 10 && t < 70 })), P, 20).segments;
+    expect(paused[0]).toMatchObject({ target: 1 });
+    expect(paused[0]!.pausedSec).toBeCloseTo(60, 0);
+    expect(paused[0]!.to).toBeGreaterThan(70 + P.plan.minShotSec);
+    expect(play(paused[0]!)).toBeLessThanOrEqual(P.plan.longShotSec + 5);
   });
 });
 

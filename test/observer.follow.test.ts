@@ -41,7 +41,18 @@ const L = {
     `${stamp()} [Client] Map: "dl_hideout"`,
     `${stamp()} [HostStateManager] Host activate: Loading (dl_hideout)`,
   ],
+  // An -insecure client joining a match server, in the format of a real log (December 2026): the server's address, then
+  // the match server's refusal and the way back to the hideout. A rejoin at the next launch logs the address, no ticket.
+  connect: (server = 'A:1:1234567:52803') => [`${stamp()} CCitadelClientGCSystem::ConnectToAddress( =[${server}] )`],
+  kicked: () => [
+    `${stamp()} [Client] Disconnected from server: NETWORK_DISCONNECT_KICKED_INSECURECLIENT (Secure host does not allow insecure connection.)`,
+    `${stamp()} [HostStateManager] Host activate: Idle (levelload)`,
+    `${stamp()} [Client] Map: "<empty>"`,
+    `${stamp()} [Client] Map: "dl_hideout"`,
+    `${stamp()} [HostStateManager] Host activate: Loading (dl_hideout)`,
+  ],
 };
+const INSECURE = '-steam -insecure -netconport 2121 -condebug';
 const BROADCAST = 'http://dist1-ord1.steamcontent.com/tv/41234567_1000000001';
 const feed = (t: ClientTracker, ...groups: string[][]) => { for (const g of groups) for (const l of g) t.line(l); return t.state; };
 
@@ -113,6 +124,32 @@ describe('game log: lines and the client state', () => {
     expect(situation(feed(t, L.leave(), L.formed(), L.ticket('333'), L.matchMap()), true)).toEqual({ kind: 'formed', matchId: '333' });
     // OnMatchFormed with no ticket line at all (seen in a real log): no match ID.
     expect(situation(feed(t, L.leave(), L.formed(), L.matchMap()), true)).toEqual({ kind: 'formed', matchId: null });
+  });
+
+  it('reads a match server refusing an -insecure client, and names the match of a rejoin by its server address', () => {
+    expect(parseGameLogLine(L.connect()[0]!)).toEqual({ kind: 'connect', server: 'A:1:1234567:52803' });
+    expect(parseGameLogLine(L.kicked()[0]!)).toEqual({ kind: 'insecure-kick' });
+    expect(parseGameLogLine(`${stamp()} [Client] Disconnected from server: NETWORK_DISCONNECT_LOOPDEACTIVATE`)).toBeNull();
+    const t = new ClientTracker();
+    feed(t, L.launch(INSECURE), L.hideout(), L.ticket('41234567'), L.connect(), L.formed());
+    expect(situation(t.state, true)).toEqual({ kind: 'joining', matchId: '41234567' });
+    // Refused, the client is back in the hideout; the refusal stays until something else happens.
+    expect(situation(feed(t, L.kicked()), true)).toEqual({ kind: 'refused', matchId: '41234567' });
+    // The next launch rejoins with no ticket: the address it logged with the first join names the match.
+    expect(situation(feed(t, L.shutdown(), L.launch(INSECURE), L.hideout()), true)).toEqual({ kind: 'menu' });
+    expect(situation(feed(t, L.connect(), L.formed()), true)).toEqual({ kind: 'joining', matchId: '41234567' });
+    expect(situation(feed(t, L.kicked()), true)).toEqual({ kind: 'refused', matchId: '41234567' });
+    // Loading the broadcast ends the refusal.
+    expect(situation(feed(t, L.watchTab(BROADCAST)), true)).toMatchObject({ kind: 'watching', matchId: '41234567' });
+    expect(t.state.refused).toBeNull();
+    // An address it never saw with a ticket: refused, but the match is unknown. A ticket for another match ends it.
+    feed(t, L.hideoutAgain(), L.connect('A:1:7654321:52803'), L.formed(), L.kicked());
+    expect(situation(t.state, true)).toEqual({ kind: 'refused', matchId: null });
+    expect(situation(feed(t, L.ticket('555')), true)).toEqual({ kind: 'joining', matchId: '555' });
+    expect(t.state.refused).toBeNull();
+    // The address before the ticket names the match too.
+    feed(t, L.hideout(), L.connect('A:1:2222222:1'), L.ticket('777'), L.kicked(), L.hideout(), L.connect('A:1:2222222:1'), L.kicked());
+    expect(situation(t.state, true)).toEqual({ kind: 'refused', matchId: '777' });
   });
 
   it('knows when the game is closed, or runs without writing its log', () => {
@@ -428,6 +465,65 @@ describe('launcher: following the client', () => {
     expect(o).toMatchObject({ playcast: false, picture: 'broadcast', port: 2121, thisPc: { ids: ['76561198000000042'], names: ['Watcher'] } });
     expect(o.stream.broadcastUrl).toBeUndefined();
   });
+
+  it('runStart has the spectator load the broadcast when the match server refused the -insecure client', async () => {
+    const { o, text } = await startOn(L.launch(INSECURE), L.hideout(), L.ticket('41234567'), L.connect(), L.formed(), L.kicked());
+    expect(text).toMatch(/The match server refused the client for match 41234567: Deadlock runs with -insecure/);
+    expect(text).toMatch(/Starting the spectator for match 41234567\. It checks the match roster first, then loads the broadcast in the client \(playcast\)/);
+    expect(o).toMatchObject({ playcast: true, picture: 'broadcast', thisPc: { ids: ['76561198000000042'] } });
+    expect(o.stream).toMatchObject({ matchId: '41234567' });
+    expect(o.stream.broadcastUrl).toBeUndefined();
+  });
+
+  it('after a refusal, keeps the spectator while the client loads the broadcast, and stops when it leaves it', async () => {
+    const path = join(tempDir(), 'console.log');
+    write(path, L.launch(INSECURE), L.hideout());
+    const f = fakeDeps();
+    const runs: Array<{ matchId: string; kind: string }> = []; const abortedAfterHideout: boolean[] = [];
+    let hideoutSent = false;
+    const follow = followClient(new GameWatch(path), f.deps, undefined, async (matchId, signal, kind): Promise<Partial<SpectateResult>> => {
+      runs.push({ matchId, kind });
+      if (runs.length > 1) return { stoppedBy: 'operator' };
+      // The spectator's playcast loads the broadcast; later the client goes back to the hideout.
+      setTimeout(() => append(path, L.watchTab(BROADCAST)), 30);
+      setTimeout(() => { hideoutSent = true; append(path, L.hideoutAgain()); }, 150);
+      await new Promise<void>((r) => signal.addEventListener('abort', () => r(), { once: true }));
+      abortedAfterHideout.push(hideoutSent);
+      return { stoppedBy: 'signal' };
+    }, true, { logMs: 10 });
+    await new Promise((r) => setTimeout(r, 50));
+    append(path, L.ticket('41234567'), L.connect(), L.formed(), L.kicked());
+    const waitFor = async (re: RegExp) => { for (let i = 0; i < 400 && !re.test(f.text()); i++) await new Promise((r) => setTimeout(r, 10)); };
+    await waitFor(/The client left match 41234567/);
+    append(path, L.watchTab('http://dist1-fra1.steamcontent.com/tv/47654321_1000000002'));
+    expect(await follow).toBe(0);
+    expect(runs).toEqual([{ matchId: '41234567', kind: 'refused' }, { matchId: '47654321', kind: 'watching' }]);
+    expect(abortedAfterHideout).toEqual([true]);
+  }, 10_000);
+
+  it('does not load the broadcast after a refusal without the roster check or the console', async () => {
+    for (const [rosterCheck, canPlaycast, said] of [
+      [false, true, /Steam accounts weren't found, so nothing could check that it doesn't play this match: not starting/],
+      [true, false, /Without the console I can't load it: watch the match from the Watch tab/],
+    ] as const) {
+      const path = join(tempDir(), 'console.log');
+      write(path, L.launch(INSECURE), L.hideout());
+      const f = fakeDeps();
+      const kinds: string[] = [];
+      const follow = followClient(new GameWatch(path), f.deps, undefined, async (_m, _s, kind): Promise<Partial<SpectateResult>> => {
+        kinds.push(kind); return { stoppedBy: 'operator' };
+      }, rosterCheck, { canPlaycast });
+      await new Promise((r) => setTimeout(r, 50));
+      append(path, L.ticket('41234567'), L.connect(), L.formed(), L.kicked());
+      const waitFor = async (re: RegExp) => { for (let i = 0; i < 400 && !re.test(f.text()); i++) await new Promise((r) => setTimeout(r, 10)); };
+      await waitFor(said);
+      expect(f.text()).toMatch(said);
+      // Loaded from the Watch tab, it starts as usual.
+      append(path, L.watchTab(BROADCAST));
+      expect(await follow).toBe(0);
+      expect(kinds).toEqual(['watching']);
+    }
+  }, 10_000);
 
   it('runStart gives the spectator the Watch tab\'s broadcast address, so it needs no lookup', async () => {
     const { o } = await startOn(L.launch(), L.hideout(), L.watchTab(BROADCAST));

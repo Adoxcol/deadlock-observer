@@ -90,6 +90,14 @@ export interface PlanConfig {
   shotSigma: number;
   rhythmWeight: number;
   cutCost: number;
+  /**
+   * Each second of play a shot runs past `longShotSec` costs `longShotCost` (a game pause doesn't count). The rhythm cost
+   * barely grows past the median (a shot already long costs about the same to end now or later), so without this a hero
+   * worth a little more than the rest kept the camera for up to 47 s of play on three replays (December 2026); the director
+   * rotates such a shot after 6–12 s.
+   */
+  longShotSec: number;
+  longShotCost: number;
   /** Fight members other than their side's focus are worth this share of the side's score. */
   memberShare: number;
   /** A kill on camera: the full reward with `leadInSec` of lead-in or more, less with less. */
@@ -212,7 +220,7 @@ export const DEFAULT_PROFILE: DirectorConfig = {
   },
   plan: {
     slotSec: 0.5, marginSec: 2.5, minLeadSec: 6, horizonSec: 30, minShotSec: 3, shortShotCost: 4,
-    medianShotSec: 7.5, shotSigma: 0.7, rhythmWeight: 1, cutCost: 1, memberShare: 0.85,
+    medianShotSec: 7.5, shotSigma: 0.7, rhythmWeight: 1, cutCost: 1, longShotSec: 25, longShotCost: 0.5, memberShare: 0.85,
     killReward: 8, killSeenReward: 4, leadInSec: 3.5, fightKillShare: 0.8, aftermathSec: 2, aftermathShare: 0.25, deathValueShare: 0.25,
     pingPongSec: 20, pingPongCost: 2, cutAwaySec: 1.5, cutAwayCost: 6, arriveDeathSec: 2, arriveDeathCost: 3, replanMargin: 1,
   },
@@ -233,7 +241,7 @@ const POSITIVE = [
   'score.stakes.ultCastSec', 'score.stakes.pitLeadSec', 'score.stakes.cueSec', 'score.stakes.pushMinAdvantage', 'score.intensityScale', 'score.pressureEnemies', 'score.objectiveRadius', 'score.objectiveDamageScale', 'score.momentumWindowSec', 'score.momentumScale', 'score.overheadMinHeroes',
   'switching.targetShotSec', 'switching.ambientTargetShotSec', 'switching.teamHalfLifeSec',
   'camera.closeSteps', 'camera.overview.minHeroes', 'camera.overview.objectiveMinHeroes', 'camera.overview.backMin', 'camera.overview.upMin', 'camera.overview.maxSec',
-  'plan.slotSec', 'plan.horizonSec', 'plan.minShotSec', 'plan.medianShotSec', 'plan.shotSigma', 'plan.leadInSec', 'switching.teamBalanceMin', 'switching.teamBalanceMax', 'switching.teamRunCapSec', 'switching.otherSideShare',
+  'plan.slotSec', 'plan.horizonSec', 'plan.minShotSec', 'plan.medianShotSec', 'plan.longShotSec', 'plan.shotSigma', 'plan.leadInSec', 'switching.teamBalanceMin', 'switching.teamBalanceMax', 'switching.teamRunCapSec', 'switching.otherSideShare',
 ];
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -278,7 +286,7 @@ export function resolveProfile(overrides: unknown, base: DirectorConfig = DEFAUL
   for (const k of ['ultReady', 'pitAlive', 'cue'] as const) if (cfg.score.stakes[k] < 0 || cfg.score.stakes[k] > 1) throw new Error(`Profile: score.stakes.${k} must be between 0 and 1`);
   const pl = cfg.plan;
   for (const k of ['memberShare', 'fightKillShare', 'aftermathShare', 'deathValueShare'] as const) if (pl[k] < 0 || pl[k] > 1) throw new Error(`Profile: plan.${k} must be between 0 and 1`);
-  for (const k of ['marginSec', 'minLeadSec', 'shortShotCost', 'rhythmWeight', 'cutCost', 'killReward', 'killSeenReward', 'aftermathSec', 'pingPongSec', 'pingPongCost', 'cutAwaySec', 'cutAwayCost', 'arriveDeathSec', 'arriveDeathCost', 'replanMargin'] as const) {
+  for (const k of ['marginSec', 'minLeadSec', 'shortShotCost', 'rhythmWeight', 'cutCost', 'longShotCost', 'killReward', 'killSeenReward', 'aftermathSec', 'pingPongSec', 'pingPongCost', 'cutAwaySec', 'cutAwayCost', 'arriveDeathSec', 'arriveDeathCost', 'replanMargin'] as const) {
     if (pl[k] < 0) throw new Error(`Profile: plan.${k} must not be negative`);
   }
   if (pl.minLeadSec <= pl.marginSec) throw new Error('Profile: plan.minLeadSec must be more than plan.marginSec');
