@@ -159,14 +159,23 @@ the sequence of shots that scores best, by dynamic programming (exact for this s
   aftermath, except on a victim the shot reached less than `arriveDeathSec` before the death: with two kills a few seconds apart in
   two fights, it pays for a short aftermath on the first to catch the second. A kill that has already passed keeps its claim until
   its aftermath is over, so the planner doesn't cut away as soon as the kill is behind it;
-- **costs:** `cutCost` per cut; a shot-length cost around `medianShotSec` (log-normal, `shotSigma`, `rhythmWeight`), and
-  `longShotCost` (0.5) for each second past `longShotSec` (25 s), since the log-normal cost barely grows past the median and a
+- **costs:** `cutCost` (2) per cut; a shot-length cost around `medianShotSec` (10 s; log-normal, `shotSigma`, `rhythmWeight`), and
+  `longShotCost` (1) for each second past `longShotSec` (25 s), since the log-normal cost barely grows past the median and a
   hero worth a little more than the rest kept the camera for up to 47 s of play on the three replays (none past 25 s with it,
   kill coverage unchanged). Both count play only: a game pause is left out, as in the director's team clocks, so the shot on
   camera through a pause isn't cut the moment play resumes. Also a hard
-  `minShotSec` unless the hero dies or leaves (then `shortShotCost`); `pingPongCost` to return to a hero shown in the last
-  `pingPongSec`; `cutAwayCost` to leave a hero less than `cutAwaySec` before a kill they're in; `arriveDeathCost` to cut onto a
-  hero who dies within `arriveDeathSec`.
+  `minShotSec` (5 s) unless the hero dies or leaves (then `shortShotCost`); `pingPongCost` (4) to return to a hero shown in the
+  last `pingPongSec`; `cutAwayCost` to leave a hero less than `cutAwaySec` before a kill they're in; `arriveDeathCost` to cut
+  onto a hero who dies within `arriveDeathSec`.
+
+**Pacing (December 2026).** The first live runs cut about 7 times a minute, most shots 3–7 s, which looked choppy on screen.
+`minShotSec`, `medianShotSec`, `cutCost` and `pingPongCost` went from 3, 7.5, 1 and 2 to 5, 10, 2 and 4, and `longShotCost`
+from 0.5 to 1 (with dearer cuts, 0.5 no longer moved the camera off a hero who stayed the best: a synthetic test held one for
+two minutes). On five recordings at a 20 s lead (the fifth the live run of §7): 5.1 cuts a minute instead of 6.7, 2 shots under
+4 s instead of 55, 32% of shots 4–8 s instead of 51%, 6 returns to a hero shown in the last 20 s instead of 24, and the longest
+shot 26 s. The cost is kills: 217 of 230 in the shot (223 before), the victim or killer on camera for 158 (172), and 7 fights
+with a kill never shown (4). A kill a few seconds after another in a second fight is out of reach now (each shot holds 5 s); the
+research's human Dota directors cut 7.9 times a minute and showed about half the kills, so this trades kills for calm on purpose.
 
 It plans again every slot and commits only a cut due now. It keeps its previous plan unless the new one scores `replanMargin` more,
 so the camera doesn't wobble as the window slides; the same slots always give the same plan. Anti-spoiler: a kill is worth the same
@@ -215,7 +224,8 @@ non-positive radii or times are rejected; so are `teamBalanceMin` above 1, `team
 `score.phaseWeights.*`. `"teamBalanceGain": 0` turns the balance factor off (the one-team cap stays); `switching.emergencyGap` is not
 negative, and above 1 turns its part of the emergency rule off. In `camera` (P3, §7),
 `closeSteps` and `farSteps` are whole numbers up to 16 (the dolly's levels; `closeSteps` above 0), `closeHeroes` a list of hero IDs,
-and the overview's `backMax` and `upMax` at least `backMin` and `upMin`.
+and the overview's `distMax` at least `distMin`, its `pitch` between 0 and 90 (degrees, looking down), and `distPerSpread`,
+`cooldownSec` and `minPlannedSec` not negative.
 
 ```json
 {
@@ -704,13 +714,25 @@ live client yet**, so all three are off by default and the numbers in `camera` (
   run `camera.reframeMinSec` (3 s), never while the fight's kill threat holds the pre-kill lock (`switching.lockThreat`) and never
   while the hero is dead in the picture.
 - **Overview (`--overview`):** the director's first cut into a fight of `camera.overview.minHeroes` (6) heroes or more, or
-  `objectiveMinHeroes` (4) at an objective under attack, opens with a free camera: `spec_goto x y z pitch yaw`, behind the fight's
-  centre by its spread (800–1500 units), raised 600–1200 units in step, pitched down at the centre, and looking across the line
-  between the two sides with Amber on the left (yaw 90 when a side is missing). It stays while the director keeps to that fight, for
-  at most `camera.overview.maxSec` (8 s); then the camera goes back to the director's hero with `spec_player` and close or far view
-  (close with `--framing` off: the free cam has to end at a known zoom). An operator take never opens one. The dead-hero hold
-  applies to the way back too. Positions are telemetry's, in the game's units; whether the camera ends up where it should is
-  unmeasured (`spec_pos` prints where it is, but it's a cheat command).
+  `objectiveMinHeroes` (4) at an objective under attack, opens with a free camera, at most one per `cooldownSec` (60 s), and with
+  the lookahead planner only for a shot it means to hold `minPlannedSec` (6 s) or more. The line is
+  `spec_goto x y z pitch yaw;spec_setang pitch yaw`: guides disagree on whether `spec_goto` applies its angles, and
+  `spec_setang` aims the camera either way. The camera is `distMin` + `distPerSpread` × the fight's spread from its centre
+  (600–1100 units), looking down at `pitch` (60°). Its yaw puts Amber on the left (yaw 90 when a side is missing) unless another
+  of 24 directions has a clearer sight line: the agent keeps a ground map of where heroes have stood this match (150-unit
+  cells, the lowest height seen), counts how much of the sight line's ground track runs over cells a hero has stood in, 100
+  units or more below the line, and turns as little as it can (a 0.3 share of open line costs 180° of turn). Telemetry carries
+  no map geometry, so a cell no hero reached is taken for a building. It stays while the director keeps to that fight, for at most
+  `camera.overview.maxSec` (8 s); then the camera goes back to the director's hero with `spec_player` and close or far view (close
+  with `--framing` off: the free cam has to end at a known zoom). An operator take never opens one (`:overview` ignores the
+  cooldown). The dead-hero hold applies to the way back too. Positions are telemetry's, in the game's units.
+
+  **Why (December 2026):** the first live run opened 13 overviews in 16 minutes, two of them 4 s apart, from 1000–1900 units at
+  37–39°, always looking across the sides; on screen they were too far out and some looked at buildings. Replayed on the
+  planner's camera, the same match opens 7 with the cooldown (five recordings: 0.14–0.53 a minute, 0.4–1.0 before). With the
+  ground map as it stood at each overview, the old placement's sight line ran over walked ground for a median 38–80% of its
+  length per recording (0% on the short fourth one), the new one for 100% on all. How the new placement looks on screen is still
+  to be checked live.
 - **Clean feed (`--clean-feed`):** once the console answers, the agent asks for the current values of `citadel_hide_replay_hud`
   (the keybind hints, the selected player's name and the team bar), `citadel_unit_status_hero_name_mode` (hero names over health
   bars, not player names), the three glow settings (`citadel_player_glow_disabled`, which is a cheat convar the guide reports works
@@ -894,7 +916,18 @@ over those minutes. Its report over 7.3 minutes of play (untuned profile): 34 sw
 2.6 minutes, with the camera held, until Deadlock was closed; the run stopped cleanly. Follow mode now loads the broadcast itself
 after such a refusal (Following the client).
 
-Still open: G5 (a measured picture delay), the top bar order (for `--target topbar`), and a whole match with the dead-hero hold.
+**A fifth run (December 2026, same PC, a match from the Watch tab), the first with P3 on:** framing, overview and clean feed, from
+this repository. Follow mode started the spectator when the client loaded the broadcast; roster check passed, console verified,
+clean feed on. Docker Desktop stopped about two minutes after Deadlock started (its log shows no reason), so the first try got no
+telemetry; with Docker and the download-ahead container started again, a second try ran for 16 minutes (game time 2:04–18:20):
+100 cuts and 13 overviews, every cut with close view (10 then far view), each 0–0.5 s after its slot reached the picture by the
+estimated delay (28–31 s). No console errors and no crash; Deadlock was then closed, before the clean feed could be put back
+(`exec observer_restore`). From the console log: 112 shots, median 7.7 s, 14 under 4 s, 46 of 4–8 s. On screen the shots were too
+short, the overviews too frequent, and the free camera, which `spec_goto` did move, was too far out and sometimes looked at
+buildings. That led to the planner's new pacing (§2) and the overview's cooldown and placement (P3 above).
+
+Still open: G5 (a measured picture delay), the top bar order (for `--target topbar`), a whole match with the dead-hero hold, and
+how the new pacing and overview placement look on screen.
 Settled: an `-insecure` client can't use a lobby's spectator slot (the fourth run).
 
 ---

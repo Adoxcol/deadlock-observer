@@ -32,8 +32,8 @@ import { CLIENT_DELAY_RE, PlaybackClock, type SyncSource } from './sync.js';
  * - `framing`: each cut also sets close or far view by dolly, chosen from the shot kind at the cut, and the director's
  *   reframes change it at most once per shot (never during a pre-kill lock or while the hero is dead in the picture);
  * - `overview`: the director's first cut into a big fight (or an objective fight) opens with a free camera above it
- *   (`spec_goto`), which stays while the director keeps to that fight, for at most `camera.overview.maxSec`; then the
- *   camera returns to the director's hero with `spec_player` plus close or far view.
+ *   (`spec_goto`), at most one per `camera.overview.cooldownSec`. It stays while the director keeps to that fight, for at
+ *   most `camera.overview.maxSec`; then the camera returns to the director's hero with `spec_player` plus close or far view.
  */
 export interface AgentLink { readonly verified: boolean; send(command: string): boolean }
 
@@ -95,7 +95,8 @@ export class SpectatorAgent {
   readonly run: ShadowRun;
   readonly clock: PlaybackClock;
   /** The director's target for the moment the picture has reached, and the fight it's in. */
-  wanted: { controller: number; decision: Decision; fight: FightShape | null } | null = null;
+  /** `plannedSec`: how long the lookahead planner means to hold the shot (absent for the director's own cuts). */
+  wanted: { controller: number; decision: Decision; fight: FightShape | null; plannedSec?: number } | null = null;
   /**
    * What the client was last told to show: a hero in `view` (`hero` with framing off: whatever zoom the client had), or
    * an overview of fight `engagementId` until `until` (ms), with `controller` the hero the camera returns to.
@@ -115,6 +116,8 @@ export class SpectatorAgent {
   private broke: string | null = null;
   private refused: string | null = null;
   private lastSentAt = -Infinity;
+  /** When the last overview went out (ms), for `camera.overview.cooldownSec`. */
+  private lastOverviewAt = -Infinity;
   private streamFix = new StreamStartFix();
   /** While the broadcast check holds: how far telemetry trails the broadcast's start point, in seconds. */
   private trailing: number | null = null;
@@ -251,8 +254,11 @@ export class SpectatorAgent {
     const fight = w.fight;
     const fresh = !!fight && !this.shownFights.has(fight.id);
     if (fight) this.shownFights.add(fight.id);
-    // An overview opens the director's first cut into a big fight, never an operator take.
-    if (this.o.overview && fresh && w.decision.mode !== 'manual' && wantsOverview(fight, cam)) { this.sendOverview(w, fight, 'fight', now); return; }
+    // An overview opens the director's first cut into a big fight (never an operator take), at most one per
+    // `cooldownSec`, and with the planner only a shot it means to hold `minPlannedSec` or more.
+    const ov = cam.overview;
+    if (this.o.overview && fresh && w.decision.mode !== 'manual' && wantsOverview(fight, cam) && now - this.lastOverviewAt >= ov.cooldownSec * 1000
+      && (w.plannedSec === undefined || w.plannedSec >= ov.minPlannedSec)) { this.sendOverview(w, fight, 'fight', now); return; }
     const framed = this.o.framing || this.roaming;
     const view = framed ? viewFor(w.decision.shot?.kind ?? 'pov', this.hero(w.controller)?.heroId ?? null, cam) : null;
     const framing = view ? framingCommand(view, cam) : '';
@@ -293,8 +299,9 @@ export class SpectatorAgent {
 
   private sendOverview(w: { controller: number; decision: Decision }, fight: FightShape, why: 'fight' | 'operator', now: number): boolean {
     const cam = this.o.profile.camera;
-    const command = overviewCommand(fight, cam);
+    const command = overviewCommand(fight, cam, this.run.ground);
     if (!this.o.link.send(command)) return false;
+    this.lastOverviewAt = now;
     this.onAir = { controller: w.controller, command, at: now, view: 'overview', engagementId: fight.id, reframed: false, until: now + cam.overview.maxSec * 1000 };
     this.lastSentAt = now; this.overviews++; this.roaming = true; this.followUp = null;
     this.note({ kind: 'overview', at: now, command, controller: w.controller, fight: fight.id, heroes: fight.members.length, why });
@@ -312,7 +319,8 @@ export class SpectatorAgent {
     const r = this.planner!.next(window);
     if (r.action === 'switch' && r.target !== null) {
       const fight = window[0]!.fights.find((f) => f.members.includes(r.target!)) ?? null;
-      this.wanted = { controller: r.target, decision: plannedDecision(window[0]!, r, r.target), fight };
+      const shot = r.plan?.find((s) => s.target === r.target);
+      this.wanted = { controller: r.target, decision: plannedDecision(window[0]!, r, r.target), fight, ...(shot ? { plannedSec: shot.to - shot.from } : {}) };
     }
   }
 

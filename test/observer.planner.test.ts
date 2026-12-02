@@ -201,11 +201,15 @@ describe('observer P2: the lookahead planner (synthetic slots)', () => {
   it('with two kills a few seconds apart in two fights, shows the first and cuts to catch the second', () => {
     // Heroes 1 and 2 fight, and 2 dies at 12 s; 3 and 4 fight elsewhere, and 4 dies at 15 s.
     const ss = withKill(withKill(slots(0, 40, () => ({ values: { 1: 2, 2: 2, 3: 1.5, 4: 1.5 } })), kill(12, 2, 1)), kill(15, 4, 3));
-    const shown = (cfg: DirectorConfig) => planReplay(ss, cfg, 20).kills.map((k) => k.onTarget);
-    expect(shown(P)).toEqual([true, true]);
-    // Without killSeenReward, cutting the first kill's aftermath short costs about what the second kill earns: it stays
-    // (the long-shot cost is off too, since staying to the window's end would also pay it).
-    expect(shown(resolveProfile({ plan: { killSeenReward: 0, longShotCost: 0 } }))).toEqual([true, false]);
+    const shown = (plan: Partial<DirectorConfig['plan']>) => planReplay(ss, resolveProfile({ plan }), 20).kills.map((k) => k.onTarget);
+    // With the faster pacing the planner had until December 2026 (shots of 3 s and up, cheaper cuts and returns), it
+    // catches both. Without killSeenReward, cutting the first kill's aftermath short costs about what the second kill
+    // earns: it stays (the long-shot cost is off too, since staying to the window's end would also pay it).
+    const fast = { minShotSec: 3, medianShotSec: 7.5, cutCost: 1, pingPongCost: 2 };
+    expect(shown(fast)).toEqual([true, true]);
+    expect(shown({ ...fast, killSeenReward: 0, longShotCost: 0 })).toEqual([true, false]);
+    // The default pacing holds every shot at least 5 s, so a kill 3 s after the first is out of reach: it shows the first.
+    expect(shown({})).toEqual([true, false]);
   });
 
   it('rotates off a hero who stays the best past longShotSec, counting play and not a game pause', () => {
@@ -215,6 +219,7 @@ describe('observer P2: the lookahead planner (synthetic slots)', () => {
     const uncapped = planReplay(quiet, resolveProfile({ plan: { longShotCost: 0 } }), 20).segments;
     expect(Math.max(...uncapped.map(play))).toBeGreaterThan(60);
     const capped = planReplay(quiet, P, 20).segments;
+    expect(capped.length).toBeGreaterThan(3);
     for (const s of capped.slice(0, -1)) expect(play(s)).toBeLessThanOrEqual(P.plan.longShotSec + 5);
     // A minute's pause 10 s into the first shot: play resumes on it, and it isn't cut the moment it does.
     const paused = planReplay(slots(0, 120, (t) => ({ values: { 1: 1.5, 2: 1 }, paused: t >= 10 && t < 70 })), P, 20).segments;

@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { SpectatorAgent, type AgentLink, type AgentNote } from '../src/observer/agent.js';
 import type { Decision } from '../src/observer/director.js';
 import {
-  acrossYaw, briefCommand, cameraEstimate, CleanFeed, CLEAN_FEED, convarReply, framingCommand, overviewCommand, reframeTo,
-  viewFor, wantsOverview, type FightShape, type ShotOnAir,
+  acrossYaw, briefCommand, cameraEstimate, CleanFeed, CLEAN_FEED, convarReply, framingCommand, GroundMap, openShare,
+  overviewCommand, overviewPose, reframeTo, viewFor, wantsOverview, type FightShape, type ShotOnAir,
 } from '../src/observer/framing.js';
 import { DEFAULT_PROFILE, resolveProfile, type DirectorConfig } from '../src/observer/profiles.js';
 import { replayRecording } from '../src/observer/replay.js';
@@ -48,15 +48,37 @@ describe('observer framing: views and commands (P3)', () => {
     expect(wantsOverview(null, CAM)).toBe(false);
   });
 
-  it('places the overview behind the fight, looking across it with Amber on the left', () => {
+  it('places the overview behind the fight, steeply above it, looking across it with Amber on the left', () => {
     // Amber at y −500, Sapphire at y +500: looking along −x, the left is −y.
     expect(acrossYaw(fight())).toBeCloseTo(180);
-    // Back 1000 (the spread), up 600 + 200/700 of 600, pitched down at the centre.
-    const up = 600 + (200 / 700) * 600;
-    expect(overviewCommand(fight(), CAM)).toBe(`spec_goto 1000 0 ${Math.round(100 + up)} ${((Math.atan2(up, 1000) * 180) / Math.PI).toFixed(1)} 180.0`);
-    // Swapped sides look the other way; a wide fight is clamped to 1500 back and 1200 up.
+    // 600 + 0.6 × the spread (1000) is over distMax: 1100 away at 60°, so 550 back and 953 up; the angles go twice.
+    expect(overviewCommand(fight(), CAM)).toBe('spec_goto 550 0 1053 60.0 180.0;spec_setang 60.0 180.0');
+    // Swapped sides look the other way; with no sides it looks along defaultYaw; a tight fight is distMin (600) away.
     expect(acrossYaw(fight({ teamCentroids: { 2: [0, 500, 0], 3: [0, -500, 0] } }))).toBeCloseTo(0);
-    expect(overviewCommand(fight({ spread: 4000, teamCentroids: {} }), CAM)).toBe(`spec_goto 0 -1500 1300 ${((Math.atan2(1200, 1500) * 180) / Math.PI).toFixed(1)} 90.0`);
+    expect(overviewCommand(fight({ spread: 4000, teamCentroids: {} }), CAM)).toBe('spec_goto 0 -550 1053 60.0 90.0;spec_setang 60.0 90.0');
+    expect(overviewPose(fight({ spread: 0 }), CAM)).toMatchObject({ x: expect.closeTo(300, 6), z: expect.closeTo(100 + 600 * Math.sin(Math.PI / 3), 6), open: null });
+  });
+
+  it('turns the overview to look down a street heroes have walked rather than across the buildings beside it', () => {
+    // A street along y at x ≈ 0: the sides at y ±500 put the camera east of the fight (yaw 180), over cells no hero reached.
+    const street = new GroundMap();
+    for (let y = -3000; y <= 3000; y += 50) for (const x of [-100, -50, 0, 50, 100]) street.add([x, y, 0]);
+    const f = fight();
+    expect(openShare(street, f.centroid, 180, 550, 953)).toBe(0);
+    expect(openShare(street, f.centroid, 270, 550, 953)).toBe(1);
+    // It turns only as far as it must for a clear sight line: 255°, 15° short of straight down the street, still over it.
+    const v = overviewPose(f, CAM, street);
+    expect(v).toMatchObject({ yaw: 255, open: 1 });
+    expect(overviewCommand(f, CAM, street)).toBe(`spec_goto ${Math.round(v.x)} ${Math.round(v.y)} 1053 60.0 255.0;spec_setang 60.0 255.0`);
+    // Where the preferred direction is open too, it keeps it; with no ground seen yet, it keeps it as well.
+    const open = new GroundMap();
+    for (let x = -3000; x <= 3000; x += 50) for (let y = -3000; y <= 3000; y += 50) open.add([x, y, 0]);
+    expect(overviewPose(f, CAM, open)).toMatchObject({ yaw: 180, open: 1 });
+    expect(overviewPose(f, CAM, new GroundMap())).toMatchObject({ yaw: 180, open: null });
+    // A cell is open only with room above it: a rooftop as high as the sight line blocks it.
+    const roof = new GroundMap();
+    for (let y = -3000; y <= 3000; y += 50) for (const x of [-100, -50, 0, 50, 100]) roof.add([x, y, 900]);
+    expect(openShare(roof, f.centroid, 270, 550, 953)).toBe(0);
   });
 
   it('reframes close and far once per shot, after it has run long enough, never in a pre-kill lock', () => {
@@ -80,7 +102,10 @@ describe('observer framing: views and commands (P3)', () => {
     expect(resolveProfile({ camera: { farSteps: 4, closeHeroes: [3] } }).camera).toMatchObject({ farSteps: 4, closeHeroes: [3] });
     expect(() => resolveProfile({ camera: { closeSteps: 17 } })).toThrow(/0 to 16/);
     expect(() => resolveProfile({ camera: { closeSteps: 0 } })).toThrow(/greater than 0/);
-    expect(() => resolveProfile({ camera: { overview: { backMax: 700 } } })).toThrow(/backMax/);
+    expect(() => resolveProfile({ camera: { overview: { distMax: 500 } } })).toThrow(/distMax/);
+    expect(() => resolveProfile({ camera: { overview: { pitch: 90 } } })).toThrow(/pitch/);
+    expect(() => resolveProfile({ camera: { overview: { cooldownSec: -1 } } })).toThrow(/cooldownSec/);
+    expect(() => resolveProfile({ camera: { overview: { backMax: 1500 } } })).toThrow(/unknown setting/);
     expect(() => resolveProfile({ camera: { closeHeroes: [1.5] } })).toThrow(/hero IDs/);
   });
 });
@@ -190,12 +215,15 @@ describe('observer spectator agent with P3 framing (synthetic telemetry)', () =>
   });
 
   it('opens the first cut into a big fight with an overview, stays while the director keeps to it, then returns to the hero', () => {
-    const profile = prof({ camera: { overview: { minHeroes: 2, maxSec: 2 } } });
+    const profile = prof({ camera: { overview: { minHeroes: 2, maxSec: 2, cooldownSec: 0 } } });
     const r = play({ overview: true, profile });
     const ov = r.kinds('overview') as Extract<AgentNote, { kind: 'overview' }>[];
     // Both fights of the synthetic match are 1v1s: each one's first cut opens with an overview.
     expect(ov.map((o) => [o.fight, o.heroes, o.why])).toEqual([[1, 2, 'fight'], [2, 2, 'fight']]);
-    expect(ov[0]!.command).toMatch(/^spec_goto -?\d+ -?\d+ \d+ \d+\.\d \d+\.\d$/);
+    expect(ov[0]!.command).toMatch(/^spec_goto -?\d+ -?\d+ -?\d+ \d+\.\d \d+\.\d;spec_setang \d+\.\d \d+\.\d$/);
+    // With the default cooldown (60 s) the second fight, seconds later, opens without one.
+    const cooled = play({ overview: true, profile: prof({ camera: { overview: { minHeroes: 2, maxSec: 2 } } }) });
+    expect(cooled.kinds('overview').map((o) => (o as { fight: number }).fight)).toEqual([1]);
     // Then, after camera.overview.maxSec, back to the hero with spec_player and close view (framing off, but the free cam must end).
     const k = r.link.sent.indexOf(ov[0]!.command);
     expect(r.link.sent[k + 1]).toBe(`spec_player ${ov[0]!.controller};${closeLine}`);
@@ -279,10 +307,12 @@ describe('observer replay camera estimate (synthetic telemetry)', () => {
     const own = prof({ camera: { afterCutMs: 300 } });
     expect(cameraEstimate(log, hero, own, { framing: true, overview: false }).lines).toBe(2 * cuts);
     // An overview replaces a fight's first cut and adds a return cut.
-    const ov = prof({ camera: { overview: { minHeroes: 2 } } });
+    const ov = prof({ camera: { overview: { minHeroes: 2, cooldownSec: 0 } } });
     const e = cameraEstimate(log, hero, ov, { framing: false, overview: true });
     expect(e.overviews).toBe(2);
     expect(e.lines).toBe(e.cuts + e.overviews);
+    // The cooldown (60 s by default) leaves the second fight, seconds later, without one.
+    expect(cameraEstimate(log, hero, prof({ camera: { overview: { minHeroes: 2 } } }), { framing: false, overview: true }).overviews).toBe(1);
     // The reframe of the 1v1: turned down in the pre-kill lock, sent with a higher lock.
     const score = { overheadSpread: 680 };
     const rl = await lines(prof({ score }));

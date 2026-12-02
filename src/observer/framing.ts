@@ -7,7 +7,7 @@ import type { ScoredEngagement, ShotKind } from './scoring.js';
  * camera's mode or zoom, so every view is an absolute recipe:
  * - close view (over the shoulder): `spec_dolly_in` sent `closeSteps` times ("At zero, this will switch to in eye mode");
  * - far view (chase): close view, then `spec_dolly_out` `farSteps` times;
- * - overview: one `spec_goto x y z pitch yaw` above a big fight ("changes the spectate mode to roaming"), and back to a
+ * - overview: `spec_goto x y z pitch yaw` (and `spec_setang`) above a big fight ("changes the spectate mode to roaming"), and back to a
  *   hero with `spec_player` plus close or far view.
  * All three commands are in the game's command list; none has been tried on a live client yet (docs/OBSERVER.md §7).
  * The view is chosen at the cut; a shot is reframed at most once, never during a pre-kill lock.
@@ -92,19 +92,78 @@ export function acrossYaw(f: FightShape): number | null {
 }
 
 /**
- * `spec_goto` for an overview of the fight: back from its centre by its spread (within `backMin`–`backMax`), raised from
- * `upMin` to `upMax` in step, pitched down at the centre. Source pitch is positive looking down.
+ * Where heroes have stood, on a grid of `cellSize` units: the lowest height seen in each cell. Telemetry carries no map
+ * geometry, but a street a hero walked has open sky above it, and a cell no hero ever reached is most likely inside a
+ * building. The overview uses it to look down a street rather than across the buildings beside it.
  */
-export function overviewCommand(f: FightShape, cfg: CameraConfig): string {
+export class GroundMap {
+  private floors = new Map<number, number>();
+  constructor(readonly cellSize = 150) {}
+  private key(x: number, y: number) { return (Math.floor(x / this.cellSize) + 4096) * 8192 + Math.floor(y / this.cellSize) + 4096; }
+  add(p: readonly [number, number, number]) {
+    const k = this.key(p[0], p[1]); const f = this.floors.get(k);
+    if (f === undefined || p[2] < f) this.floors.set(k, p[2]);
+  }
+  /** The lowest height a hero has stood at in the cell holding (x, y), or null when none has been there. */
+  floor(x: number, y: number): number | null { return this.floors.get(this.key(x, y)) ?? null; }
+  get cells(): number { return this.floors.size; }
+}
+
+/** A sample of the sight line is open when a hero has stood in its cell this far below the line, or more. */
+const SIGHT_CLEARANCE = 100;
+/** Turning the overview from the preferred yaw (sides left and right) costs this share of open sight line per 180°. */
+const TURN_COST = 0.3;
+
+/**
+ * The share of the sight line's ground track, from the fight's centre out to below the camera (`back` units at `yaw`,
+ * rising to `up`), that runs over cells a hero has stood in with room above them (`GroundMap`).
+ */
+export function openShare(g: GroundMap, centre: readonly [number, number, number], yaw: number, back: number, up: number): number {
+  const r = (yaw * Math.PI) / 180; const step = g.cellSize;
+  let open = 0; let n = 0;
+  for (let h = step; h <= back + 1e-6; h += step) {
+    const f = g.floor(centre[0] - h * Math.cos(r), centre[1] - h * Math.sin(r)); n++;
+    if (f !== null && f + SIGHT_CLEARANCE <= centre[2] + (up * h) / back) open++;
+  }
+  return n ? open / n : 0;
+}
+
+/** Where an overview puts the free camera; `open` is its sight line's `openShare` (null without a ground map). */
+export interface OverviewPose { x: number; y: number; z: number; pitch: number; yaw: number; open: number | null }
+
+/**
+ * The overview of a fight: `distMin` + `distPerSpread` × its spread from the centre (at most `distMax`), looking down at
+ * `pitch`. The yaw puts Amber on the left (`acrossYaw`) unless the ground map says another of 24 directions has a
+ * clearer sight line, at `TURN_COST` per 180° turned: the first live run's camera, looking across the lanes from
+ * 1000–1900 units at 37–39°, often had buildings in the way (December 2026).
+ */
+export function overviewPose(f: FightShape, cfg: CameraConfig, ground: GroundMap | null = null): OverviewPose {
   const o = cfg.overview;
-  const back = clamp(f.spread, o.backMin, o.backMax);
-  const share = o.backMax > o.backMin ? (back - o.backMin) / (o.backMax - o.backMin) : 0;
-  const up = o.upMin + share * (o.upMax - o.upMin);
-  const yaw = acrossYaw(f) ?? o.defaultYaw;
-  const r = (yaw * Math.PI) / 180;
-  const [cx, cy, cz] = f.centroid;
-  const n = (v: number) => (Object.is(Math.round(v), -0) ? 0 : Math.round(v));
-  return `spec_goto ${n(cx - back * Math.cos(r))} ${n(cy - back * Math.sin(r))} ${n(cz + up)} ${deg(Math.atan2(up, back)).toFixed(1)} ${yaw.toFixed(1)}`;
+  const dist = clamp(o.distMin + o.distPerSpread * f.spread, o.distMin, o.distMax);
+  const p = (o.pitch * Math.PI) / 180; const back = dist * Math.cos(p); const up = dist * Math.sin(p);
+  const preferred = acrossYaw(f) ?? o.defaultYaw;
+  let yaw = preferred; let open: number | null = null;
+  if (ground && ground.cells) {
+    let best = -Infinity;
+    for (let k = 0; k < 24; k++) {
+      const y = (preferred + k * 15) % 360; const share = openShare(ground, f.centroid, y, back, up);
+      const score = share - (TURN_COST * Math.min(k * 15, 360 - k * 15)) / 180;
+      if (score > best + 1e-9) { best = score; yaw = y; open = share; }
+    }
+  }
+  const r = (yaw * Math.PI) / 180; const [cx, cy, cz] = f.centroid;
+  return { x: cx - back * Math.cos(r), y: cy - back * Math.sin(r), z: cz + up, pitch: o.pitch, yaw, open };
+}
+
+/**
+ * The overview's console line: `spec_goto x y z pitch yaw`, then `spec_setang pitch yaw`, since guides disagree on whether
+ * `spec_goto` applies its angles (both commands are in the client's command list; Source pitch is positive looking down).
+ */
+export function overviewCommand(f: FightShape, cfg: CameraConfig, ground: GroundMap | null = null): string {
+  const v = overviewPose(f, cfg, ground);
+  const n = (x: number) => (Object.is(Math.round(x), -0) ? 0 : Math.round(x));
+  const ang = `${v.pitch.toFixed(1)} ${v.yaw.toFixed(1)}`;
+  return `spec_goto ${n(v.x)} ${n(v.y)} ${n(v.z)} ${ang};spec_setang ${ang}`;
 }
 
 /** The shot on air, as the reframe rule needs it. `at` and `until` are on one clock (the agent's ms, a replay's seconds). */
@@ -281,6 +340,7 @@ export function cameraEstimate(log: Decision[], heroIdOf: (controller: number) =
     if (pending && a && t >= a.at + cam.reframeMinSec) { const d = pending; pending = null; reframe(d, a.at + cam.reframeMinSec); }
   };
   let lastKind: ShotKind = 'pov';
+  let lastOverview = -Infinity;
   for (const d of log) {
     if (d.action === 'suspend' || !d.shot) continue;
     const a = onAir();
@@ -294,8 +354,8 @@ export function cameraEstimate(log: Decision[], heroIdOf: (controller: number) =
       if (cur?.view === 'overview' && f?.id === cur.engagementId) { cur.controller = d.shot.target; continue; }
       const fresh = !!f && !shown.has(f.id);
       if (f) shown.add(f.id);
-      if (on.overview && fresh && d.mode !== 'manual' && wantsOverview(f, cam)) {
-        r.overviews++; r.lines++; pending = null; roaming = true;
+      if (on.overview && fresh && d.mode !== 'manual' && wantsOverview(f, cam) && d.time - lastOverview >= cam.overview.cooldownSec) {
+        r.overviews++; r.lines++; pending = null; roaming = true; lastOverview = d.time;
         air = { controller: d.shot.target, view: 'overview', engagementId: f.id, at: d.time, reframed: false, until: d.time + cam.overview.maxSec };
         continue;
       }

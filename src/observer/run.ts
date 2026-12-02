@@ -2,6 +2,7 @@ import { initialState, step, type Decision, type DirectorCommand, type DirectorS
 import { WorldModel, type HeroFrame, type WorldFrame } from './frames.js';
 import { computeMetrics, emptyMoments, FightLog, objectiveHeroes, type KillCheck, type MomentMetrics, type ReplayMetrics, type Segment } from './metrics.js';
 import { slotFrom, type PlanSlot } from './planner.js';
+import { GroundMap } from './framing.js';
 import type { DirectorConfig } from './profiles.js';
 
 /**
@@ -32,6 +33,8 @@ export interface RunResult {
 
 export class ShadowRun {
   readonly world: WorldModel;
+  /** Where heroes have stood this match: the overview looks down open streets (framing.ts). */
+  readonly ground = new GroundMap();
   state: DirectorState = initialState();
   /** The newest decision, and the heroes of the frame it was made on. */
   last: Decision | null = null;
@@ -101,7 +104,7 @@ export class ShadowRun {
     for (const h of frame.heroes) {
       const r = this.roster.get(h.controller) ?? { controller: h.controller, slot: null, name: null, team: h.team, heroId: null, framesWithPosition: 0 };
       r.slot = h.slot ?? r.slot; r.name = h.name ?? r.name; r.team = h.team; r.heroId = h.heroId ?? r.heroId;
-      if (h.position) r.framesWithPosition++;
+      if (h.position) { r.framesWithPosition++; if (h.alive) this.ground.add(h.position); }
       this.roster.set(h.controller, r);
     }
 
