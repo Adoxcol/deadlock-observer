@@ -1,0 +1,898 @@
+> Extracted from the PUG project. References to its web console, server shadow service, roles and database describe the original integration, which is not included here. See [README](../README.md) for standalone setup.
+
+# Smart Observer director
+
+The director decides **who the spectator camera should show and why**. It runs in three places:
+
+- on recorded telemetry (replay, §1), to test and tune it;
+- live on every match the server tracks (shadow mode, §6, with a staff console). This sends no camera commands;
+- as a **standalone spectator** (§7): a command-line agent on the observer PC that moves a real spectator client's camera with
+  `spec_player <entity index>` (or the top bar command). It needs only live-events and the client, not the PUG server.
+
+Background and the reasoning behind the design: [SMART_OBSERVER_FEASIBILITY.md](SMART_OBSERVER_FEASIBILITY.md) §6–§7.
+Recording real matches: [OBSERVER_TEST_KIT.md](OBSERVER_TEST_KIT.md).
+
+> **The default profile is untuned.** Every radius, weight and threshold in `profiles.ts` is a placeholder chosen so the engine runs.
+> None has been measured on a real match. Replay output says so at the top. Read its numbers as a test of the engine, not of the camera,
+> until the profile has been tuned on real recordings (§5).
+
+---
+
+## 1. Try it
+
+```powershell
+npm run observer -- replay recordings/<recording>.ndjson.gz
+```
+
+| Option | Effect |
+|---|---|
+| `--profile <file.json>` | Overrides the default profile (§4) |
+| `--plan <seconds>` | Also run the lookahead planner (§2) as it would for a picture this far behind telemetry, and report its camera beside the director's. More than `plan.marginSec` (2.5 s); 20 is a typical broadcast delay |
+| `--camera` | Also estimate the console lines per minute the spectator's P3 options (`--framing`, `--overview`, §7) would send over the replay, against one per cut today |
+| `--no-log` / `--max-log <n>` | Hide or shorten the decision log |
+| `--json` | Everything (decisions with every score term, segments, kill checks, metrics) as JSON |
+| `--out <file>` | Write to a file instead of the terminal |
+
+Any recording from `record`, or from the server with `LIVE_RECORD_DIR` set, works. A recording without hero positions makes the
+director stay suspended, and the report says so.
+
+**Privacy:** the report names players and shows who was about to die where. Treat it like the recording: staff only.
+
+---
+
+## 2. How it works
+
+```
+live-events payloads (recording or LiveManager)
+  └─ frames.ts       WorldModel: heroes, objectives, kills → WorldFrame at 10 steps per game second
+      └─ engagements.ts  union-find fights + stable ids across frames
+          └─ scoring.ts      explainable score per fight; ambient ranking when nobody fights
+              └─ director.ts     step(state, frame, profile, commands) → { state, decision }   (pure, deterministic)
+                  └─ camera.ts       CameraController: NullController (shadow) only, for now
+planner.ts               lookahead planner: plans the shots over the seconds telemetry already knows (spectator agent, replay --plan)
+framing.ts               P3 camera framing: close/far dolly recipes, the overview spec_goto, the clean feed (spectator agent, replay --camera)
+run.ts                   ShadowRun: feeds events in one at a time, steps the director, keeps log, segments and kill checks
+replay.ts + metrics.ts   a ShadowRun over a recording, report decisions and metrics
+service.ts               a ShadowRun per live match (LiveManager listener), staff-only topic and commands (§6)
+access.ts                who may see a match's observer data (§6)
+profiles.ts              default profile (placeholders) and validated overrides
+```
+
+Replay and the live service share `run.ts`, so a recording of a match replays to the same decisions the live service made. The two
+exceptions: operator commands (live only) and the wall-clock staleness check (§6).
+
+**Time** is game time (`game_time`). An event without it gets `tick / 64` plus the last tick/game-time offset (64 ticks per second is
+the interval upstream reads from the demo's server info). The director steps once all events of a tick have arrived, at most 10 times
+per game second. Decisions are stamped with game time and tick, so a later sync layer can schedule them against the observer client's
+playback (gate G5).
+
+**Stream start (seen November 2026, current live-events image).** Each stream opens with a bare `tick_end` at tick 0, game time 0,
+wherever the match is. Then the first tick or two carry raw `tick / 64` as their game time (24:04 on a match whose clock read 22:00),
+and only then the real clock. `StreamStartFix` (`frames.ts`) passes the tick-0 marker on without its tick and time, holds those first
+ticks, and times them back from the first real clock. It does this again at each reconnect. Without it the director froze on
+the raw time for minutes, and replays counted from 0:00.
+
+**World model** (`frames.ts`). Uses only fields the stream provides; anything missing stays null:
+
+| Signal | Source |
+|---|---|
+| Position, velocity | `player_pawn` `position`; velocity is an EMA (`velocityTauSec`), reset on jumps faster than `teleportSpeed` |
+| Health ratio | `player_pawn` `health` / `max_health` |
+| Damage taken | Health drops, in a window that halves every `damageHalfLifeSec` |
+| Damage dealt | Rises in the controller's cumulative `hero_damage`, same window |
+| Alive | `hero_killed` or health 0 marks the hero dead. A dead hero's controller moves to an observer pawn (4.0 s after every death in four recordings) and back to the hero pawn at the respawn: while it's away the hero stays dead, and positive health once it's back is the respawn. Without that switch, positive health counts only `respawnGuardSec` (5 s) after the death: in December 2026 a dead pawn reported positive health 3.2 s after a death, which the old 2 s guard took for a respawn, and the director later cut to the dead hero (§7, Tested so far). Deaths are kept 2 minutes so the agent can tell whether a hero is dead in the picture |
+| Who, slot, name, team | The `player_controller`'s `entity_index` (the number `spec_player` takes, G4), `player_slot`, `steam_name`, `team` (teams 2 and 3 only) |
+| Objectives | The entity types listed in `analyze.ts` (`OBJECTIVE_TYPES`): health drops near a fight |
+| Kills | `hero_killed`; pawn indices resolved to players through the pawn's `controller` field or the controller's `pawn` |
+| Ultimate ready, cast (P2) | The controller's `ultimate_trained` and `ultimate_cooldown_end`. The end is on the server clock (tick / 64), not game time: read on game time, 104 of 234 casts in three recordings seemed to come before the previous end, on the server clock 8 did. Ready: trained and past the end. A cast: the end jumps forward by more than `ULT_CAST_MIN_SEC` (10 s) from a ready state |
+| Mid-Boss (P2) | The `mid_boss` entity: its position is the pit, its health reaching 0 a kill. The next spawn is 7, 6, then 5 minutes after each kill (`MID_BOSS_RESPAWN_SEC`; the three recordings matched to the second) |
+| Urn and Rift (P2) | No entity: only the game's `music_queue` events (`queue_name`). `idol_announce` came at each Urn and `koth_announce` at each Rift on the schedule in three recordings; **which cue is which objective is inferred, not documented**, and the telemetry doesn't say where either is |
+
+**Engagements** (`engagements.ts`). Opposing heroes within `engageRadius` are fighting. So are opposing heroes within `fireRadius` while
+either is under fire (has lost `underFireRatio` of its max health over the damage window), because Deadlock fights happen at gun range;
+the damage source isn't known, so this can also catch trooper damage. Within `threatRadius`, heroes count if they are
+closing at `minClosingSpeed` or faster with a time-to-contact up to `ttcMaxSec` (an *imminent* fight). Allies within `supportRadius` join.
+Groups with both teams are engagements. Each keeps its id while its membership overlaps, and for `engagementGraceSec` if it flickers out.
+
+**Score** (`scoring.ts`). Every term is 0–1, multiplied by its weight and the phase factor, and kept for the explanation:
+
+| Term | Meaning |
+|---|---|
+| intensity | Health bars lost in the fight over the damage window, saturating (`intensityScale`) |
+| killThreat | Highest (1 − health ratio) × pressure of any member. Pressure: enemies within the engage radius (`pressureEnemies` = full), or damage coming in. The best predictor of the next kill |
+| size | log₂(1 + heroes) / log₂(13), so a 6v6 beats a 1v1 without being worth six times as much |
+| objective | Weighted (`objectiveWeights`) objective damage within `objectiveRadius`. Which in-game objective each entity type is hasn't been verified |
+| anticipation | For an imminent fight: 1 − ttc / `ttcMaxSec`. 0.8 for a gank (two or more enemies converging on a hero with no ally near) |
+| momentum | Rise of the rest of the score over `momentumWindowSec` |
+| stakes (P2) | The biggest of: a member cast an ultimate in the last `ultCastSec` (1); the share of members with one ready × `ultReady`; the fight is at the Mid-Boss pit while it's up (`pitAlive`), or ramping 0 → 1 over the `pitLeadSec` before a respawn; an Urn or Rift cue in the last `cueSec` (`cue`). The decision log names the part (`ult-cast`, `ult-ready`, `mid-boss`, `urn`, `rift`). Settings in `score.stakes`, all placeholders |
+
+Phase (early, mid, late at `phaseStartsMin`) only changes weights. The fight's **focus** is its hero most likely to be in the next kill
+(highest kill threat; pressure counts enemies within the engage radius, or within `fireRadius` while the hero is under fire), else a gank target, else the most involved hero. The **shot kind** is a recommendation: POV when each side has
+at most 2 heroes, chase for bigger fights, overhead from `overheadMinHeroes` heroes or a wide spread. When nobody fights, heroes are
+ranked for **ambient** mode by enemy proximity, low health, souls, objective (damage nearby, or the Mid-Boss pit before a respawn)
+and push (P2: the hero's team has at least `pushMinAdvantage` more heroes alive and the hero is at an enemy objective, as after a
+won fight) (`ambientWeights`).
+
+**Sides and team balance** (`director.ts`). Each side of a fight is its own candidate, shot on that side's focus (picked the same
+way among its heroes alone); the side without the fight's focus scores `otherSideShare` of the fight. Every candidate's score is
+then multiplied by its team's balance factor. Each team's screen time is counted with a `teamHalfLifeSec` half-life, and the factor
+is 1 + `teamBalanceGain` × (0.5 − the team's share), kept between `teamBalanceMin` and `teamBalanceMax`. It starts once there are
+5 s of screen time, and only counts while the less-shown team has at least `teamBalanceMinAlive` heroes alive (a team that's
+mostly dead isn't worth more air). A game pause stops the count. This and the rules below marked P1 come from the research report
+`reports/Deadlock observer camera directing.md`; the numbers are placeholders, measured only on the three replays in §5.
+
+**Switching** (`director.ts`), in priority order:
+
+| Rule | Why code | Setting |
+|---|---|---|
+| Stale telemetry or no hero to show: suspend automation, never guess | `telemetry-stale`, `no-heroes` | `world.staleSec` |
+| Operator take: show that hero until released | `manual` | command `take` / `release` |
+| The hero on camera died: stay on the death, then cut to whichever scores most: the killer, the victim's nearest live teammate within `threatRadius` (both get `followupBonus`) or the best shot elsewhere. All three carry the balance factor, so the camera follows the killer about as often as it stays with the victim's team (P1) | `death-hold`, `kill-followup`, `kill-teammate`, `kill-next` | `deathHoldSec`, `followupBonus` |
+| Operator lock: keep the target | `locked` | command `lock` / `unlock` |
+| Game paused: hold. Screen time and the one-team clock stop | `paused` | |
+| Never stay on a dead or vanished hero | `target-dead`, `target-lost` | |
+| The target walked out of the fight being shown: stay with the fight | `refocus` | |
+| Never leave a fight whose kill threat is high (pre-kill lock). It holds the fight, not the hero: the fight's other side stays open on the side-swap rules, and at the one-team cap the camera cuts to it (P1) | `pre-kill-lock`, `side-swap`, `team-balance` | `lockThreat` |
+| No switch right after a switch | `cooldown` | `cooldownSec` |
+| Emergency: a kill is imminent in another fight (its kill threat at least `emergencyThreat`) and the shot on camera is calm: it scores below `calmScore`, or its own fight's kill threat is `emergencyGap` lower (December 2026: with two fights at once, a busy trade at full health no longer keeps the camera from a kill elsewhere). Past the minimum hold and the confirmation, never past the pre-kill lock | `emergency` | `emergencyThreat`, `calmScore`, `emergencyGap` |
+| Minimum hold (shorter for the other side of the fight on camera, longer in ambient) | `min-hold` | `minHoldSec`, `sideSwapMinHoldSec`, `ambientMinHoldSec` |
+| One-team cap: after this long on one team's heroes, cut to the other team's best shot (a fight, or a team with `teamBalanceMinAlive` alive) (P1) | `team-balance` | `teamRunCapSec` |
+| Ambient rotation; the other team's best is taken when it scores within `quietTeamPreference` of the best (P1) | `ambient-rotate` | `ambientMaxHoldSec`, `quietTeamPreference` |
+| A challenger must beat the current score (with its balance factor) + `continuityBonus` by `hysteresis`, or `sideSwapHysteresis` for the other side of the same fight, for `confirmSec`. The margin fades with the shot's age (P2): all of it up to the minimum hold, then down in a straight line to 0 at 1.5 × `targetShotSec` (`ambientTargetShotSec` in ambient), so a long shot gives way sooner (`fadedMargin`). Another fight is confirmed as a fight, so the balance moving its best side doesn't restart the wait | `confirming`, `better-shot`, `side-swap` | `targetShotSec`, `ambientTargetShotSec` |
+| A target shown in the last `pingPongWindowSec` loses `pingPongPenalty` of its score | | |
+
+A fight that reaches the hero on camera is adopted without a cut. A shot-kind change on the same hero is a `reframe`, at most every
+`reframeHoldSec`. Modes: `ambient`, `imminent`, `engaged`, `objective` (objective is the largest term), `aftermath` (after a death or the
+end of the fight on camera, `aftermathSec`), `manual`, `degraded`.
+
+**Lookahead planner** (`planner.ts`, P2, research report item 10). A client watching the broadcast shows the match 20 s or more
+after telemetry has it, so for the next `lead − plan.marginSec` seconds of its picture (at most `horizonSec`) the agent already knows
+who fights, who dies and who kills. The planner uses that instead of reacting. Every `slotSec` (0.5 s) the director's view is kept
+as a slot: what showing each hero is worth (their side of a fight, members other than the side's focus at `memberShare`, or their
+ambient score), who is dead, the fights and the kills. Over the slots between the picture and the newest telemetry the planner picks
+the sequence of shots that scores best, by dynamic programming (exact for this score):
+
+- **gains:** value × time on camera, with the team balance factor; a dead hero, while shown (up to `aftermathSec`), is worth
+  `deathValueShare` of their value alive. Each kill in a shot earns `killReward` on the victim or the killer (`fightKillShare` of it
+  on another hero of the fight), all of it with `leadInSec` of lead-in (less without), and `aftermathShare` of it when the shot
+  ends less than `aftermathSec` after the kill. Each kill in a shot also earns a flat `killSeenReward` (4), whatever its lead-in or
+  aftermath, except on a victim the shot reached less than `arriveDeathSec` before the death: with two kills a few seconds apart in
+  two fights, it pays for a short aftermath on the first to catch the second. A kill that has already passed keeps its claim until
+  its aftermath is over, so the planner doesn't cut away as soon as the kill is behind it;
+- **costs:** `cutCost` per cut; a shot-length cost around `medianShotSec` (log-normal, `shotSigma`, `rhythmWeight`); a hard
+  `minShotSec` unless the hero dies or leaves (then `shortShotCost`); `pingPongCost` to return to a hero shown in the last
+  `pingPongSec`; `cutAwayCost` to leave a hero less than `cutAwaySec` before a kill they're in; `arriveDeathCost` to cut onto a
+  hero who dies within `arriveDeathSec`.
+
+It plans again every slot and commits only a cut due now. It keeps its previous plan unless the new one scores `replanMargin` more,
+so the camera doesn't wobble as the window slides; the same slots always give the same plan. Anti-spoiler: a kill is worth the same
+on the victim and the killer, so which side gets the camera comes from the build-up and the team balance, not from knowing who
+dies. The spectator agent uses it (on by default since December 2026; `--no-plan` or `"plan": false` turns it off, §7) while the
+measured or estimated picture delay is at least `plan.minLeadSec` (6 s) and no operator take is on; otherwise the director's own
+decisions cut, as before. Its cuts are labelled `planned` (or `initial`, `target-dead`, `target-lost`). It's on by default because
+with two fights at once it is the one that knows which will produce the next kill (§5, Two fights at once). **Measured on replays
+only**: it hasn't run on a live client yet.
+
+---
+
+## 3. Reading a replay report
+
+| Metric | Meaning |
+|---|---|
+| Kill coverage, on camera | Victim or killer was the hero on camera when the kill happened |
+| Kill coverage, in the fight | …or the victim was in the fight on camera |
+| Anticipation | For covered kills: how long the camera had been on that hero before the kill |
+| Switches/min, hold per target | Pace of the cutting; holds exclude suspended stretches and game pauses |
+| Team balance | Each team's share of screen time; fixed 2-minute windows (with at least 1 minute on camera) where one team had 65 % or more of it, and the worst window |
+| Time on one team | Unbroken time on one team's heroes before a cut to the other (median, p90, longest), and the share of cuts that change team |
+| After a kill-followup | From each cut to the killer, how long the camera stayed on the killer's team |
+| Shot lengths | Shots per length band, shots under 2 s, and A→B→A returns within 20 s |
+| Kills with the victim on camera ≥ 2 s before | Lead-in over all kills, not only the covered ones |
+| Cut timing (P2) | Kills in the shot with under 3 s of lead-in; the killer's share of the on-camera kills; cuts away from a hero less than 1.5 s before a kill they're in, and less than 2 s after one (the aftermath cut short); cuts onto a hero who dies within 2 s |
+| Fights with a kill (P2) | From each fight's start to the camera's first look at one of its heroes (median, p90), fights never shown, and the same for the fights that began while the camera wasn't on another fight (with two fights at once, one has to wait) |
+| Objectives, ultimate casts (P2) | Seconds with an objective under attack and a hero near it, and the share with such a hero on camera; ultimate casts with the caster or their fight on camera |
+| Planned camera (`--plan`) | The same metrics for the lookahead planner's camera, and how often a new plan lost to the one before (`replanMargin`) |
+| Time by mode | Share of game time per mode |
+| Suspended, game paused | Time with automation off (stale telemetry, no positions), and time with the game paused. Pauses are left out of the hold, team and rhythm figures |
+
+Kills whose victim can't be tied to a hero are listed separately and not counted. These metrics compare the camera with the telemetry;
+they don't measure what viewers think. That needs human review of the same match.
+
+The decision log lists every switch, reframe and suspension with the reason, the fight's sides, age and biggest score terms (or the
+ambient score), the team balance factor on the shot when it isn't 1, and the command shadow mode would have planned.
+
+---
+
+## 4. Profiles
+
+A profile is a JSON file with any subset of `DEFAULT_PROFILE` (`src/observer/profiles.ts`). Unknown keys, wrong types and
+non-positive radii or times are rejected; so are `teamBalanceMin` above 1, `teamBalanceMax` below 1, a negative `teamBalanceGain`, and
+`otherSideShare` or `quietTeamPreference` outside 0 to 1. New keys are only allowed in `score.objectiveWeights` and
+`score.phaseWeights.*`. `"teamBalanceGain": 0` turns the balance factor off (the one-team cap stays); `switching.emergencyGap` is not
+negative, and above 1 turns its part of the emergency rule off. In `camera` (P3, §7),
+`closeSteps` and `farSteps` are whole numbers up to 16 (the dolly's levels; `closeSteps` above 0), `closeHeroes` a list of hero IDs,
+and the overview's `backMax` and `upMax` at least `backMin` and `upMin`.
+
+```json
+{
+  "name": "lan-final",
+  "untuned": false,
+  "engage": { "engageRadius": 1000, "threatRadius": 2600 },
+  "switching": { "minHoldSec": 6, "hysteresis": 0.35 },
+  "score": { "weights": { "killThreat": 2 } }
+}
+```
+
+Set `untuned` to `false` only for a profile that was actually tuned (§5); the report's warning depends on it.
+
+---
+
+## 5. Tuning (to do with real recordings)
+
+1. Record at least two real matches (test kit §3, or `LIVE_RECORD_DIR` on the server).
+2. Run `analyze` first: it gives the hero position bounds (map scale), event rates and whether `max_health` and `hero_damage` arrive.
+3. Set the radii from the data: fights in the decision log should match fights on the broadcast or the post-match replay. Too many
+   imminent fights that never happen → lower `ttcMaxSec` or `threatRadius`; supporters missing → raise `supportRadius`.
+4. Tune pacing with the metrics: kill coverage up, switches per minute and very short holds down. Change one group at a time and
+   replay the same recordings, since replays are deterministic.
+5. Have a human observer watch the same matches and compare. Their choices are also the labelled data any later learning would need.
+
+**P1 on three recorded matches** (November 2026; default profile; the same replay code with the old and the new director; game
+pauses left out of both). The other P1 default changes went in with it: souls count for less in ambient (`carry` 0.2 → 0.05),
+`deathHoldSec` 1.75 → 2, ambient holds 8–15 s → 6–12 s.
+
+| Metric | Before (A / B / C) | After (A / B / C) |
+|---|---|---|
+| 2-min windows with one team ≥ 65 % | 8/17 · 3/9 · 4/9 | 0/17 · 0/9 · 0/9 |
+| Longest time on one team | 107.5 · 88.0 · 100.5 s | 45.1 · 37.7 · 26.9 s |
+| Time on one team, p90 | 41.2 · 37.8 · 35.6 s | 24.3 · 22.3 · 21.2 s |
+| Cuts that change team | 59 · 57 · 59 % | 66 · 70 · 73 % |
+| On the killer's team after a kill-followup, median / p90 | 16.8/50.3 · 13.1/33.7 · 15.1/51.1 s | 13.2/29.5 · 12.0/14.9 · 6.3/17.1 s |
+| Screen time Amber / Sapphire | 53/47 · 58/42 · 53/47 % | 51/49 · 50/50 · 50/50 % |
+| Switches per minute | 5.2 · 5.1 · 5.0 | 6.2 · 6.2 · 6.1 |
+| Hold per target, median | 10.4 · 10.2 · 9.4 s | 9.7 · 8.0 · 8.3 s |
+| Shots of 30 s or more | 6 · 1 · 3 | 0 · 0 · 0 |
+| Shots under 2 s | 5 · 0 · 4 | 6 · 5 · 2 |
+| A→B→A returns within 20 s | 18 · 4 · 9 | 6 · 6 · 1 |
+| Kills: victim in the fight on camera | 94 · 92 · 70 % | 95 · 90 · 84 % |
+| Kills: victim or killer on camera | 57 · 48 · 49 % | 62 · 46 · 58 % |
+| Kills with the victim on camera ≥ 2 s before | 79 · 84 · 58 % | 76 · 78 · 70 % |
+| Anticipation (covered kills), median | 8.9 · 12.2 · 12.4 s | 6.4 · 8.2 · 5.8 s |
+
+What got worse: the camera arrives at a fight later before its kills (anticipation), lead-in fell in two matches, and B gained five
+shots under 2 s, mostly the existing `refocus` rule (the hero on camera walked out of the fight) firing right after a side swap.
+These numbers compare the camera with the telemetry only; nobody has watched the result yet (step 5).
+
+**P2 on the same three matches** (November 2026; default profile; game pauses left out). Items 9 (fading hysteresis) and 11
+(stakes, push) change the director itself; item 10, the planner, is measured with `replay --plan 20` (a picture 20 s behind
+telemetry, so it plans 17.5 s ahead) beside the director on the same replay. The P2 columns were measured again in December 2026,
+with the respawn fix (§2, Alive) and the Mid-Boss stake `pitAlive` lowered from 0.3 to 0.1 (below); the P1 column predates both.
+
+| Metric (A / B / C) | Director after P1 | Director after P2 | Planned camera |
+|---|---|---|---|
+| Kills: victim in the fight on camera | 95 · 90 · 84 % | 96 · 90 · 79 % | 94 · 92 · 93 % |
+| Kills: victim or killer on camera | 62 · 46 · 58 % | 68 · 48 · 51 % | 65 · 68 · 67 % |
+| Kills with the victim on camera ≥ 2 s before | 76 · 78 · 70 % | 80 · 70 · 67 % | 93 · 90 · 86 % |
+| Kills in the shot with under 3 s of lead-in | – | 22 · 31 · 18 % | 3 · 4 · 10 % |
+| Killer's share of on-camera kills | – | 26 · 33 · 32 % | 31 · 47 · 45 % |
+| Cuts away < 1.5 s before a kill / < 2 s after one | – | 1/5 · 1/3 · 0/3 | 0/2 · 0/1 · 0/2 |
+| Cuts onto a hero who dies within 2 s | – | 11 · 6 · 3 | 0 · 0 · 0 |
+| Fight arrival p90 (fights with a kill) | – | 11.3 · 9.9 · 18.2 s | 9.1 · 5.9 · 16.4 s |
+| …for fights that began with the camera free | – | 2.3 · 3.7 · 1.1 s | 0.9 · 1.4 · 2.4 s |
+| Fights with a kill never shown | – | 1 · 2 · 1 | 3 · 3 · 0 |
+| Switches per minute | 6.2 · 6.2 · 6.1 | 6.4 · 6.4 · 6.2 | 6.2 · 7.0 · 7.1 |
+| Hold per target, median | 9.7 · 8.0 · 8.3 s | 8.7 · 9.0 · 8.3 s | 7.7 · 7.7 · 7.1 s |
+| Shots under 2 s | 6 · 5 · 2 | 6 · 2 · 3 | 2 · 0 · 0 |
+| A→B→A returns within 20 s | 6 · 6 · 1 | 11 · 5 · 3 | 7 · 3 · 5 |
+| 2-min windows with one team ≥ 65 % | 0/17 · 0/9 · 0/9 | 1/17 · 0/9 · 0/9 | 0/17 · 0/9 · 0/9 |
+| Objectives under attack: a hero there on camera | – | 44 · 48 · 47 % | 48 · 60 · 48 % |
+| Ultimate casts on camera | – | 77 · 88 · 62 % | 80 · 88 · 58 % |
+
+Against the report's goals for the planner: under 5 % of covered kills with less than 3 s of lead-in (4.8 % over the three
+matches, 8 of 165, but C 10 %); no bad cuts (met); the killer 30–50 % of on-camera kills (met); fight arrival p90 under 5 s (met only for fights
+that began with the camera free; a fight that starts while the camera is on another one waits). What got worse: the director's C
+match still covers fewer kills than after P1 (victim in the fight 84 → 79 %, 2 kills), and B's lead-in of 2 s or more fell
+78 → 70 %. In C the Mid-Boss stake held the camera on quiet fights at the pit while kills happened elsewhere: with `pitAlive` 0.3
+C fell to 74 % (77 % with the respawn fix), with 0.1 (the default now) 79 %, and with 0 it is back to 84 % but A loses 2–3
+points, so 0.1 stays. The planner returns to a hero within 20 s more often than the director in C (it costs a
+return to a hero already shown, but not one inside the plan it is making, B → C → B ahead), and never showed 3 kill fights in A
+and in B.
+**P3 command load on the same three matches** (December 2026; default profile; `replay --camera`). The report's bar for item 12
+was a command rate below 2× today's. Counted as console lines, since a cut with its zoom is one line (`spec_player n;spec_dolly_in;…`):
+
+| Console lines per minute (A / B / C) | Lines | Against today |
+|---|---|---|
+| Today: one `spec_player` per cut | 6.4 · 6.4 · 6.2 | – |
+| `--framing` (the zoom on the cut's line, plus reframes) | 8.3 · 8.0 · 7.4 | ×1.29 · 1.24 · 1.20 |
+| `--framing --overview` | 8.3 · 8.3 · 7.7 | ×1.30 · 1.29 · 1.24 |
+
+Reframes sent: 61 · 29 · 23; turned down (pre-kill lock, the same view, already reframed, a hero kept close): 94 · 65 · 38.
+Overviews: 23 · 14 · 18. With `camera.afterCutMs` above 0 (the zoom as a line of its own) every cut costs two lines, about ×2.3:
+over the bar, so it's only the fallback if the live test shows the zoom must wait for the switch. The estimate runs on game time and
+leaves out holds, dead heroes and the picture delay; what the picture looks like needs the live test (§7).
+
+**Two fights at once** (December 2026; default profile; `replay`, and `replay --plan 20`). Nearly half the fights with a kill
+began while the camera was on another fight: 23 of 45 · 10 of 27 · 11 of 21. The director missed 17 kills (the victim not in the
+fight on camera); 9 came within 5 s of another kill it showed, which one camera can't avoid, and the rest mostly happened while
+the minimum hold, the confirmation or the pre-kill lock kept the camera on its fight. The emergency
+rule now also counts a shot as calm when its fight's kill threat is `emergencyGap` (0.5) below the other fight's, not only when its
+score is low (a trade at full health scores high while no one is close to dying). Letting the emergency cut break the pre-kill
+lock gained nothing on these matches, so it doesn't. `emergencyGap` 0.3 or 0.4 caught the same kills with more cuts away just
+before a kill (5–7 over the three matches, against 4); 0.5 changes only C, where the camera had sat on a quiet fight:
+
+| Metric (A / B / C) | Director before | Director now | Planner before | Planner now |
+|---|---|---|---|---|
+| Kills: victim in the fight on camera | 96 · 90 · 79 % | 96 · 90 · 91 % | 94 · 92 · 93 % | 96 · 96 · 98 % |
+| Kills: victim or killer on camera | 68 · 48 · 51 % | 68 · 48 · 60 % | 65 · 68 · 67 % | 70 · 74 · 72 % |
+| Kills with the victim on camera ≥ 2 s before | 80 · 70 · 67 % | 80 · 70 · 67 % | 93 · 90 · 86 % | 93 · 92 · 88 % |
+| Kills in the shot with under 3 s of lead-in | 22 · 31 · 18 % | 22 · 31 · 33 % | 3 · 4 · 10 % | 4 · 8 · 19 % |
+| Cuts away < 1.5 s before a kill | 1 · 1 · 0 | 1 · 1 · 2 | 0 · 0 · 0 | 0 · 0 · 0 |
+| Cuts away < 2 s after a kill on camera | 5 · 3 · 3 | 5 · 3 · 4 | 2 · 1 · 2 | 5 · 3 · 4 |
+| Cuts onto a hero who dies within 2 s | 11 · 6 · 3 | 11 · 6 · 8 | 0 · 0 · 0 | 0 · 0 · 0 |
+| Fight arrival p90 (fights with a kill) | 11.3 · 9.9 · 18.2 s | 11.3 · 9.9 · 12.7 s | 9.1 · 5.9 · 16.4 s | 9.6 · 7.8 · 16.8 s |
+| Fights with a kill never shown | 1 · 2 · 1 | 1 · 2 · 1 | 3 · 3 · 0 | 2 · 2 · 0 |
+| Shots under 2 s | 6 · 2 · 3 | 6 · 2 · 5 | 2 · 0 · 0 | 0 · 0 · 0 |
+| Switches per minute | 6.4 · 6.4 · 6.2 | 6.4 · 6.4 · 6.6 | 6.2 · 7.0 · 7.1 | 6.1 · 7.1 · 7.1 |
+
+The kills C gained are seen late (more under 3 s of lead-in, more cuts onto a hero about to die): a reactive camera only learns of
+the kill as it builds. The planner knows which fight the next kill is in, so it gets there early. That is why the spectator agent
+now uses it by default (§2, §7) whenever the picture is far enough behind telemetry, which a Watch-tab broadcast is. The director's
+rule is the fallback for a picture too close to telemetry.
+
+**Kills close together** ("Planner before" → "Planner now", `plan.killSeenReward` 0 → 4). The planner missed 12 kills, 10 of them
+within 5 s of another kill it showed; of the 6 fights with a kill it never showed, 5 had their kill within 3 s of one on camera
+and one was a duel that ended during a 10-hero fight's build-up, where staying was right. The cause: a kill's whole reward fell
+with its lead-in and its aftermath, so a second kill 2–3 s after the first earned about what cutting the first one's aftermath
+short cost. A flat reward per kill shown, apart from those two, now tips that balance: 6 more kills (missed kills 12 → 6),
+9 more with the victim or killer on camera, and no shot under 2 s. Each of the 7 extra cuts within 2 s of a kill comes 0.1–0.6 s
+after it and catches another kill 0.8–5.6 s later. The kills it gains are seen late, so more have under 3 s of lead-in. A higher
+`aftermathShare` (0.75 rather than 0.25) caught 4 more but cut away within 2 s of 46 kills; `killSeenReward` 6 caught the same kills with
+3 shots under 2 s; 3 caught half. At `replay --plan 33` the gain is the same (171 of 177 kills). Without the exception for a
+victim just reached, it also bought a cut onto a hero who died within 2 s (once, in B).
+
+How the planner settings were picked: with no value on a dead hero it favoured the killer's side (killer share 41–63 %), with full
+value it avoided it (5–9 %): `deathValueShare` 0.25. `leadInSec` 3.5 rather than 3, since 0.5 s slots put cuts just under the target.
+`aftermathShare` 0.5 still cut away less than 2 s after 15 kills on the hero on camera over the three matches (most within
+0.5 s of the victim's death), 0.25 after 4 (0 after 2, with less coverage in A). As with P1, this compares the camera with the telemetry only.
+
+---
+
+## 6. Live shadow mode
+
+With shadow mode on, the server runs the director on every match it tracks live (real and simulated) and shows its decisions to
+observer staff as the match happens. It still **sends no camera commands**: the view says `shadow: true` and `sendsCommands: false`,
+and each decision lists the command it *would* have sent.
+
+```
+OBSERVER_SHADOW=true                     # off by default
+OBSERVER_PROFILE=./observer.json         # optional; default is the untuned profile (§4). A bad file stops the server at startup
+```
+
+### Who can see it
+
+### The console
+
+`/matches/:id/observer`, linked as **Observer** on the match page for moderators. It shows what is on air and why, the next-best
+shot, both rosters (health, fight, on air) with a **Take** button per hero, **Lock shot**, **Release take**, the live fights with
+their score terms, the decision log with the command shadow mode would have sent, and the metrics so far. It says on every visit
+that nothing is sent to a game client, that the data is undelayed and staff only, and whether the profile is untuned. Commands
+change the director's decisions only.
+
+### Who can see it
+
+The decisions say who is about to die and where a fight is about to start, so they are live competitive intelligence. Access needs
+**both**:
+
+1. Role MODERATOR or higher.
+2. Not playing in that match. The roster is the match's participants, the PUG's participants, the draft's participants, and the draft
+   state's captains and team members. As a backstop, the user's linked Steam account is compared with the Steam IDs in the live
+   telemetry (both the 64-bit ID and the account ID, because the format of the stream's `steam_id` hasn't been verified).
+
+The check runs on every request, reads the user fresh (so a role change applies at once), and is repeated every 15 seconds on an open
+WebSocket subscription; losing access ends the subscription with an error. **Limit:** a player with no roster row and no linked Steam
+account can't be recognised. Keep observer staff and players separate accounts for tournaments.
+
+The same rule covers the moderator live view (`GET /api/matches/:id/live` and the `match:<id>:mod` topic), which shows current hero
+positions on the match page. A moderator who is playing gets the public view, delayed and redacted like everyone else's, with
+`moderatorView: false` and a `moderatorNote` saying why. The page shows that note and hides its view toggle. The `:mod` subscription is
+refused with that reason, and rechecked every 15 seconds like the observer topic. The check is `moderatorLiveDenied` in
+`observer/access.ts`.
+
+### API
+
+| | Request | Result |
+|---|---|---|
+| View | `GET /api/matches/:id/observer` | `{ enabled, profile, view }`; `view` is null until the match is tracked live |
+| Command | `POST /api/matches/:id/observer/command` with `{ "kind": "take", "target": <slot> }`, `release`, `lock` or `unlock` | The updated view. Audited as `observer.<kind>`, 60 per minute. 503 when shadow mode is off, 409 after the match ended, 400 for a hero not in the match |
+| Live | WebSocket `{ "op": "sub", "topic": "observer:<matchId>" }` | `observer.state` messages: at once on every switch, reframe, suspend or resume, otherwise at most once a second, and only while someone is subscribed |
+
+Denials: 401 not logged in, 403 not staff or playing in the match, 404 unknown match. Commands go into the director's next step, the same
+way replay would apply them.
+
+### The view
+
+Status (`waiting`, `running`, `ended`), telemetry health (events, game clock, last event, stale, heroes with positions), the director
+(mode, current shot with its reason, score, challenger, manual/locked), the live engagements with their score terms and explanation,
+the roster (alive, health, on camera, fight), the newest 50 decisions and the metrics of §3 so far. **Hero positions are never in the
+view.** Simulated matches are flagged `simulated: true`.
+
+### Behaviour to know
+
+- **Stale telemetry:** a once-a-second watchdog suspends the director (`telemetry-stale`) when no event arrives for `world.staleSec`
+  of wall-clock time, and logs it once per stale stretch. It resumes on the next events. Replay can't see wall-clock gaps, so this is
+  the one decision replay doesn't reproduce.
+- **No positions, no camera:** the simulator sends no hero positions, so on simulated matches the director stays suspended
+  (`no-heroes`). That shows the plumbing works, not the director.
+- **In memory:** a run lives in the server process. A restart starts a new run when tracking resumes. Finished runs stay viewable for
+  6 hours. There's no decision log in the database yet; for a record, set `LIVE_RECORD_DIR` and replay the recording.
+
+---
+
+## 7. The spectator agent (`observer spectate`)
+
+A Deadlock client on the observer PC watches the match: a person or a bot account has joined it as a spectator, or it plays the
+broadcast with `playcast`. The agent runs next to it, runs the director on live telemetry and moves that client's camera:
+
+```
+live-events (SSE) ─► recorder ─► director ─► waits for the picture ─► spec_player over netcon ─► observer client ─► OBS
+```
+
+It needs no PUG server, database or Redis. Joining the match is not part of it: whoever runs the observer account gets the client into
+the match (or passes `--playcast` so the agent sends `playcast` itself), and the agent drives from there.
+
+### The easy way: `observer.cmd`
+
+On the observer PC you need Node.js (LTS), Docker Desktop, Steam with Deadlock, and this repo. Double-click `observer.cmd` at the repo
+root (or run `npm run observer -- start`). It installs dependencies on the first run, then goes through three checks:
+
+1. **live-events.** If nothing answers, it starts the container: an existing live-events container that publishes the same port
+   (the compose one), or a new `dbd-observer-live-events-<port>` one. It starts Docker Desktop first if Docker isn't running.
+   With download-ahead on (the default; "Download-ahead" below), the spectator reads a live-events of its own: the launcher starts
+   the download-ahead proxy on `127.0.0.1:3129` and a `dbd-observer-live-events-ahead-3002` container that downloads through it,
+   and leaves the live-events on port 3000 (the one the PUG server reads) as it is. If the proxy or that container fails, it
+   says why and goes on with the plain live-events.
+2. **Deadlock's console.** It finds Deadlock through Steam (or `deadlockDir` in the settings) so it can read the game's own log. If
+   the console doesn't answer on the port, you can let it start Deadlock through Steam with `-insecure -netconport <port> -condebug`
+   (Steam's `steam://run` link; Steam asks you to allow the options), get the steps to set the launch options yourself, or go on
+   with a dry run. While it waits, it reads the new game session's log and stops waiting with the reason when Steam didn't pass the
+   options (`-netconport` or `-insecure` missing), when the game printed a line about its network console, or when the game loaded
+   a map without opening the console.
+   **`-insecure` turns VAC off** for that session. It's Valve's own launch option, not a bypass: the game reports "VAC secure mode
+   disabled", still plays broadcasts, and (public reports, untested here) tells an insecure client to restart before it joins a
+   VAC-secured server, so it can't play. Use an account that doesn't play (the observer account), and take `-insecure` out of its
+   launch options before playing on it.
+   **Gate G3 (November 2026, one PC):** without `-insecure` no console opened, twice. The first launch, with `-netconport 2121`,
+   loaded but never opened the port (it had no `-condebug`, so its log couldn't say why). The second, with `-netconport 2121
+   -condebug` and `-vconsole -vconport 29000`, spectated a lobby match while listening on neither port, and its log had no line
+   about either console. **With `-insecure -netconport 2121 -condebug`, on a second account, the console opened:** the port answered,
+   `echo` came back, `find spec_` listed `spec_player`, `spec_next`, `spec_mode` and `spec_autodirector`, and `find playcast`
+   listed `playcast`. Without a console only the dry run works, with a person making each printed cut on the numpad (offered here
+   when you choose the dry run; see "Without a console" below).
+3. **The match.** Two ways:
+   - **Follow this PC's client** (the default): spectate a match in the Deadlock client and the spectator starts for it, stops when
+     the client leaves the match or Deadlock closes (a crash included: it logs no shutdown, so `deadlock.exe` is checked every
+     5 s), and starts again for the next one, or for the same match once the restarted game shows it. It needs the game started
+     with `-condebug` (below).
+   - **Type a match ID** (Enter reuses the last one) and say how the client watches: the agent loads the broadcast (`playcast`,
+     best, since the camera can then be timed to the picture), you load the broadcast yourself (the Watch tab, or `playcast` in
+     the console), or from a lobby spectator slot. A dry run asks where you watch: the broadcast or a lobby spectator slot. A
+     lobby slot holds every cut (see "Telemetry behind the picture" below).
+
+Then the spectator starts. Settings are kept in `observer-settings.json` at the repo root (not committed): live-events address,
+console port, targeting (`entity`, `topbar` or `name`; the older `slot` reads as `entity`, its offset dropped) and its offset, anticipation, a fixed picture delay, how the client watches
+(`watch`: `playcast`, `broadcast` or `lobby`; the older `spectator` reads as `lobby`), output folder, profile, last match, how to pick
+the match (`matchFrom`: `client` or `typed`), Deadlock's folder (`deadlockDir`; found through Steam when null), and download-ahead:
+`downloadAhead` (how many fragments ahead, 0 to 8; 3 by default, 0 turns it off), `aheadLiveEventsUrl` (its live-events,
+`http://localhost:3002`) and `proxyPort` (3129), `plan` (`true` by default; `false` is `--no-plan`), and `framing`, `overview` and
+`cleanFeed` (the P3 options below; `false` by default). A correction typed during a run (`:offset`, `:target`) is saved there for next
+time. `DEADLOCK_API_KEY` stays in `.env`.
+
+### Following the client
+
+The launcher reads `game/citadel/console.log` in Deadlock's folder, which the game writes only when started with `-condebug` and
+starts afresh at each launch. It only reads the file, opening it for each read (once a second). It prints what the client is
+doing whenever that changes: Deadlock isn't running; running without its log (restart it with `-condebug`); in the menu or
+hideout; joining match N; in match N, joined through a lobby or matchmaking (the spectator starts, and the roster check below
+decides); watching match N, loaded another way (the spectator starts). When the telemetry of a match ends, or the spectator
+refused it, it isn't started again for that match. Ctrl+C or `:quit` ends it. A match joined through a lobby is taken to be
+watched from a spectator slot, so its cuts are held; one loaded another way, or a broadcast from the Watch tab (below), is taken to
+be the broadcast. `:watch` corrects either during the run.
+
+It uses these lines, read from two real logs (November 2026): a match played, and a private lobby's match watched from its
+spectator slot. The lines are the launch options (`[CommandLine]`), the match server ticket
+(`Received Steam datagram ticket … match_id=N`), `CCitadel_PlayController::OnMatchFormed`, and the map (`[Client] Map:`; the
+hideout or `<empty>` mean out of a match). Both logs had the ticket and `OnMatchFormed`, so `OnMatchFormed` says the client joined
+through a lobby or matchmaking, not that it plays. If the log has no match ID, the launcher says it can't tell which match, and you
+use "Type a match ID" instead.
+
+**The Watch tab** (a third real log, November 2026) writes no server ticket and no `[Client] Map:` line for the broadcast, only
+`[HostStateManager] Host activate: Playing Broadcast (http://<relay>/tv/<match id>_<n>)`. The launcher takes the match ID from
+that address and gives the spectator the address itself, so it reads that broadcast with no deadlock-api lookup. Any other
+`Host activate:` line, or the hideout's map line, ends it: when the match's broadcast ended, the client logged
+`NETWORK_DISCONNECT_HLTVSTOP`, `Host activate: Idle (levelload)` and then loaded the hideout. Read over that real log, the
+launcher's reader saw the broadcast start and end at the right lines; following it with the spectator running is still to try.
+`playcast` typed in the console very probably logs the same line (the same host state); unverified.
+
+### Never for a match this PC plays in
+
+The spectator's terminal shows telemetry ahead of the picture, so it must never run for a match that someone on this PC plays in.
+Two checks:
+
+- **The game's log** (when following the client) can't tell a lobby's players from its spectators: both get `OnMatchFormed`. For
+  such a match the launcher starts the spectator only if it found this PC's Steam accounts, so the roster check can decide.
+  Otherwise it says so and doesn't start.
+- **The roster** (every run, launcher or `spectate`): the Steam accounts that have signed in on this PC (Steam's
+  `config/loginusers.vdf`) are compared with the match's players in telemetry, by `steam_id`, or by Steam name when telemetry has
+  no ID. Until two game seconds of roster have shown none of them, the spectator holds (`roster`): it shows and sends nothing, it
+  doesn't connect to the game's console, and the keyboard only answers `:status`, `:help` and `:quit`. If one of them is a player,
+  even one who joins later, it stops at once, says who, and shows no summary. A lobby's spectator slots (team 1) pass the check. **Unverified:** the form telemetry gives `steam_id` in; a 64-bit ID and a 32-bit account ID, as
+  text or a number, are all accepted.
+
+If the PC's Steam accounts can't be found, it says that nothing checks this. Either way the rule under Safety stands.
+
+### Run it by hand
+
+1. Start Deadlock on the observer PC with the launch options `-insecure -netconport 2121 -condebug`. Retail Deadlock opens the
+   console only with `-insecure`, which turns VAC off (step 2 above); the agent checks the console itself before sending anything
+   (below).
+2. Get the client watching the match: join as a spectator, or let the agent send `playcast` (`--playcast`).
+3. Start live-events (`docker compose --profile live up -d live-events`) and run:
+
+```powershell
+npm run observer -- spectate --match <deadlock match id> --port 2121
+```
+
+Without `--port` it's a dry run: everything runs and the commands it would send are printed, but nothing is sent. When the
+numpad binds are in Deadlock's cfg folder, it also rewrites `observer_cut.cfg` there with each cut (next section).
+
+For download-ahead by hand, run `npm run observer -- ahead` in another terminal (`--port 3129`, `--ahead 3` and
+`--live-events-port 3002` are the defaults). It prints the `docker run` line for a live-events container that downloads through it
+and how it goes each minute; then pass `--live-events http://localhost:3002`.
+
+| Option | Effect |
+|---|---|
+| `--match <id>` / `--broadcast-url <url>` | The match. With `--match`, the broadcast URL is looked up once (deadlock-api, about 6 lookups per hour without `DEADLOCK_API_KEY`) |
+| `--live-events <url>` | live-events base URL (or `LIVE_EVENTS_URL`) |
+| `--port <n>` | The client's netcon port. Omit for a dry run |
+| `--host <h>` / `--allow-remote` | netcon has no password, so only this PC is accepted unless `--allow-remote` |
+| `--target entity\|topbar\|name` / `--slot-offset <n>` | How the camera command names a hero. `entity` (default): `spec_player <entity index + offset>`, the entity index of the hero's player controller, which telemetry sends with every controller event. **Checked on one match (G4):** 12 `spec_player` switches over 7 numbers each showed the hero whose controller has that entity index; telemetry's `player_slot` is a different number and matched only where the two happened to be equal. `topbar`: `citadel_spectate_topbar_player <player_slot + offset>`, the Nth hero on the top bar (1–12, left to right), which the game's own spectator keys use; **unverified** that the top bar runs in `player_slot` order. `name`: `spec_player "<name>"`. The earlier `slot` (`spec_player <player_slot>`) sent the wrong number and is gone |
+| `--lead <sec>` | The picture delay by hand. Otherwise measured (below) |
+| `--anticipation <sec>` | Cut this long before the action reaches the picture (default 1.5) |
+| `--playcast` | Send `playcast "<url>"` once the console answers (the picture is then the broadcast) |
+| `--watch broadcast\|lobby` | Where the picture comes from: the broadcast (playcast, the Watch tab) or a lobby spectator slot, which holds every cut. Unset: unknown, checked like the broadcast |
+| `--no-tv-debug` | Don't send `tv_debug 1` |
+| `--no-plan` | Leave every cut to the director's queue. By default the lookahead planner (§2) cuts while the picture is at least `plan.minLeadSec` behind telemetry, and the director's queue below that and during a take. On by default since December 2026, measured on replays only (§5, Two fights at once): **not yet run on a live client** |
+| `--framing` / `--overview` / `--clean-feed` | P3 (below): close or far view by dolly with each cut; an overview from a free camera above big fights; an overlay-ready picture, put back on exit. Off by default: **untested on a live client** |
+| `--profile <file>` / `--out <dir>` / `--label <name>` | As for `replay` and `record` |
+
+### How it times the cuts
+
+Telemetry runs ahead of a client that watches the broadcast. Each decision waits until the client's picture is `--anticipation`
+seconds short of it, so the camera arrives just before the action. The picture delay comes from, best first:
+
+- **the client's playback ticks:** the agent sends `tv_debug 1`, and when the client prints `Tick: N. playcast:` lines the delay is
+  measured all the time. **Unverified** that Deadlock prints them;
+- **your marks:** press Enter when a kill appears on the observer screen. Your reaction time adds to the delay, and the default
+  anticipation absorbs it;
+- **`--lead` or `:lead <sec>`.** Of marks and a fixed lead, the one given last counts;
+- **an estimate** (P0), until one of the above is there: how far the telemetry runs ahead of where the broadcast starts a viewer
+  (the last `/sync` answer), plus the delay the client adds as it starts. The client logs that as "Compensating for delay of X
+  seconds", which the agent reads from the console; until then it takes 8.5 s (`CLIENT_DELAY_SEC` in `sync.ts`; measured twice,
+  8.54 and 9.19 s). With no `/sync` answer yet it takes 28 s (`DEFAULT_LEAD_SEC`: the smallest gap measured, 19.8 s, plus 8.5 s).
+  The agent cuts on it rather than holding, warns once that the delay is an ESTIMATE, and `:status` marks it. Press Enter on a
+  kill or type `:lead` to replace it. **Unverified:** that the client's picture stays that far behind for a whole match.
+
+A dry run assumes 0 s (each cut is printed as its telemetry arrives) until one of these replaces it.
+
+Once the console checks out, the agent also sends `spec_autodirector 0` (P0), so the game's own auto-director doesn't cut
+against it. **Untested
+(G7, test kit §2):** whether Deadlock's auto-director is on for a spectator, and whether this turns it off.
+
+### Telemetry behind the picture
+
+Timing only works while telemetry is ahead of the picture. It wasn't on a private lobby match watched from its spectator slot
+(November 2026, measured once, at one moment): the slot showed tick 64744; the broadcast's newest tick was 62619 (about 33 s
+behind it), and the tick where it starts a new viewer 61083 (about 57 s behind); the telemetry was at 56666 (about 126 s behind,
+and growing). Each cut came about two minutes after the action.
+
+**Why it falls behind** (two recordings, November 2026). live-events doesn't start at the match's start: it starts at the fragment
+where Valve starts a new viewer, then downloads one 3 s fragment at a time, never more than one at once. In both recordings the
+relay was in Chicago (about 243 ms ping from the PC that ran them; a `/sync` round trip took about 530 ms). Each fragment's events
+arrived in one short burst, then nothing until the next fragment, so parsing and the director waited on downloads; the director
+replays the whole match in 17 s. In busy stretches a fragment took up to about 6 s to arrive, half of real time, and the telemetry
+only gained ground during a pause, when fragments are small. **Inferred** from that timing, not measured: the per-fragment
+download time and what limits it (the long route, the connection, or Docker's networking). Reconnecting starts again where Valve
+starts a new viewer, but in a busy stretch it falls behind again.
+
+**Finding the limit: `observer fetchtest`.** While the spectator runs, double-click `observer-fetchtest.cmd` at the repo root (or
+run `npm run observer -- fetchtest`). It takes the broadcast from the newest recording and works out from it how fast live-events
+got the telemetry over the last 2 minutes. Then it downloads the 6 fragments just behind where Valve starts a viewer, one at a time
+as live-events does and then 3 at once, in two rounds, and times what a new live-events connection downloads first (the start data
+and a full snapshot). It takes a minute or two, shares the connection with live-events and the game meanwhile, and reads only the
+public broadcast. 1.25× real time or faster counts as keeping up, judged on the slower round. It ends with one of:
+
+- one at a time keeps up but live-events didn't: the limit is on live-events' side (Docker's networking is the likely cause);
+- one at a time keeps up, and so did live-events (or there's no recording to compare with): run it again in a busy stretch;
+- only several at once keep up: each download waits on the round trip, and a proxy that downloads ahead would fix it;
+- even several at once don't: this PC's connection is the limit, and live-events would have to run nearer the relay.
+
+`--broadcast-url`, `--match`, `--recording`, `--count`, `--parallel`, `--rounds` and `--no-reconnect` change what it tests.
+
+**First run on a live match** (November 2026, one PC, relay in Chicago, near the end of the match): one fragment at a time took
+3.0 s and 2.7 s per 3 s fragment (0.98× and 1.13× real time), 3 at once 1.1 s and 1.2 s (2.68× and 2.55×); the relay answered each
+request after about 0.27 s, and `/sync` took 1.4 s. live-events had been 48 s behind the newest tick. Verdict: each download waits
+on the round trip, so a proxy that downloads 3 ahead would let live-events keep up. That's download-ahead (below).
+
+So the agent compares the telemetry's tick with the broadcast's `/sync` answers (polled every 5 s; both are server ticks, which
+keep counting through a pause), and holds the director's cuts (`late`) with the numbers:
+
+- **The broadcast** (`playcast`, the Watch tab, or not said): held while the telemetry is more than 3 s behind where the broadcast
+  starts a viewer (the median of the last five answers), released under 1.5 s. A viewer who loaded the broadcast is about there,
+  unless their playback stalled. On the Watch tab (November 2026, one match) the client logged "Compensating for delay of
+  8.54 seconds" as it started, then played at real time for the 20 minutes it watched (79116 ticks in 1240 s, from its log), so
+  its picture stayed about 8.5 s behind that tick. Without download-ahead, the telemetry fell from 6 s to 37 s behind it in 4
+  minutes, so near the end each cut would have come about 30 s after the action. The hold is stricter than that picture needs by
+  about 8 s.
+- **A lobby spectator slot**: always held. It plays the match's own server, ahead of the broadcast the telemetry comes from, so
+  each cut would come after the action; watch through the broadcast instead and type `:watch broadcast`.
+
+Console playback ticks and a lead you set (`--lead`, `:lead`) measure the picture itself, so they override this. Enter marks
+don't, and aren't taken while it holds: a mark can only be matched to a kill telemetry has already sent, so with telemetry behind,
+it would match an earlier kill and give a wrong delay. `:take` still goes out. In a dry run, `observer_cut.cfg` is reset to "no
+cut yet" whenever the agent holds, so numpad + can't cut to a target the director has stopped standing behind. Without a
+broadcast address (the deadlock-api lookup failed) there are no `/sync` answers, and only a lobby slot is held. `:status` and the
+30 s status line show the gap.
+
+### Download-ahead
+
+The download-ahead proxy (`relayproxy.ts`) sits between live-events and Valve's relay. The launcher gives its own live-events
+container `HTTP_PROXY` (pointing at the proxy), so live-events sends its broadcast requests there. Checked November 2026:
+live-events honours that setting, and Docker Desktop on Windows reaches a proxy on the PC's 127.0.0.1 as `host.docker.internal`.
+Each time live-events gets fragment n, the proxy starts downloading n+1 to n+3, so the next ones are already here or on their way
+when live-events asks for them. On a `/sync` answer it also fetches what a new connection downloads first: the start data, the full
+snapshot and the first fragments.
+
+- It forwards only GET and HEAD for http:// addresses on Valve's broadcast hosts (`*.steamcontent.com`, `*.valve.net`), and
+  listens on 127.0.0.1 only. It keeps answers Valve gave with 200, up to 64 MB in all and 10 minutes each.
+- At the live edge, a fragment Valve doesn't have yet (404) marks the edge for 10 s. Near it the proxy tries only one fragment
+  ahead, and not again within 2 s of a 404. live-events' own requests go to the relay unless the answer is here or on its way, so
+  its own waiting and retrying are unchanged.
+- It downloads only while the launcher (or `observer ahead`) runs. Its container has no restart policy, so after a restart of
+  Docker it stays stopped until the launcher starts it again. `docker stop dbd-observer-live-events-ahead-3002` stops it by hand.
+
+The spectator's 30 s status line and `:status` show how it goes ("downloaded ahead 11/19 fragments in the last minute"). Near the
+live edge most fragments can't be downloaded ahead, as Valve doesn't have them yet, so that count falls there; it's the lag that
+matters.
+
+**On a live match** (November 2026, one PC, the same Chicago relay as the `fetchtest` run above, recorded through download-ahead
+from 2:25 to 6:55 of the match clock, 10 kills): live-events started 6 s behind where Valve starts a viewer (18 s behind the
+newest tick), ran at 4.2× real time for its first minute, and from then on stayed 3 to 6 s behind the newest tick (one or two
+fragments) and 18 to 24 s ahead of where Valve starts a viewer, at 0.98× to 1.07× real time (the broadcast's own pace). 53 of the
+98 fragments it asked for were downloaded ahead, and it fetched 18 MB. Without it, on the same relay, the telemetry had fallen from
+6 s to 37 s behind that tick in 4 minutes and was 48 s behind the newest tick.
+
+With a real client (November 2026, a Watch-tab broadcast, match clock 7:24 to 33:33, so through the busy late game), the
+spectator's telemetry stayed 19.8 to 23.6 s ahead of where the broadcast starts a viewer and 0.4 to 4.2 s behind the newest tick,
+with about 10 to 19 of the 20 to 30 fragments asked for each minute downloaded ahead. No cut was held as "late".
+
+### Framing, overviews and the clean feed (P3)
+
+Items 12–14 of the camera report, built and tested on synthetic telemetry and replays only. **None of their commands has run on a
+live client yet**, so all three are off by default and the numbers in `camera` (§4) are placeholders.
+
+- **Framing (`--framing`):** Deadlock's console can't say how far the camera is zoomed, so each view is an absolute recipe:
+  close view (over the shoulder) is `spec_dolly_in` sent `camera.closeSteps` (16) times, which ends at the dolly's level 0; far view
+  (chase) is close view and then `spec_dolly_out` `camera.farSteps` (8) times. The view is picked at the cut from the director's
+  shot kind: POV shots are close, chase and overhead shots far, and the heroes in `camera.closeHeroes` (Grey Talon, 17, the guide's
+  example) always close, since far view hides aimed-ability indicators. It rides on the cut's own console line, so a cut is still
+  one line. When the director reframes the shot (its kind changes), the view changes at most once per shot, only after the shot has
+  run `camera.reframeMinSec` (3 s), never while the fight's kill threat holds the pre-kill lock (`switching.lockThreat`) and never
+  while the hero is dead in the picture.
+- **Overview (`--overview`):** the director's first cut into a fight of `camera.overview.minHeroes` (6) heroes or more, or
+  `objectiveMinHeroes` (4) at an objective under attack, opens with a free camera: `spec_goto x y z pitch yaw`, behind the fight's
+  centre by its spread (800–1500 units), raised 600–1200 units in step, pitched down at the centre, and looking across the line
+  between the two sides with Amber on the left (yaw 90 when a side is missing). It stays while the director keeps to that fight, for
+  at most `camera.overview.maxSec` (8 s); then the camera goes back to the director's hero with `spec_player` and close or far view
+  (close with `--framing` off: the free cam has to end at a known zoom). An operator take never opens one. The dead-hero hold
+  applies to the way back too. Positions are telemetry's, in the game's units; whether the camera ends up where it should is
+  unmeasured (`spec_pos` prints where it is, but it's a cheat command).
+- **Clean feed (`--clean-feed`):** once the console answers, the agent asks for the current values of `citadel_hide_replay_hud`
+  (the keybind hints, the selected player's name and the team bar), `citadel_unit_status_hero_name_mode` (hero names over health
+  bars, not player names), the three glow settings (`citadel_player_glow_disabled`, which is a cheat convar the guide reports works
+  for a spectator; `citadel_trooper_glow_disabled`; `citadel_boss_glow_disabled`) and `engine_no_focus_sleep` (full frame rate
+  while the game is in the background). After 2 s (or once all answered) it sets the clean values, and writes
+  `observer_restore.cfg` in the game's cfg folder with what they were. Two of them are saved to the game's config, so they must be
+  put back: the agent does that on `:quit`, Ctrl+C or the end of the match, and if it stops first, `exec observer_restore` in the
+  game's console does. A value the client didn't print (the reply format hasn't been seen yet) goes back to the game's default,
+  which the file marks. It never changes these while the camera may be in free cam (an overview and until the next cut to a hero),
+  since a forum report says HUD changes in free cam often crash the game; if the run ends then, it says to `exec observer_restore`
+  once the camera follows a hero. `citadel_hud_visible 0` from the same guide isn't used: it hides the whole HUD.
+
+**Live test, in this order** (the report's open questions 4 and 5). Each step only goes on if the one before worked.
+
+1. With no P3 option, once the agent drives: `:frame close`, then `:frame far`. Does the zoom change, and how far do 8 steps of
+   `spec_dolly_out` go (set `camera.farSteps`)? Then wait for the next cut: does `spec_player` keep the zoom or reset it?
+2. `--framing`: does each cut land at the right zoom? If the zoom on the cut's line is lost (applied before the switch), set
+   `camera.afterCutMs` to 300 in a profile, which sends it as its own line 300 ms later.
+3. During a big fight, `:overview`: does the camera go above it, looking across with Amber on the left? After 8 s, or when the
+   director leaves the fight, does `spec_player` bring it back to a hero, and at which zoom? If it doesn't come back, `:pause` and
+   take the camera by hand, and leave `--overview` off.
+4. `--overview`, then `--clean-feed`: check the HUD, glows and names, the values in `observer_restore.cfg` (and what the client
+   printed for them, in the console log), and that they come back at `:quit`.
+
+### When it holds
+
+The agent sends nothing, and whoever is at the keyboard keeps the camera, while any of these is true. It prints why.
+
+| Hold | Why |
+|---|---|
+| `operator` | You typed `:pause` (`:resume` hands it back) |
+| `link` | The console hasn't answered the agent's `echo` check, or refused the camera command. The check repeats every 10 s, so a hung game stops it |
+| `telemetry` / `director` | No telemetry yet, or it stopped (the director suspends) |
+| `stalled` | The client printed a playback error, or its playback ticks stopped (`:resume` once the picture moves again) |
+| `sync` | The picture delay is unknown. With the estimate above there always is one, so a normal run no longer holds for this |
+| `late` | Telemetry is behind the picture: the measured delay says it arrives more than 3 s after the picture, the broadcast's `/sync` shows it behind where viewers start, or the client watches from a lobby spectator slot (above) |
+| `target` | Telemetry hasn't sent the hero's slot (or name) yet, or the slot plus the offset has no place on the top bar (1–12). Or the hero is dead in the picture: within 1 s of the picture's moment (3 s while the delay is an estimate), or dead in the newest telemetry when there's no picture time yet. Deadlock crashed both times a camera command named a dead hero (Tested so far), so this holds an operator `:take` too, until the respawn, and the hero sent again when another hold ends |
+| `roster` | The opening roster is still being checked for this PC's Steam accounts (above). Blocks `:take` and the keyboard too |
+
+An operator `:take` only needs the console (and the roster check), and its hero alive (`target` above): it names a hero, so it
+goes out at once even before the delay is known.
+
+### Without a console: the numpad
+
+Without a console (Deadlock started without `-insecure`, for one), a person makes the cuts. `npm run observer -- keybinds --write` (or `observer start` when you
+pick the dry run) writes three files into Deadlock's `game/citadel/cfg` folder, never replacing ones it didn't write:
+
+- `observer.cfg`: binds numpad 1–9 to the top bar's heroes 1–9 (`citadel_spectate_topbar_player 1`–`9`), numpad 0 to 10, . to 11
+  and Enter to 12, and numpad + to `exec observer_cut`. Type `exec observer` in the game's console once; the binds stay in the key
+  settings (Steam Cloud syncs them).
+- `observer_off.cfg`: `exec observer_off` removes those binds.
+- `observer_cut.cfg`: the director's latest cut. A dry run rewrites it whole on each cut (a temporary file renamed over it), and
+  resets it to "no cut yet" when a run starts and ends.
+
+Each printed cut then names the key: `DRY RUN, not sent: citadel_spectate_topbar_player 7   → press numpad + (or numpad 7)`.
+Numpad + always makes the latest cut, so the person needn't read the number, and it also works with `entity` and `name` targeting
+(with the default `entity` targeting a cut names only numpad +, since the numpad 1–12 binds are top bar places).
+The key names come from Deadlock's own `inputsystem.dll`.
+
+**Checking the top bar order with the keys:** in a dry run, type `:roster` to list each hero's entity index and `player_slot`,
+then press numpad 1 to Enter in the game and note who each shows. If numpad n shows the hero with slot n, `--target topbar`
+works; if it's always one off, `:target topbar` with `:offset 1` or `:offset -1`. Otherwise keep the default `entity` (or `name`)
+with the cut key, numpad +. **Unverified until tried in the game:** that `exec` reads the file again on each press (a community tool,
+gustavijavi/deadlock-director, reports it does), and which of `KP_DEL`/`KP_DECIMAL` is the numpad's ".". The picture delay in a
+dry run is assumed 0 s unless `--lead` or the settings give one, so cuts print as soon as the telemetry has them, and the check
+for telemetry behind the picture (above) still holds them.
+
+Pressing numpad + from a program (Windows `SendInput` to the focused game) would make this automatic. It isn't built: Steam's
+Subscriber Agreement has an automation clause (section 4.C) against scripts, bots and macros, and Valve hasn't said whether a
+spectator tool is fine. That's for the observer account's owner to decide.
+
+### Keys
+
+Type, then Enter: Enter alone (kill on screen), `:pause`, `:resume`, `:take <slot|name|hero>`, `:release`, `:lock`, `:unlock`,
+`:lead <sec|auto>`, `:offset <n>` and `:target entity|topbar|name` (when the camera shows a different player than the one named ON AIR),
+`:watch broadcast|lobby` (where the picture comes from), `:frame close|far` (zoom on the hero on air now; works without
+`--framing`, for the live test), `:overview` (a free camera above the director's fight now, then back as above; works without
+`--overview`), `:cleanfeed on|off`, `:status`, `:roster`, `:playcast` (also makes the picture the
+broadcast), `!<console command>`, `:help`, `:quit`. Closing the input doesn't stop it, so it
+can run unattended; `:quit` or Ctrl+C does.
+
+### What it leaves behind
+
+The telemetry (a recording, like `record`) and a console log in the probe's format. `npm run observer -- analyze <recording> --probe
+<console log>` reports the picture delay over the run (G5), and `replay` reruns the director on the same match for tuning.
+
+### Safety
+
+- It only uses the console the game exposes (netcon), the public delayed broadcast and live-events: no injection, no game memory.
+  The numpad fallback adds cfg files in Deadlock's cfg folder, which the game runs only when a person types or presses their key.
+- Its terminal shows telemetry ahead of the picture, and who is about to die. Run it only on a staff observer PC, never on the PC of
+  anyone on either roster, and keep the observer account a spectator. The roster check (above) only knows the Steam accounts that
+  signed in on this PC; it backs this rule up and doesn't replace it.
+- It reads the game's log file and Steam's account list; it changes neither. The only files it writes in the game's folder are
+  the three `observer*.cfg` files above, and `observer_restore.cfg` with `--clean-feed`. The clean feed changes console settings
+  only, as the community tournament guide does, and puts them back.
+
+### Tested so far
+
+Unit tests (`observer.spectator.test.ts`, synthetic data) cover the sync clock, the agent's holds and timing (the broadcast
+check and a lobby slot's hold included), targeting, and the netcon check against local fake consoles; `observer.start.test.ts` covers the launcher with Docker, Steam and the keyboard faked.
+`observer.cmd` was also run against the fake observer PC with typed answers, with and without a console. An end-to-end run against a fake observer PC (synthetic stream, fake netcon console with
+a picture 4 s behind) measured the delay at 4.0 s from playback ticks, cut 1.4 to 1.5 s before each action, and had both kills on
+screen. With Enter marks it held until the first mark, then covered the next kill.
+
+`observer.follow.test.ts` covers the log reader, following the client, the roster check and why the console didn't open, with
+made-up log lines in the real format. It also crashes a fake game mid-match: the spectator stops, isn't started again from the
+dead game's log, and starts again once the fresh log shows the match. `observer.cmd` in follow mode ran against a fake game log and the fake observer PC: it started
+the spectator for a spectated match, stopped it when the client left, never started it for a match the PC played, started it for
+the next spectated match, and the keyboard answered only with the hold during the roster check. A test with a fake console checks
+that the spectator never connects to it while the roster check holds, or at all when this PC plays.
+
+`observer.relayproxy.test.ts` runs download-ahead against a fake relay on this PC: what it refuses, a run of fragments each
+downloaded once and ready before live-events asks, waiting on one still downloading, the live edge (with a fake clock), what
+`/sync` fetches, compressed answers kept apart, and the size limit. `observer.start.test.ts` covers the launcher making, reusing,
+starting and remaking its container, and going on without download-ahead when the proxy or the container fails.
+
+`observer.fetchtest.test.ts` runs the download test against a fake relay (which fragments, how many at once, the verdicts) and on
+made-up recordings. On the real PC it read the last match's 23-minute recording in a few seconds (live-events at 1.06× real time
+over its last 2 minutes, 180 s behind the newest tick) and reported that match's broadcast had ended.
+
+On a real PC (November 2026) it found Deadlock and both Steam accounts through Steam. It read the logs of a played match and of a
+private lobby match watched from a spectator slot. In that lobby match, a dry run (typed match ID) passed the roster check from
+the spectator slot and cut 4 times in its first minute. A replay of the last 14.5 minutes of the same match (28:54 to the end at
+43:24) made 62 switches (4.3 a minute, a median 15 s on each player) and had 29 of 32 kills in shot. Follow mode was started on
+that PC as the match ended, so it hasn't followed a whole real match yet.
+
+**Against a real client (November 2026, one PC, second account, VAC off):** Deadlock started with `-insecure -netconport 2121
+-condebug` opened the console (G3, step 2 above) and played a match's broadcast from the Watch tab. `spectate --watch broadcast
+--target slot` passed the roster check, verified the console, and `:take 1` sent `spec_player 1`, which moved the camera to the
+hero with `player_slot` 1. Its automatic cuts stayed held the whole run: by "late" (the telemetry was 5–15 s behind the tick the
+viewer started at, the download lag `fetchtest` measures; download-ahead wasn't built yet) and by "sync" (no Enter mark or `:lead`
+was given). Still open: an
+automatic cut on a real client, the other slots (one was tried), G4 (top bar order, for `--target topbar`), G5 (picture delay),
+a spectator slot in a lobby while insecure, and following a Watch-tab match with the spectator running (the log reader handled
+the real log, above). The run's `:take` also left the director in manual mode for 94% of it, so a test of automatic cuts starts
+without one.
+
+**A second run with a real client (November 2026, same PC, a Watch-tab broadcast, download-ahead on):** `observer start` ran
+the spectator from match clock 7:24 to 33:33, with targeting then `spec_player <player_slot>`. Download-ahead kept the telemetry
+ahead of the picture (§7, Download-ahead), so nothing was held as "late". `tv_debug 1` printed no `Tick:` playback lines in
+Deadlock, so G5 stays open: the picture delay came from `:lead 33`, an estimate (inferred, not measured) from the telemetry's
+~23.5 s lead over where a viewer starts plus the 9.2 s delay the client's log reports compensating for. With it, 13 automatic
+cuts went out in about 2 minutes, each sent 0.7 to 1.5 s before the action reached the picture by that estimate. The first came
+34.4 s late: it was the pick that had stood while the cuts were held.
+
+The cuts showed the wrong heroes, which settled G4. The game's log names the hero model the camera loads, to the second, on each
+switch: across 12 switches over 7 numbers, `spec_player n` always showed the hero whose player controller has entity index n,
+and the slot numbers sent matched only where a player's entity index and `player_slot` happened to be equal (as in the first
+run's `:take 1`). Targeting now uses the entity index by default. The game then crashed (an access violation, with a minidump in
+`game/bin/win64`) in the same second as one `spec_player` switch. It happened once and the cause is unknown; switching to that
+hero by hand from the top bar would show whether the switch itself is the trigger. After the crash, follow mode kept the
+spectator running, waiting on the console, instead of stopping it: the log just stopped, with no shutdown line, so it still
+showed the match. Follow mode now also checks `deadlock.exe` every 5 s during a run and stops the spectator within about 5 s of
+the game exiting (tested with a fake game only).
+
+**A third run (December 2026, same PC, a Watch-tab broadcast, download-ahead on, entity targeting):** follow mode started the
+spectator at match clock 17:13. The picture delay was the estimate (28–30 s; G5 stays open), and 26 automatic cuts went out over
+4.5 minutes, each 0.2 to 1.5 s before the action reached the picture by that estimate. Over that stretch the replay report had 13 kills, all with
+the victim's fight on camera, and 47 % / 53 % screen time for the two teams. Then Deadlock crashed again: an access violation with a
+minidump, 43 ms after a `spec_player`, as in the second run (43 ms there too).
+
+Both crashes have the same shape. Over the two runs, 39 camera commands went out, and exactly 2 named a hero who was dead in the
+picture (the hero's controller on its observer pawn). Both were the run's last command, and the game exited 43 ms after each; none
+of the other 37 crashed it. In the second run, slot targeting sent a number that was a dead hero's entity index. In the third, the
+world model took positive health on a dead pawn, 3.2 s after the death, for a respawn (§2, Alive). It treated the hero as alive
+for 55 s, and 50 s later the director cut to that hero, 6 s before the real respawn. **Inferred, not proven:** that a camera command
+naming a dead hero crashes Deadlock (2 of 2). Two fixes followed. The world model keeps a hero dead until the controller is back on the hero pawn. The agent also holds any cut, an operator take
+included, while its hero is dead in the picture (`target`, When it holds). Replays of the four recordings make no cut onto a dead
+hero now (one before, in the third run's). Neither has been tried on a live client yet.
+
+Still open: a live run with the dead-hero hold, G5 (a measured picture delay), the top bar order (for `--target topbar`), and a
+spectator slot in a lobby while insecure.
+
+---
+
+## 8. Not built yet
+
+| Piece | Depends on |
+|---|---|
+| Automatic cuts on a real client | 26 went out with entity targeting on a Watch-tab broadcast (December 2026), until a cut to a dead hero crashed the game (§7, Tested so far; fixed, not yet run live). Still needs a live run with the dead-hero hold, and a measured picture delay (G5; `tv_debug 1` printed no ticks, so an Enter mark or `:lead` meanwhile) |
+| The lookahead planner on a real client (on by default since December 2026) | Automatic cuts proven live first, and a measured picture delay (G5): its cuts are timed on it, like the director's. Check that the cuts land with the kills' build-up, as on the replays (§5, Two fights at once) |
+| Following the client through a whole real match | A run to the end of a lobby match or a Watch-tab broadcast: the third run followed a broadcast for 4.5 minutes, until the crash |
+| Decision log in the database | Nothing |
+| P3 framing on a real client (built, §7: `--framing`, `--overview`, `--clean-feed`, off by default) | Automatic cuts proven live first, then the live test in §7: how far a dolly step goes, whether `spec_player` keeps the zoom, `spec_goto` and the way back, the clean feed's reply format |
+| Pressing the cut key from a program | Steam's automation clause (Subscriber Agreement 4.C); the observer account owner's decision |
+| Joining a match automatically with a bot account | Steam and game coordinator automation; not planned |
+
+## Files
+
+`src/observer/` — `frames.ts`, `engagements.ts`, `scoring.ts`, `director.ts`, `planner.ts`, `camera.ts`, `profiles.ts`, `metrics.ts`,
+`run.ts`, `replay.ts`, `service.ts`, `access.ts`, the spectator agent's `netcon.ts`, `sync.ts`, `agent.ts`, `framing.ts`, `spectate.ts` and its
+launcher `start.ts` (with `gamelog.ts` for the game's log, `steam.ts` for Steam's folders and accounts, and `keybinds.ts` for the
+numpad fallback), `fetchtest.ts` for the broadcast download test, `relayproxy.ts` for download-ahead, and the `replay`,
+`spectate`, `start`, `keybinds`, `fetchtest` and `ahead` commands in `cli.ts`. `observer.cmd` at the repo root runs `start`, and `observer-fetchtest.cmd` runs `fetchtest`. The listener hook is in
+`live/ingestor.ts` (`LiveListener`), the routes and the WebSocket topic in `app.ts`, the access rule in `auth/rbac.ts`
+(`observerDenial`). Tests with synthetic, labelled fixtures in `test/observer.director.test.ts`, `observer.planner.test.ts`,
+`observer.service.test.ts`, `observer.spectator.test.ts`, `observer.framing.test.ts`, `observer.start.test.ts`, `observer.follow.test.ts`,
+`observer.keybinds.test.ts`, `observer.fetchtest.test.ts` and `observer.relayproxy.test.ts`. The console is
+`apps/web/src/pages/ObserverConsole.vue`.
