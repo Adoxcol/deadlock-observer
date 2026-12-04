@@ -762,8 +762,13 @@ live client yet**, so all three are off by default and the numbers in `camera` (
   while the game is in the background). After 2 s (or once all answered) it sets the clean values, and writes
   `observer_restore.cfg` in the game's cfg folder with what they were. Two of them are saved to the game's config, so they must be
   put back: the agent does that on `:quit`, Ctrl+C or the end of the match, and if it stops first, `exec observer_restore` in the
-  game's console does. A value the client didn't print (the reply format hasn't been seen yet) goes back to the game's default,
-  which the file marks. It never changes these while the camera may be in free cam (an overview and until the next cut to a hero),
+  game's console does. The client prints `name = value`, booleans as `true`/`false` (fifth and sixth runs); a value it didn't
+  print goes back to the game's default, which the file marks. The file says `// state: pending` while the clean feed is on and
+  `// state: put back` once the agent has put the settings back. A run that finds a pending file knows the last run stopped
+  first, so where the game still shows a clean value, that run's saved value goes back instead (the sixth run read the fifth's
+  leftovers as the game's own). A clean value with no pending file is taken as the player's own: the fifth run read
+  `citadel_boss_glow_disabled true` before it had changed anything. A file without the state line is from an older version and
+  isn't used. It never changes these while the camera may be in free cam (an overview and until the next cut to a hero),
   since a forum report says HUD changes in free cam often crash the game; if the run ends then, it says to `exec observer_restore`
   once the camera follows a hero. `citadel_hud_visible 0` from the same guide isn't used: it hides the whole HUD.
 
@@ -967,9 +972,11 @@ findings:
   the death at 20:20.5, after it), so a dead hero doesn't explain this one: the dead-hero rule above is one cause at most, and
   the crash's cause stays unknown. The minidump isn't analysed yet.
 - **The clean feed read leftovers as "before".** The fifth run had ended without putting the clean feed back, so this run read
-  `citadel_unit_status_hero_name_mode 1`, `citadel_boss_glow_disabled true` and `engine_no_focus_sleep 0` as the values to
-  restore, and `observer_restore.cfg` now holds them. Until that is fixed, put the game's defaults back by hand in its console:
-  `citadel_unit_status_hero_name_mode 0; citadel_boss_glow_disabled 0; engine_no_focus_sleep 20`.
+  `citadel_unit_status_hero_name_mode 1` and `engine_no_focus_sleep 0` as the values to restore, and `observer_restore.cfg`
+  holds them. (`citadel_boss_glow_disabled true` was no leftover: the fifth run read it so before changing anything.) The clean
+  feed now keeps a run's saved values when it stopped first (P3 above), and ignores the file this run wrote, which has no state
+  line. The two values have to be put back by hand once, in the game's console:
+  `citadel_unit_status_hero_name_mode 0; engine_no_focus_sleep 20`.
 
 Still open: G5 (a measured picture delay; the sixth run's usercmd ticks may give one), the top bar order (for `--target
 topbar`), a whole match with the dead-hero hold, the cause of the crashes, and how the new overview rules look on screen.
@@ -985,7 +992,7 @@ Settled: an `-insecure` client can't use a lobby's spectator slot (the fourth ru
 | The lookahead planner on a real client (on by default since December 2026) | Automatic cuts proven live first, and a measured picture delay (G5): its cuts are timed on it, like the director's. Check that the cuts land with the kills' build-up, as on the replays (§5, Two fights at once) |
 | Following the client through a whole real match | A run to the end of a lobby match or a Watch-tab broadcast: the third run followed a broadcast for 4.5 minutes, until the crash |
 | Decision log in the database | Nothing |
-| P3 framing on a real client (built, §7: `--framing`, `--overview`, `--clean-feed`, off by default) | Run live twice (fifth and sixth runs): `spec_goto` moves the free camera, `spec_player` brings it back, the clean feed's reply format is `name = value`. Still to check: the overview rules of the sixth run's fix on screen (the field of view among them), how far a dolly step goes, and a clean feed that doesn't take an unrestored run's values for the game's own |
+| P3 framing on a real client (built, §7: `--framing`, `--overview`, `--clean-feed`, off by default) | Run live twice (fifth and sixth runs): `spec_goto` moves the free camera, `spec_player` brings it back, the clean feed's reply format is `name = value`. Still to check: the overview rules of the sixth run's fix on screen (the field of view among them), how far a dolly step goes, and the clean feed's saved values after a run that stops first (built, tested against a fake console) |
 | Pressing the cut key from a program | Steam's automation clause (Subscriber Agreement 4.C); the observer account owner's decision |
 | Joining a match automatically with a bot account | Steam and game coordinator automation; not planned |
 

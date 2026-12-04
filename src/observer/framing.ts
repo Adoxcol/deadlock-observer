@@ -361,43 +361,82 @@ export function convarReply(line: string, name: string): string | null {
 }
 
 /**
+ * What `observer_restore.cfg` holds. `state` is `pending` while the settings it lists haven't been put back (the run
+ * that wrote it is on, or stopped first), `put back` once they were, and `unknown` for a file without the state line
+ * (written before it had one), whose values may be the clean ones read back from an earlier run that didn't restore.
+ */
+export interface SavedRestore { state: 'pending' | 'put back' | 'unknown'; values: Map<string, string> }
+
+export function parseRestoreCfg(text: string, settings: CleanSetting[] = CLEAN_FEED): SavedRestore {
+  const names = new Set(settings.map((s) => s.name));
+  const values = new Map<string, string>();
+  let state: SavedRestore['state'] = 'unknown';
+  for (const raw of text.split(/\r?\n/)) {
+    const st = /^\/\/\s*state:\s*(pending|put back)\b/.exec(raw.trim());
+    if (st) { state = st[1] as SavedRestore['state']; continue; }
+    const m = /^([a-z_]+)\s+([^\s/]+)/.exec(raw.replace(/\/\/.*$/, '').trim());
+    if (m && names.has(m[1]!) && SAFE_VALUE.test(m[2]!)) values.set(m[1]!, m[2]!);
+  }
+  return { state, values };
+}
+
+/**
  * Turns the clean feed on and puts it back. `start` asks the console for each value; `tick` sets the clean values once
- * all have answered or `readMs` has passed (an unanswered one is put back to its default later); `restore` puts every
- * one back.
+ * all have answered or `readMs` has passed; `restore` puts every one back.
+ *
+ * What goes back for each setting: the value the console printed, unless it is the clean value and a run that didn't put
+ * the clean feed back left its values (`saved`, from a pending `observer_restore.cfg`): then the clean value is most
+ * likely that run's leftover, and the saved value goes back. A setting the console didn't print goes back to the saved
+ * value, or else the game's default. A printed clean value with nothing saved is taken as the player's own (the fifth
+ * live run read `citadel_boss_glow_disabled true` before it had changed anything).
  */
 export class CleanFeed {
   state: 'off' | 'reading' | 'on' = 'off';
-  /** What each setting was: read from the console, or the default when it didn't say. */
-  readonly before = new Map<string, { value: string; read: boolean }>();
+  /** What each setting was, and where that came from: the console, the last run's saved values, or the game's default. */
+  readonly before = new Map<string, { value: string; from: 'read' | 'saved' | 'default' }>();
+  private readonly read = new Map<string, string>();
+  private saved = new Map<string, string>();
   private askedAt = 0;
 
   constructor(private send: (command: string) => boolean, readonly settings: CleanSetting[] = CLEAN_FEED, private readMs = 2000) {}
 
-  start(now: number): boolean {
+  /** `saved`: the values of a pending `observer_restore.cfg`, left by a run that didn't put the clean feed back. */
+  start(now: number, saved: ReadonlyMap<string, string> | null = null): boolean {
     if (this.state !== 'off') return false;
     if (!this.send(this.settings.map((s) => s.name).join('; '))) return false;
-    this.state = 'reading'; this.askedAt = now; this.before.clear();
+    this.state = 'reading'; this.askedAt = now; this.before.clear(); this.read.clear();
+    this.saved = new Map(saved ?? []);
     return true;
   }
 
   line(line: string) {
     if (this.state !== 'reading') return;
     for (const s of this.settings) {
-      if (this.before.has(s.name)) continue;
+      if (this.read.has(s.name)) continue;
       const v = convarReply(line, s.name);
-      if (v !== null) this.before.set(s.name, { value: v, read: true });
+      if (v !== null) this.read.set(s.name, v);
     }
   }
 
-  /** Sets the clean values when it's time; returns the settings it couldn't read (put back to defaults), or null when it did nothing. */
-  tick(now: number): { unread: string[] } | null {
+  /**
+   * Sets the clean values when it's time, or returns null when it did nothing. `unread`: settings the console didn't print
+   * that go back to the game's default; `saved`: settings that go back to the last run's saved value.
+   */
+  tick(now: number): { unread: string[]; saved: string[] } | null {
     if (this.state !== 'reading') return null;
-    if (this.before.size < this.settings.length && now - this.askedAt < this.readMs) return null;
-    const unread: string[] = [];
-    for (const s of this.settings) if (!this.before.has(s.name)) { this.before.set(s.name, { value: s.before, read: false }); unread.push(s.name); }
+    if (this.read.size < this.settings.length && now - this.askedAt < this.readMs) return null;
+    const before = new Map<string, { value: string; from: 'read' | 'saved' | 'default' }>();
+    const unread: string[] = []; const saved: string[] = [];
+    for (const s of this.settings) {
+      const read = this.read.get(s.name); const kept = this.saved.get(s.name);
+      if (read !== undefined && (read !== s.value || kept === undefined)) before.set(s.name, { value: read, from: 'read' });
+      else if (kept !== undefined) { before.set(s.name, { value: kept, from: 'saved' }); saved.push(s.name); }
+      else { before.set(s.name, { value: s.before, from: 'default' }); unread.push(s.name); }
+    }
     if (!this.send(this.settings.map((s) => `${s.name} ${s.value}`).join('; '))) return null;
+    for (const [k, v] of before) this.before.set(k, v);
     this.state = 'on';
-    return { unread };
+    return { unread, saved };
   }
 
   /** The console line that puts every setting back, or null when nothing was changed. */
@@ -414,13 +453,21 @@ export class CleanFeed {
     return true;
   }
 
-  /** `observer_restore.cfg`: `exec observer_restore` in the game's console puts the settings back after a crash. */
-  restoreCfg(): string | null {
-    if (this.state !== 'on') return null;
+  /**
+   * `observer_restore.cfg`: `exec observer_restore` in the game's console puts the settings back after a crash. Written
+   * `pending` once the clean feed is on, and `put back` after `restore`, so the next run knows whether to trust it. Null
+   * before the clean feed was on (or, for `pending`, once it is off again).
+   */
+  restoreCfg(state: 'pending' | 'put back' = 'pending'): string | null {
+    if (state === 'pending' ? this.state !== 'on' : this.before.size === 0) return null;
+    const note = { read: '', saved: ' // kept from a run that did not put it back', default: ' // the client did not say its value, so this is the game default' };
     return [
       '// Written by the Smart Observer spectator (--clean-feed). Puts back the settings it changed:',
       '// exec observer_restore in the game console, if the spectator stopped before it could.',
-      ...this.settings.map((s) => { const b = this.before.get(s.name); return `${s.name} ${b?.value ?? s.before}${b?.read ? '' : ' // the client did not say its value, so this is the game default'}`; }),
+      state === 'pending'
+        ? '// state: pending (the spectator turns this into "put back" once it has put them back)'
+        : '// state: put back (the next run reads the values from the game again)',
+      ...this.settings.map((s) => { const b = this.before.get(s.name); return `${s.name} ${b?.value ?? s.before}${note[b?.from ?? 'default']}`; }),
       '',
     ].join('\n');
   }

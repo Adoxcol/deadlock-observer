@@ -3,7 +3,7 @@ import { SpectatorAgent, type AgentLink, type AgentNote } from '../src/observer/
 import type { Decision } from '../src/observer/director.js';
 import {
   acrossYaw, briefCommand, cameraEstimate, CleanFeed, CLEAN_FEED, convarReply, fightCore, framingCommand, GroundMap, heroesInFrame,
-  inFrame, openShare, overviewCommand, overviewEnds, overviewPose, planOverview, reframeTo, viewFor, wantsOverview, type FightShape, type ShotOnAir,
+  inFrame, openShare, overviewCommand, parseRestoreCfg, overviewEnds, overviewPose, planOverview, reframeTo, viewFor, wantsOverview, type FightShape, type ShotOnAir,
 } from '../src/observer/framing.js';
 import { DEFAULT_PROFILE, resolveProfile, type DirectorConfig } from '../src/observer/profiles.js';
 import { replayRecording } from '../src/observer/replay.js';
@@ -198,7 +198,7 @@ describe('observer clean feed (P3)', () => {
     feed.line('[Console] engine_no_focus_sleep : 15 : , "a" : the sleep');
     feed.line('citadel_player_glow_disabled = "1;quit"');
     expect(feed.tick(1000)).toBeNull(); // still waiting for the rest
-    expect(feed.tick(2000)).toEqual({ unread: ['citadel_player_glow_disabled', 'citadel_trooper_glow_disabled', 'citadel_boss_glow_disabled'] });
+    expect(feed.tick(2000)).toEqual({ unread: ['citadel_player_glow_disabled', 'citadel_trooper_glow_disabled', 'citadel_boss_glow_disabled'], saved: [] });
     expect(sent[1]).toBe(CLEAN_FEED.map((s) => `${s.name} ${s.value}`).join('; '));
     expect(feed.state).toBe('on');
     const back = 'citadel_hide_replay_hud 0; citadel_unit_status_hero_name_mode 2; citadel_player_glow_disabled 0; citadel_trooper_glow_disabled 0; citadel_boss_glow_disabled 0; engine_no_focus_sleep 15';
@@ -216,9 +216,62 @@ describe('observer clean feed (P3)', () => {
     const feed = new CleanFeed((c) => { sent.push(c); return true; });
     feed.start(0);
     for (const s of CLEAN_FEED) feed.line(`${s.name} = ${s.before}`);
-    expect(feed.tick(10)).toEqual({ unread: [] });
+    expect(feed.tick(10)).toEqual({ unread: [], saved: [] });
     expect(convarReply('citadel_hide_replay_hud_extra = 1', 'citadel_hide_replay_hud')).toBeNull();
     expect(convarReply('Console:  citadel_hide_replay_hud = true', 'citadel_hide_replay_hud')).toBe('1');
+  });
+
+  // What the fifth and sixth live runs printed (December 2026): the fifth read the game's own values (boss glow already
+  // off), turned the clean feed on and was closed before it put it back; the sixth then read the clean values back.
+  const FIFTH = ['citadel_hide_replay_hud = false', 'citadel_unit_status_hero_name_mode = 0', 'citadel_player_glow_disabled = false',
+    'citadel_trooper_glow_disabled = false', 'citadel_boss_glow_disabled = true', 'engine_no_focus_sleep = 20'];
+  const SIXTH = ['citadel_hide_replay_hud = false', 'citadel_unit_status_hero_name_mode = 1', 'citadel_player_glow_disabled = false',
+    'citadel_trooper_glow_disabled = false', 'citadel_boss_glow_disabled = true', 'engine_no_focus_sleep = 0'];
+  const GAME = 'citadel_hide_replay_hud 0; citadel_unit_status_hero_name_mode 0; citadel_player_glow_disabled 0; citadel_trooper_glow_disabled 0; citadel_boss_glow_disabled 1; engine_no_focus_sleep 20';
+  const feedOn = (lines: string[], saved: ReadonlyMap<string, string> | null = null) => {
+    const feed = new CleanFeed(() => true);
+    feed.start(0, saved);
+    for (const l of lines) feed.line(l);
+    return { feed, r: feed.tick(2000) };
+  };
+
+  it("keeps a run's saved values when it stopped before putting the clean feed back", () => {
+    // The fifth run: nothing saved, so a clean value the game prints (boss glow off) is the player's own and goes back.
+    const fifth = feedOn(FIFTH);
+    expect(fifth.r).toEqual({ unread: [], saved: [] });
+    expect(fifth.feed.restoreLine()).toBe(GAME);
+    const left = parseRestoreCfg(fifth.feed.restoreCfg()!);
+    expect(left.state).toBe('pending');
+    // The sixth run, with that file still pending: the game shows the clean values the fifth left, so the saved ones go back.
+    const sixth = feedOn(SIXTH, left.values);
+    expect(sixth.r).toEqual({ unread: [], saved: ['citadel_unit_status_hero_name_mode', 'citadel_boss_glow_disabled', 'engine_no_focus_sleep'] });
+    expect(sixth.feed.restoreLine()).toBe(GAME);
+    expect(sixth.feed.restoreCfg()).toMatch(/^engine_no_focus_sleep 20 \/\/ kept from a run that did not put it back$/m);
+    // A value the player changed since (not the clean one) is taken as printed; one not printed takes the saved value.
+    const since = feedOn(SIXTH.map((l) => l.replace('engine_no_focus_sleep = 0', 'engine_no_focus_sleep = 10')).filter((l) => !l.startsWith('citadel_hide')), left.values);
+    expect(since.r).toEqual({ unread: [], saved: ['citadel_hide_replay_hud', 'citadel_unit_status_hero_name_mode', 'citadel_boss_glow_disabled'] });
+    expect(since.feed.before.get('engine_no_focus_sleep')).toEqual({ value: '10', from: 'read' });
+    expect(since.feed.before.get('citadel_hide_replay_hud')).toEqual({ value: '0', from: 'saved' });
+  });
+
+  it('marks the file put back once the settings are back, so the next run reads the game again', () => {
+    const { feed } = feedOn(FIFTH);
+    expect(feed.restoreCfg('put back')).toMatch(/^\/\/ state: put back/m);
+    expect(feed.restore()).toBe(true);
+    expect(feed.restoreCfg()).toBeNull(); // nothing pending once it's off
+    const done = parseRestoreCfg(feed.restoreCfg('put back')!);
+    expect(done).toMatchObject({ state: 'put back' });
+    expect(done.values.get('engine_no_focus_sleep')).toBe('20');
+    expect(new CleanFeed(() => true).restoreCfg('put back')).toBeNull(); // never on: nothing to write
+  });
+
+  it('reads a restore file: its state line, the known settings and only safe values', () => {
+    // A file from before the state line: its values aren't trusted (the spectator ignores it).
+    const old = ['// Written by the Smart Observer spectator (--clean-feed).', 'citadel_unit_status_hero_name_mode 1', 'engine_no_focus_sleep 0', ''].join('\n');
+    expect(parseRestoreCfg(old)).toEqual({ state: 'unknown', values: new Map([['citadel_unit_status_hero_name_mode', '1'], ['engine_no_focus_sleep', '0']]) });
+    // Windows line ends; a setting it doesn't own and a value that isn't a plain word are left out.
+    const odd = ['// state: pending', 'sv_cheats 1', 'citadel_player_glow_disabled 0 // the client did not say its value', 'engine_no_focus_sleep 20;quit', ''].join('\r\n');
+    expect(parseRestoreCfg(odd)).toEqual({ state: 'pending', values: new Map([['citadel_player_glow_disabled', '0']]) });
   });
 });
 
