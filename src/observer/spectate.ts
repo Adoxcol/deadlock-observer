@@ -271,7 +271,12 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
       log(`${wall(n.at)}  FRAMING  ${n.view} view on ${label(n.controller)} (${n.why === 'cut' ? 'after the cut' : n.why === 'reframe' ? "the director's reframe" : ':frame'})  → ${briefCommand(n.command)}`);
     } else if (n.kind === 'overview') {
       clog.write('cmd', n.command);
-      log(`${wall(n.at)}  OVERVIEW of a ${n.heroes}-hero fight${n.why === 'operator' ? ' (:overview)' : ''}  → ${n.command}; back to ${label(n.controller)} within ${o.profile.camera.overview.maxSec} s, or when the director leaves the fight`);
+      const framed = n.framed === null ? '' : `, ${n.framed} of them in the picture`;
+      log(`${wall(n.at)}  OVERVIEW of a ${n.heroes}-hero fight${framed}${n.why === 'operator' ? ' (:overview)' : ''}  → ${n.command}; back to ${label(n.controller)} within ${o.profile.camera.overview.maxSec} s, or when the director leaves the fight or it leaves the picture`);
+    } else if (n.kind === 'overview-skipped') {
+      log(`${wall(n.at)}  no overview of this fight: ${n.why}`);
+    } else if (n.kind === 'overview-ended') {
+      log(`${wall(n.at)}  overview ends early: ${n.why}`);
     } else if (n.kind === 'hold') {
       log(`${wall(n.at)}  HOLDING (${n.hold.reason}): ${n.hold.note}`);
       // The cut key mustn't cut to a target the director has stopped standing behind (it's written again on DRIVING).

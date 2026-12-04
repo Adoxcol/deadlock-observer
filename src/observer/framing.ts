@@ -30,19 +30,26 @@ export function briefCommand(line: string): string {
   return out.join(';');
 }
 
+export type Vec3 = [number, number, number];
+
 /** A fight as the camera needs it: who is in it and where (telemetry positions, game units). */
 export interface FightShape {
   id: number;
   members: number[];
-  centroid: [number, number, number];
+  centroid: Vec3;
   spread: number;
-  teamCentroids: Record<number, [number, number, number]>;
+  teamCentroids: Record<number, Vec3>;
   /** The fight is at an objective under attack. */
   objective: boolean;
+  /** No opposing pair is in range yet: heroes closing in, not fighting. */
+  imminent?: boolean;
+  /** Each member's team and position, when known (the overview frames the fight's core from them). */
+  heroes?: Record<number, { team: number; position: Vec3 }>;
 }
 
-export const shapeOf = (e: Pick<ScoredEngagement, 'id' | 'members' | 'centroid' | 'spread' | 'teamCentroids' | 'objective'>): FightShape => ({
+export const shapeOf = (e: Pick<ScoredEngagement, 'id' | 'members' | 'centroid' | 'spread' | 'teamCentroids' | 'objective' | 'imminent' | 'heroes'>): FightShape => ({
   id: e.id, members: e.members, centroid: e.centroid, spread: e.spread, teamCentroids: e.teamCentroids, objective: e.objective !== null,
+  imminent: e.imminent, heroes: e.heroes,
 });
 
 /** The fight a director decision shows, or null for a quiet shot. */
@@ -68,11 +75,49 @@ export function framingCommand(view: 'close' | 'far', cfg: CameraConfig): string
   return steps.join(';');
 }
 
-/** A cut into this fight opens with an overview: enough heroes, or fewer at an objective under attack. */
+/**
+ * A cut into this fight opens with an overview: enough heroes, or fewer at an objective under attack, and fighting
+ * already (not `imminent`: heroes still closing in are spread out). Whether it frames enough of them from a clear spot
+ * is `planOverview`'s question.
+ */
 export function wantsOverview(f: FightShape | null, cfg: CameraConfig): f is FightShape {
-  if (!f) return false;
+  if (!f || f.imminent) return false;
   const o = cfg.overview;
   return f.members.length >= o.minHeroes || (f.objective && f.members.length >= o.objectiveMinHeroes);
+}
+
+/** What the overview frames: the fight's core, or the whole fight when its heroes' positions aren't known. */
+export interface FightCore {
+  members: number[];
+  centre: Vec3;
+  /** Its farthest hero from the centre. */
+  spread: number;
+  teamCentroids: Record<number, Vec3>;
+}
+
+const mean3 = (ps: Vec3[]): Vec3 => [0, 1, 2].map((k) => ps.reduce((s, p) => s + p[k]!, 0) / ps.length) as Vec3;
+const flat = (a: readonly number[], b: readonly number[]) => Math.hypot(a[0]! - b[0]!, a[1]! - b[1]!);
+
+/**
+ * The fight's core: the most of its heroes within `coreRadius` of one of them, both sides in it if any such group has
+ * them. A fight is a chain of heroes within support or threat range of each other, so it can run over 2000 units
+ * (the median overview candidate's spread across seven recordings, December 2026), and the centre of all of them is
+ * often empty ground: the sixth live run's overviews looked at it.
+ */
+export function fightCore(f: FightShape, coreRadius: number): FightCore {
+  const hs = f.members.map((c) => ({ c, h: f.heroes?.[c] })).filter((x): x is { c: number; h: { team: number; position: Vec3 } } => !!x.h);
+  if (!hs.length) return { members: f.members, centre: f.centroid, spread: f.spread, teamCentroids: f.teamCentroids };
+  let best: typeof hs = []; let bestScore = -Infinity;
+  for (const a of hs) {
+    const group = hs.filter((b) => flat(a.h.position, b.h.position) <= coreRadius);
+    const twoSided = new Set(group.map((g) => g.h.team)).size >= 2;
+    const score = group.length + (twoSided ? 0.5 : 0) - group.reduce((s, g) => s + flat(a.h.position, g.h.position), 0) / 1e7;
+    if (score > bestScore) { bestScore = score; best = group; }
+  }
+  const centre = mean3(best.map((g) => g.h.position));
+  const teamCentroids: Record<number, Vec3> = {};
+  for (const team of new Set(best.map((g) => g.h.team))) teamCentroids[team] = mean3(best.filter((g) => g.h.team === team).map((g) => g.h.position));
+  return { members: best.map((g) => g.c), centre, spread: Math.max(...best.map((g) => flat(g.h.position, centre))), teamCentroids };
 }
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
@@ -82,7 +127,7 @@ const deg = (r: number) => (r * 180) / Math.PI;
  * The yaw (degrees) that looks across the line between the two sides with Amber (team 2) on the left: in Source, +y is
  * on the left when looking along +x. Null when a side is missing or both stand at the same spot.
  */
-export function acrossYaw(f: FightShape): number | null {
+export function acrossYaw(f: Pick<FightShape, 'teamCentroids'>): number | null {
   const a = f.teamCentroids[2]; const b = f.teamCentroids[3];
   if (!a || !b) return null;
   const ax = b[0] - a[0]; const ay = b[1] - a[1];
@@ -111,59 +156,157 @@ export class GroundMap {
 
 /** A sample of the sight line is open when a hero has stood in its cell this far below the line, or more. */
 const SIGHT_CLEARANCE = 100;
+/** The sight line is sampled this often (game units), out to the spot below the camera itself. */
+const SIGHT_STEP = 50;
 /** Turning the overview from the preferred yaw (sides left and right) costs this share of open sight line per 180°. */
 const TURN_COST = 0.3;
 
 /**
  * The share of the sight line's ground track, from the fight's centre out to below the camera (`back` units at `yaw`,
- * rising to `up`), that runs over cells a hero has stood in with room above them (`GroundMap`).
+ * rising to `up`), that runs over cells a hero has stood in with room above them (`GroundMap`). Sampled every
+ * `SIGHT_STEP` units, the camera's own spot included: the sixth live run's camera sat over a cell no hero had reached,
+ * most likely inside a building, while the 150-unit samples stopped short of it and called the line fully open.
  */
 export function openShare(g: GroundMap, centre: readonly [number, number, number], yaw: number, back: number, up: number): number {
-  const r = (yaw * Math.PI) / 180; const step = g.cellSize;
-  let open = 0; let n = 0;
-  for (let h = step; h <= back + 1e-6; h += step) {
-    const f = g.floor(centre[0] - h * Math.cos(r), centre[1] - h * Math.sin(r)); n++;
+  const r = (yaw * Math.PI) / 180; const n = Math.max(1, Math.ceil(back / SIGHT_STEP));
+  let open = 0;
+  for (let k = 1; k <= n; k++) {
+    const h = (back * k) / n;
+    const f = g.floor(centre[0] - h * Math.cos(r), centre[1] - h * Math.sin(r));
     if (f !== null && f + SIGHT_CLEARANCE <= centre[2] + (up * h) / back) open++;
   }
-  return n ? open / n : 0;
+  return open / n;
 }
 
-/** Where an overview puts the free camera; `open` is its sight line's `openShare` (null without a ground map). */
-export interface OverviewPose { x: number; y: number; z: number; pitch: number; yaw: number; open: number | null }
+/**
+ * Where an overview puts the free camera, and what it looks at (`target`, the fight's core). `open` is its sight
+ * line's `openShare`, null without a ground map.
+ */
+export interface OverviewPose { x: number; y: number; z: number; pitch: number; yaw: number; open: number | null; target: Vec3; core: number[] }
 
 /**
- * The overview of a fight: `distMin` + `distPerSpread` × its spread from the centre (at most `distMax`), looking down at
- * `pitch`. The yaw puts Amber on the left (`acrossYaw`) unless the ground map says another of 24 directions has a
- * clearer sight line, at `TURN_COST` per 180° turned: the first live run's camera, looking across the lanes from
- * 1000–1900 units at 37–39°, often had buildings in the way (December 2026).
+ * The overview of a fight's core (`fightCore`): `distMin` + `distPerSpread` × the core's spread (at most `distMax`),
+ * looking down at `pitch`. The yaw puts Amber on the left (`acrossYaw`) unless the ground map says another of 24
+ * directions has a clearer sight line, at `TURN_COST` per 180° turned: the first live run's camera, looking across the
+ * lanes from 1000–1900 units at 37–39°, often had buildings in the way (December 2026). With a ground map that has seen
+ * nothing yet, every direction is closed (`open` 0).
  */
 export function overviewPose(f: FightShape, cfg: CameraConfig, ground: GroundMap | null = null): OverviewPose {
   const o = cfg.overview;
-  const dist = clamp(o.distMin + o.distPerSpread * f.spread, o.distMin, o.distMax);
+  const core = fightCore(f, o.coreRadius);
+  const dist = clamp(o.distMin + o.distPerSpread * core.spread, o.distMin, o.distMax);
   const p = (o.pitch * Math.PI) / 180; const back = dist * Math.cos(p); const up = dist * Math.sin(p);
-  const preferred = acrossYaw(f) ?? o.defaultYaw;
+  const preferred = acrossYaw(core) ?? acrossYaw(f) ?? o.defaultYaw;
   let yaw = preferred; let open: number | null = null;
-  if (ground && ground.cells) {
+  if (ground) {
     let best = -Infinity;
     for (let k = 0; k < 24; k++) {
-      const y = (preferred + k * 15) % 360; const share = openShare(ground, f.centroid, y, back, up);
+      const y = (preferred + k * 15) % 360; const share = openShare(ground, core.centre, y, back, up);
       const score = share - (TURN_COST * Math.min(k * 15, 360 - k * 15)) / 180;
       if (score > best + 1e-9) { best = score; yaw = y; open = share; }
     }
   }
-  const r = (yaw * Math.PI) / 180; const [cx, cy, cz] = f.centroid;
-  return { x: cx - back * Math.cos(r), y: cy - back * Math.sin(r), z: cz + up, pitch: o.pitch, yaw, open };
+  const r = (yaw * Math.PI) / 180; const [cx, cy, cz] = core.centre;
+  return { x: cx - back * Math.cos(r), y: cy - back * Math.sin(r), z: cz + up, pitch: o.pitch, yaw, open, target: core.centre, core: core.members };
 }
 
 /**
  * The overview's console line: `spec_goto x y z pitch yaw`, then `spec_setang pitch yaw`, since guides disagree on whether
  * `spec_goto` applies its angles (both commands are in the client's command list; Source pitch is positive looking down).
  */
-export function overviewCommand(f: FightShape, cfg: CameraConfig, ground: GroundMap | null = null): string {
-  const v = overviewPose(f, cfg, ground);
+export function poseCommand(v: OverviewPose): string {
   const n = (x: number) => (Object.is(Math.round(x), -0) ? 0 : Math.round(x));
   const ang = `${v.pitch.toFixed(1)} ${v.yaw.toFixed(1)}`;
   return `spec_goto ${n(v.x)} ${n(v.y)} ${n(v.z)} ${ang};spec_setang ${ang}`;
+}
+
+export function overviewCommand(f: FightShape, cfg: CameraConfig, ground: GroundMap | null = null): string {
+  return poseCommand(overviewPose(f, cfg, ground));
+}
+
+/** A hero is framed at its chest, this far above the position telemetry gives (its feet). */
+const HERO_CHEST = 70;
+/** Heroes this close to the picture's edge (share of the half-width or half-height) don't count as in it. */
+const FRAME_MARGIN = 0.9;
+
+/**
+ * Whether a point is in the free camera's picture: a pinhole camera at the pose with `camera.overview.fov` degrees
+ * across a 16:9 picture. Source angles: yaw from +x towards +y, pitch positive looking down, +y on the left.
+ * UNVERIFIED: the spectator camera's field of view in Deadlock hasn't been measured (90° is the setting's default).
+ */
+export function inFrame(v: Pick<OverviewPose, 'x' | 'y' | 'z' | 'pitch' | 'yaw'>, p: readonly number[], fov: number, aspect = 16 / 9): boolean {
+  const d = [p[0]! - v.x, p[1]! - v.y, p[2]! + HERO_CHEST - v.z];
+  const cp = Math.cos((v.pitch * Math.PI) / 180); const sp = Math.sin((v.pitch * Math.PI) / 180);
+  const cy = Math.cos((v.yaw * Math.PI) / 180); const sy = Math.sin((v.yaw * Math.PI) / 180);
+  const fwd = [cp * cy, cp * sy, -sp]; const right = [sy, -cy, 0];
+  const up = [right[1]! * fwd[2]! - right[2]! * fwd[1]!, right[2]! * fwd[0]! - right[0]! * fwd[2]!, right[0]! * fwd[1]! - right[1]! * fwd[0]!];
+  const dot = (a: number[], b: number[]) => a[0]! * b[0]! + a[1]! * b[1]! + a[2]! * b[2]!;
+  const depth = dot(d, fwd);
+  if (depth <= 0) return false;
+  const tx = Math.tan((fov * Math.PI) / 360); const ty = tx / aspect;
+  return Math.abs(dot(d, right) / depth) <= tx * FRAME_MARGIN && Math.abs(dot(d, up) / depth) <= ty * FRAME_MARGIN;
+}
+
+/** How many of the fight's heroes are in the free camera's picture; null when their positions aren't known. */
+export function heroesInFrame(f: FightShape, v: OverviewPose, cfg: CameraConfig): number | null {
+  if (!f.heroes) return null;
+  return f.members.filter((c) => { const h = f.heroes![c]; return !!h && inFrame(v, h.position, cfg.overview.fov); }).length;
+}
+
+/**
+ * An overview to send (`framed`: the fight's heroes in its picture, null when unknown; `holdSec`: how long it stays,
+ * from the lookahead, at most `maxSec`), or why not.
+ */
+export type OverviewPlan = { pose: OverviewPose; command: string; framed: number | null; holdSec: number } | { skip: string };
+
+/**
+ * The fight as telemetry already shows it after the picture's moment: `sec` after it, null once it has ended. Telemetry
+ * runs ahead of the picture, so the agent knows where the fight goes before the picture shows it.
+ */
+export interface FightAhead { sec: number; fight: FightShape | null }
+
+/**
+ * How long the overview would keep the fight in its picture (`overviewEnds`): the first moment in the lookahead it
+ * would end, else `maxSec` (past what telemetry has shown, the early end on air still applies).
+ */
+export function overviewHold(v: OverviewPose, ahead: FightAhead[], cfg: CameraConfig): number {
+  for (const a of ahead) {
+    if (a.sec >= cfg.overview.maxSec) break;
+    if (overviewEnds(a.fight, v, cfg)) return a.sec;
+  }
+  return cfg.overview.maxSec;
+}
+
+/**
+ * Whether an overview of this fight is worth sending, and where from: only with the whole sight line over ground
+ * heroes have walked (`minOpenShare`; skipped without a ground map), with at least `minInFrame` of the fight's heroes in
+ * the picture when their positions are known, and, given the lookahead (`ahead`), only when they would stay in it for
+ * `minHoldSec`: fights move fast, and a still camera over one held it a median 2.5–4 s across seven recordings
+ * (December 2026). Otherwise the cut goes to the hero as usual.
+ */
+export function planOverview(f: FightShape, cfg: CameraConfig, ground: GroundMap | null, ahead: FightAhead[] | null = null): OverviewPlan {
+  const o = cfg.overview;
+  const pose = overviewPose(f, cfg, ground);
+  if (pose.open !== null && pose.open < o.minOpenShare) {
+    return { skip: `no clear spot for the camera: ${Math.round(pose.open * 100)}% of the best sight line runs over ground heroes have walked` };
+  }
+  const framed = heroesInFrame(f, pose, cfg);
+  if (framed !== null && framed < o.minInFrame) return { skip: `only ${framed} of its ${f.members.length} heroes would be in the picture` };
+  const holdSec = ahead ? overviewHold(pose, ahead, cfg) : o.maxSec;
+  if (holdSec < Math.min(o.minHoldSec, o.maxSec)) return { skip: `the fight would leave its picture within ${holdSec.toFixed(1)} s` };
+  return { pose, command: poseCommand(pose), framed, holdSec };
+}
+
+/**
+ * Why an overview on air should end now, or null to keep it: its fight ended, or (positions known) fewer than
+ * `keepInFrame` of its heroes are still in the picture. `f` is the fight as the picture shows it now; undefined when
+ * that isn't known, which keeps it.
+ */
+export function overviewEnds(f: FightShape | null | undefined, v: OverviewPose, cfg: CameraConfig): string | null {
+  if (f === undefined) return null;
+  if (f === null) return 'the fight ended';
+  const framed = heroesInFrame(f, v, cfg);
+  return framed !== null && framed < cfg.overview.keepInFrame ? `${framed === 0 ? 'none' : `only ${framed}`} of its heroes in the picture` : null;
 }
 
 /** The shot on air, as the reframe rule needs it. `at` and `until` are on one clock (the agent's ms, a replay's seconds). */
@@ -294,7 +437,8 @@ export interface CameraEstimate {
 
 /**
  * What the P3 camera would add to the console over a replay's decision log: the agent's rules, on game time. Dead heroes,
- * holds and the picture delay aren't modelled, so it's an estimate of the command load, not of the picture.
+ * holds, the picture delay, the overview's sight line (no ground map here) and its early end aren't modelled, so it's an
+ * estimate of the command load, not of the picture.
  */
 /** The replay's `--camera` section: console lines per minute today, with framing, and with overviews too. */
 export function formatCameraEstimate(log: Decision[], heroIdOf: (controller: number) => number | null, cfg: DirectorConfig, minutes: number): string {
@@ -354,7 +498,7 @@ export function cameraEstimate(log: Decision[], heroIdOf: (controller: number) =
       if (cur?.view === 'overview' && f?.id === cur.engagementId) { cur.controller = d.shot.target; continue; }
       const fresh = !!f && !shown.has(f.id);
       if (f) shown.add(f.id);
-      if (on.overview && fresh && d.mode !== 'manual' && wantsOverview(f, cam) && d.time - lastOverview >= cam.overview.cooldownSec) {
+      if (on.overview && fresh && d.mode !== 'manual' && wantsOverview(f, cam) && d.time - lastOverview >= cam.overview.cooldownSec && !('skip' in planOverview(f, cam, null))) {
         r.overviews++; r.lines++; pending = null; roaming = true; lastOverview = d.time;
         air = { controller: d.shot.target, view: 'overview', engagementId: f.id, at: d.time, reframed: false, until: d.time + cam.overview.maxSec };
         continue;

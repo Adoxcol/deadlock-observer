@@ -717,22 +717,44 @@ live client yet**, so all three are off by default and the numbers in `camera` (
   `objectiveMinHeroes` (4) at an objective under attack, opens with a free camera, at most one per `cooldownSec` (60 s), and with
   the lookahead planner only for a shot it means to hold `minPlannedSec` (6 s) or more. The line is
   `spec_goto x y z pitch yaw;spec_setang pitch yaw`: guides disagree on whether `spec_goto` applies its angles, and
-  `spec_setang` aims the camera either way. The camera is `distMin` + `distPerSpread` × the fight's spread from its centre
-  (600–1100 units), looking down at `pitch` (60°). Its yaw puts Amber on the left (yaw 90 when a side is missing) unless another
-  of 24 directions has a clearer sight line: the agent keeps a ground map of where heroes have stood this match (150-unit
-  cells, the lowest height seen), counts how much of the sight line's ground track runs over cells a hero has stood in, 100
-  units or more below the line, and turns as little as it can (a 0.3 share of open line costs 180° of turn). Telemetry carries
-  no map geometry, so a cell no hero reached is taken for a building. It stays while the director keeps to that fight, for at most
-  `camera.overview.maxSec` (8 s); then the camera goes back to the director's hero with `spec_player` and close or far view (close
-  with `--framing` off: the free cam has to end at a known zoom). An operator take never opens one (`:overview` ignores the
-  cooldown). The dead-hero hold applies to the way back too. Positions are telemetry's, in the game's units.
+  `spec_setang` aims the camera either way. It aims at the fight's core, not its centre: the most of its heroes within
+  `coreRadius` (700 units) of one of them (both sides counting a little more), since a fight the engagement rules chained
+  together can spread 2000 units or more with nobody in the middle. The camera is `distMin` + `distPerSpread` × the core's
+  spread from the core's centre (600–1100 units), looking down at `pitch` (60°). Its yaw puts Amber on the left (yaw 90 when a
+  side is missing) unless another of 24 directions has a clearer sight line: the agent keeps a ground map of where heroes have
+  stood this match (150-unit cells, the lowest height seen), checks the sight line's ground track every 50 units out to the spot
+  below the camera itself, a sample being open over a cell a hero has stood in 100 units or more below the line, and turns as
+  little as it can (a 0.3 share of open line costs 180° of turn). Telemetry carries no map geometry, so a cell no hero reached is
+  taken for a building.
+
+  It opens only when all of these hold, and otherwise the cut goes to the hero as usual, with the reason printed (`no overview
+  of this fight: …`): the fight is under way, not heroes still closing in; the best sight line is open for at least
+  `minOpenShare` (all) of its length; at least `minInFrame` (3) of the fight's heroes are in the picture, by a pinhole camera
+  with `fov` (90°, unmeasured) across a 16:9 picture, chest height and a 10% margin; and telemetry, ahead of the picture, shows
+  that fight keeping `keepInFrame` (2) or more of its heroes in the picture for at least `minHoldSec` (2 s). It is planned for as long as telemetry
+  shows it staying in the picture, at most `camera.overview.maxSec` (8 s), and it ends early (`overview ends early: …`) once the
+  picture's moment shows the fight over or fewer than `keepInFrame` (2) of its heroes in the picture, or when the director
+  leaves the fight. Then the camera goes back to the director's hero with `spec_player` and close or far view (close with
+  `--framing` off: the free cam has to end at a known zoom). An operator take never opens one. `:overview` ignores the
+  size rule, the cooldown and whether the heroes are still closing in, but not the sight line, the heroes in the picture or
+  the lookahead: it says why when it refuses. The dead-hero
+  hold applies to the way back too. Positions are telemetry's, in the game's units.
 
   **Why (December 2026):** the first live run opened 13 overviews in 16 minutes, two of them 4 s apart, from 1000–1900 units at
   37–39°, always looking across the sides; on screen they were too far out and some looked at buildings. Replayed on the
   planner's camera, the same match opens 7 with the cooldown (five recordings: 0.14–0.53 a minute, 0.4–1.0 before). With the
   ground map as it stood at each overview, the old placement's sight line ran over walked ground for a median 38–80% of its
-  length per recording (0% on the short fourth one), the new one for 100% on all. How the new placement looks on screen is still
-  to be checked live.
+  length per recording (0% on the short fourth one), the new one for 100% on all.
+
+  **Why the core, the frame and the early end (the sixth run, December 2026):** on screen an overview sat for seconds over
+  ground with no action, and some free cameras were inside buildings. Replayed, many overviews were of fights chained across
+  2000 units or more (the camera aimed at the empty middle), or of fights that moved off before the picture reached them; the
+  sight line, then sampled every 150 units, stopped short of the camera's own spot, which could sit over ground no hero had
+  walked. Replayed on seven recordings (114 minutes; 205 fights pass the size rule and aren't still closing in, before the
+  cooldown and planner), the rules above open 15: the sight line rules out 106 (most far below an open line, not near it),
+  too few heroes in the picture 73, a fight leaving the picture within 2 s 11. They stay on air 4.5 s on average, with 2 or
+  more of the fight's heroes in the picture for all of it, and 4 kills happen on air. A 3 s `minHoldSec` would open 7 (1 kill).
+  The field of view, the margin and how this looks on screen are still to be checked live.
 - **Clean feed (`--clean-feed`):** once the console answers, the agent asks for the current values of `citadel_hide_replay_hud`
   (the keybind hints, the selected player's name and the team bar), `citadel_unit_status_hero_name_mode` (hero names over health
   bars, not player names), the three glow settings (`citadel_player_glow_disabled`, which is a cheat convar the guide reports works
@@ -751,9 +773,10 @@ live client yet**, so all three are off by default and the numbers in `camera` (
    `spec_dolly_out` go (set `camera.farSteps`)? Then wait for the next cut: does `spec_player` keep the zoom or reset it?
 2. `--framing`: does each cut land at the right zoom? If the zoom on the cut's line is lost (applied before the switch), set
    `camera.afterCutMs` to 300 in a profile, which sends it as its own line 300 ms later.
-3. During a big fight, `:overview`: does the camera go above it, looking across with Amber on the left? After 8 s, or when the
-   director leaves the fight, does `spec_player` bring it back to a hero, and at which zoom? If it doesn't come back, `:pause` and
-   take the camera by hand, and leave `--overview` off.
+3. During a big fight, `:overview`: does the camera go above it, with the fight's core in the picture and nothing in the way?
+   Are the heroes the log line counts in the picture actually in it (that checks `fov`)? After the planned time, or when the
+   fight leaves the picture or the director leaves the fight, does `spec_player` bring it back to a hero, and at which zoom? If it
+   doesn't come back, `:pause` and take the camera by hand, and leave `--overview` off.
 4. `--overview`, then `--clean-feed`: check the HUD, glows and names, the values in `observer_restore.cfg` (and what the client
    printed for them, in the console log), and that they come back at `:quit`.
 
@@ -810,7 +833,7 @@ Type, then Enter: Enter alone (kill on screen), `:pause`, `:resume`, `:take <slo
 `:lead <sec|auto>`, `:offset <n>` and `:target entity|topbar|name` (when the camera shows a different player than the one named ON AIR),
 `:watch broadcast|lobby` (where the picture comes from), `:frame close|far` (zoom on the hero on air now; works without
 `--framing`, for the live test), `:overview` (a free camera above the director's fight now, then back as above; works without
-`--overview`), `:cleanfeed on|off`, `:status`, `:roster`, `:playcast` (also makes the picture the
+`--overview`, and says why when no spot frames the fight), `:cleanfeed on|off`, `:status`, `:roster`, `:playcast` (also makes the picture the
 broadcast), `!<console command>`, `:help`, `:quit`. Closing the input doesn't stop it, so it
 can run unattended; `:quit` or Ctrl+C does.
 
@@ -926,8 +949,30 @@ estimated delay (28–31 s). No console errors and no crash; Deadlock was then c
 short, the overviews too frequent, and the free camera, which `spec_goto` did move, was too far out and sometimes looked at
 buildings. That led to the planner's new pacing (§2) and the overview's cooldown and placement (P3 above).
 
-Still open: G5 (a measured picture delay), the top bar order (for `--target topbar`), a whole match with the dead-hero hold, and
-how the new pacing and overview placement look on screen.
+**A sixth run (December 2026, same PC, a match from the Watch tab, P3 on, the new pacing and placement):** about 15 minutes of
+driving, until the crash below: 42 `spec_player` lines, each with close view (7 then far view), and 4 overviews; no console
+errors. On screen the
+pacing was better, but an overview sat for seconds on ground with no action and some free cameras were inside buildings; that
+led to the overview rules in P3 above (the core, the heroes in the picture, the lookahead and the early end). Three other
+findings:
+
+- **The picture delay drifted far from the estimate.** Deadlock's console printed `CSVCMsg_UserCommands_t: command N` lines,
+  where N follows the server tick (64 a second), which gives the picture's tick. **Inferred, not yet checked against a known
+  moment:** by that, the picture fell from 17 s behind telemetry to 110 s, while the estimate the cuts were timed on stayed
+  between 4 and 27 s. The client slowed its playback (its log shows the rate down to 0.29) as its fragment downloads fell behind,
+  and live-events was slow too: the network to the relay ran below real time. So most cuts later in the run reached the picture
+  long before their action. This may be the G5 measurement: it needs checking against Enter marks before the agent times on it.
+- **Deadlock crashed again** (an access violation with a minidump), 46 ms after `spec_player 5;spec_dolly_in…`, as in the
+  second and third runs (43 ms). This time the hero (Bebop) was alive at the picture's moment by either delay (telemetry has
+  the death at 20:20.5, after it), so a dead hero doesn't explain this one: the dead-hero rule above is one cause at most, and
+  the crash's cause stays unknown. The minidump isn't analysed yet.
+- **The clean feed read leftovers as "before".** The fifth run had ended without putting the clean feed back, so this run read
+  `citadel_unit_status_hero_name_mode 1`, `citadel_boss_glow_disabled true` and `engine_no_focus_sleep 0` as the values to
+  restore, and `observer_restore.cfg` now holds them. Until that is fixed, put the game's defaults back by hand in its console:
+  `citadel_unit_status_hero_name_mode 0; citadel_boss_glow_disabled 0; engine_no_focus_sleep 20`.
+
+Still open: G5 (a measured picture delay; the sixth run's usercmd ticks may give one), the top bar order (for `--target
+topbar`), a whole match with the dead-hero hold, the cause of the crashes, and how the new overview rules look on screen.
 Settled: an `-insecure` client can't use a lobby's spectator slot (the fourth run).
 
 ---
@@ -940,7 +985,7 @@ Settled: an `-insecure` client can't use a lobby's spectator slot (the fourth ru
 | The lookahead planner on a real client (on by default since December 2026) | Automatic cuts proven live first, and a measured picture delay (G5): its cuts are timed on it, like the director's. Check that the cuts land with the kills' build-up, as on the replays (§5, Two fights at once) |
 | Following the client through a whole real match | A run to the end of a lobby match or a Watch-tab broadcast: the third run followed a broadcast for 4.5 minutes, until the crash |
 | Decision log in the database | Nothing |
-| P3 framing on a real client (built, §7: `--framing`, `--overview`, `--clean-feed`, off by default) | Automatic cuts proven live first, then the live test in §7: how far a dolly step goes, whether `spec_player` keeps the zoom, `spec_goto` and the way back, the clean feed's reply format |
+| P3 framing on a real client (built, §7: `--framing`, `--overview`, `--clean-feed`, off by default) | Run live twice (fifth and sixth runs): `spec_goto` moves the free camera, `spec_player` brings it back, the clean feed's reply format is `name = value`. Still to check: the overview rules of the sixth run's fix on screen (the field of view among them), how far a dolly step goes, and a clean feed that doesn't take an unrestored run's values for the game's own |
 | Pressing the cut key from a program | Steam's automation clause (Subscriber Agreement 4.C); the observer account owner's decision |
 | Joining a match automatically with a bot account | Steam and game coordinator automation; not planned |
 

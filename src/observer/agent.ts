@@ -2,7 +2,7 @@ import { PLAYCAST_TICK_RE } from './analyze.js';
 import { targetCommand, type Targeting } from './camera.js';
 import type { Decision, DirectorCommand } from './director.js';
 import { StreamStartFix } from './frames.js';
-import { fightOf, framingCommand, overviewCommand, reframeTo, viewFor, wantsOverview, type AirView, type FightShape, type View } from './framing.js';
+import { fightOf, framingCommand, overviewEnds, planOverview, reframeTo, viewFor, wantsOverview, type AirView, type FightAhead, type FightShape, type OverviewPose, type View } from './framing.js';
 import { Planner, type PlanSlot, type PlanStep } from './planner.js';
 import type { DirectorConfig } from './profiles.js';
 import { ShadowRun, type RosterEntry } from './run.js';
@@ -51,8 +51,15 @@ export type AgentNote =
   | { kind: 'sent'; at: number; command: string; controller: number; decision: Decision; lateSec: number | null; view?: View }
   /** A framing line of its own: after the cut (`camera.afterCutMs` > 0), a director reframe or the operator's `:frame`. */
   | { kind: 'framed'; at: number; command: string; controller: number; view: 'close' | 'far'; why: 'cut' | 'reframe' | 'operator' }
-  /** An overview of a fight from a free camera; `controller` is the hero the camera returns to. */
-  | { kind: 'overview'; at: number; command: string; controller: number; fight: number; heroes: number; why: 'fight' | 'operator' }
+  /**
+   * An overview of a fight from a free camera; `controller` is the hero the camera returns to, `framed` how many of the
+   * fight's heroes are in its picture (null when their positions aren't known).
+   */
+  | { kind: 'overview'; at: number; command: string; controller: number; fight: number; heroes: number; framed: number | null; why: 'fight' | 'operator' }
+  /** A fight's first cut wanted an overview, but there was no clear spot for it or too few heroes would be in it (`why`). */
+  | { kind: 'overview-skipped'; at: number; fight: number; why: string }
+  /** An overview ended before `camera.overview.maxSec`: the fight left its picture or ended (`why`). */
+  | { kind: 'overview-ended'; at: number; fight: number; why: string }
   | { kind: 'hold'; at: number; hold: Hold }
   | { kind: 'driving'; at: number }
   /** Cuts are timed on an estimated picture delay (sync.ts), not a measured one. Sent once each time that starts. */
@@ -99,9 +106,9 @@ export class SpectatorAgent {
   wanted: { controller: number; decision: Decision; fight: FightShape | null; plannedSec?: number } | null = null;
   /**
    * What the client was last told to show: a hero in `view` (`hero` with framing off: whatever zoom the client had), or
-   * an overview of fight `engagementId` until `until` (ms), with `controller` the hero the camera returns to.
+   * an overview of fight `engagementId` from `pose` until `until` (ms), with `controller` the hero the camera returns to.
    */
-  onAir: { controller: number; command: string; at: number; view: AirView; engagementId: number | null; reframed: boolean; until?: number } | null = null;
+  onAir: { controller: number; command: string; at: number; view: AirView; engagementId: number | null; reframed: boolean; until?: number; pose?: OverviewPose; ended?: string } | null = null;
   hold: Hold | null = { reason: 'link', note: 'starting' };
   paused = false;
   /** A hold set from outside that stops everything, operator takes included (spectate's check that this PC isn't playing). */
@@ -140,8 +147,9 @@ export class SpectatorAgent {
   get freeCam() { return this.roaming; }
 
   constructor(private o: AgentOptions) {
-    // Slots between the picture and the newest telemetry; `dropSlotsBefore` trims the ones the picture has passed.
-    this.run = new ShadowRun(o.profile, { maxLog: 500, slots: o.plan ? PLAN_KEEP_SEC : undefined });
+    // Slots between the picture and the newest telemetry; `dropSlotsBefore` trims the ones the picture has passed. Kept
+    // without the planner too: an overview on air checks the slot the picture is at for where its fight's heroes are.
+    this.run = new ShadowRun(o.profile, { maxLog: 500, slots: PLAN_KEEP_SEC });
     this.clock = o.clock ?? new PlaybackClock();
     this.picture = o.picture ?? null;
     this.planner = o.plan ? new Planner(o.profile) : null;
@@ -222,8 +230,8 @@ export class SpectatorAgent {
     // What is on air once this tick's hold is settled: a hold that clears resets it (setHold), so the hero is sent again.
     const air = this.hold ? null : this.onAir;
     const w0 = this.wanted;
-    // An overview stays while the director keeps to its fight, until its time is up.
-    const stay = !!w0 && air?.view === 'overview' && now < air.until! && w0.fight?.id === air.engagementId;
+    // An overview stays while the director keeps to its fight, until its time is up or the fight leaves its picture.
+    const stay = !!w0 && air?.view === 'overview' && now < air.until! && w0.fight?.id === air.engagementId && !this.overviewEnded(air, ct, now);
     const cut = !!w0 && !stay && (air === null || air.controller !== w0.controller || air.view === 'overview');
     let command: string | null = null;
     if (!hold && this.wanted) {
@@ -257,8 +265,9 @@ export class SpectatorAgent {
     // An overview opens the director's first cut into a big fight (never an operator take), at most one per
     // `cooldownSec`, and with the planner only a shot it means to hold `minPlannedSec` or more.
     const ov = cam.overview;
+    // When there's no clear spot for it, or too few of the fight's heroes would be in its picture, the cut goes to the hero.
     if (this.o.overview && fresh && w.decision.mode !== 'manual' && wantsOverview(fight, cam) && now - this.lastOverviewAt >= ov.cooldownSec * 1000
-      && (w.plannedSec === undefined || w.plannedSec >= ov.minPlannedSec)) { this.sendOverview(w, fight, 'fight', now); return; }
+      && (w.plannedSec === undefined || w.plannedSec >= ov.minPlannedSec) && this.sendOverview(w, fight, 'fight', ct, now) === true) return;
     const framed = this.o.framing || this.roaming;
     const view = framed ? viewFor(w.decision.shot?.kind ?? 'pov', this.hero(w.controller)?.heroId ?? null, cam) : null;
     const framing = view ? framingCommand(view, cam) : '';
@@ -297,14 +306,43 @@ export class SpectatorAgent {
     this.note({ kind: 'framed', at: now, command, controller: a.controller, view, why: 'reframe' });
   }
 
-  private sendOverview(w: { controller: number; decision: Decision }, fight: FightShape, why: 'fight' | 'operator', now: number): boolean {
+  /**
+   * True once sent; otherwise why not (no clear spot, too few heroes in the picture, the fight about to leave it, or the
+   * console refused). `ct`: the picture's game time, from which the slots telemetry already has show where the fight goes.
+   */
+  private sendOverview(w: { controller: number; decision: Decision }, fight: FightShape, why: 'fight' | 'operator', ct: number | null, now: number): true | string {
     const cam = this.o.profile.camera;
-    const command = overviewCommand(fight, cam, this.run.ground);
-    if (!this.o.link.send(command)) return false;
+    const ahead: FightAhead[] | null = ct === null ? null
+      : this.run.slots.filter((s) => s.t > ct).map((s) => ({ sec: s.t - ct, fight: s.fights.find((x) => x.id === fight.id) ?? null }));
+    const plan = planOverview(fight, cam, this.run.ground, ahead);
+    if ('skip' in plan) {
+      if (why === 'fight') this.note({ kind: 'overview-skipped', at: now, fight: fight.id, why: plan.skip });
+      return plan.skip;
+    }
+    if (!this.o.link.send(plan.command)) return 'the console did not take the command';
     this.lastOverviewAt = now;
-    this.onAir = { controller: w.controller, command, at: now, view: 'overview', engagementId: fight.id, reframed: false, until: now + cam.overview.maxSec * 1000 };
+    this.onAir = { controller: w.controller, command: plan.command, at: now, view: 'overview', engagementId: fight.id, reframed: false, until: now + plan.holdSec * 1000, pose: plan.pose };
     this.lastSentAt = now; this.overviews++; this.roaming = true; this.followUp = null;
-    this.note({ kind: 'overview', at: now, command, controller: w.controller, fight: fight.id, heroes: fight.members.length, why });
+    this.note({ kind: 'overview', at: now, command: plan.command, controller: w.controller, fight: fight.id, heroes: fight.members.length, framed: plan.framed, why });
+    return true;
+  }
+
+  /**
+   * The overview on air ends early when the picture's slot (`ct`) shows its fight over, or too few of its heroes left in
+   * its picture (`overviewEnds`). Noted once; the caller then cuts back to the director's hero.
+   */
+  private overviewEnded(a: NonNullable<SpectatorAgent['onAir']>, ct: number | null, now: number): boolean {
+    if (a.ended) return true;
+    if (!a.pose || a.engagementId === null || ct === null) return false;
+    const slots = this.run.slots;
+    let slot: (typeof slots)[number] | undefined;
+    for (let i = slots.length - 1; i >= 0; i--) if (slots[i]!.t <= ct) { slot = slots[i]; break; }
+    // No slot at the picture yet (or the picture is past the newest): unknown, so it stays.
+    if (!slot || ct - slot.t > this.o.profile.plan.slotSec * 2) return false;
+    const why = overviewEnds(slot.fights.find((f) => f.id === a.engagementId) ?? null, a.pose, this.o.profile.camera);
+    if (!why) return false;
+    a.ended = why;
+    this.note({ kind: 'overview-ended', at: now, fight: a.engagementId, why });
     return true;
   }
 
@@ -475,16 +513,18 @@ export class SpectatorAgent {
 
   /**
    * The operator's `:overview`: an overview of the fight the director's hero is in, now, with `overview` off too (the
-   * live test of `spec_goto` and the way back). It returns like any overview, after `camera.overview.maxSec` or when the
-   * director leaves the fight.
+   * live test of `spec_goto` and the way back). Refused, with the reason, where an automatic one would be skipped. It
+   * returns like any overview: after `camera.overview.maxSec`, when the director leaves the fight, or when the fight
+   * leaves its picture.
    */
   overviewNow(now = this.now()): { command: string } | { refused: string } {
     const h = this.linkHold() ?? this.hold;
     if (h) return { refused: h.note };
     const w = this.wanted;
     if (!w?.fight) return { refused: "the director's hero isn't in a fight" };
+    const sent = this.sendOverview(w, w.fight, 'operator', this.clock.clientTime(now), now);
+    if (sent !== true) return { refused: sent };
     this.shownFights.add(w.fight.id);
-    if (!this.sendOverview(w, w.fight, 'operator', now)) return { refused: 'the console did not take the command' };
     return { command: this.onAir!.command };
   }
 
