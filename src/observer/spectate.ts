@@ -1,10 +1,10 @@
-import { renameSync, writeFileSync } from 'node:fs';
+import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { clearLine, createInterface, cursorTo, type Interface } from 'node:readline';
 import { parseEntityEventName } from '../live/normalize.js';
 import { gameClock } from './analyze.js';
 import { SpectatorAgent, type AgentLink, type AgentNote, type Picture } from './agent.js';
 import { TOPBAR_COMMAND, type Targeting } from './camera.js';
-import { briefCommand, CleanFeed, RESTORE_CFG } from './framing.js';
+import { briefCommand, CleanFeed, parseRestoreCfg, RESTORE_CFG } from './framing.js';
 import { CUT_KEY, KEYBINDS_CFG, keyFor, writeCut } from './keybinds.js';
 import { formatReplay, heroName } from './replay.js';
 import { NetconLink, type NetconState } from './netcon.js';
@@ -271,7 +271,12 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
       log(`${wall(n.at)}  FRAMING  ${n.view} view on ${label(n.controller)} (${n.why === 'cut' ? 'after the cut' : n.why === 'reframe' ? "the director's reframe" : ':frame'})  → ${briefCommand(n.command)}`);
     } else if (n.kind === 'overview') {
       clog.write('cmd', n.command);
-      log(`${wall(n.at)}  OVERVIEW of a ${n.heroes}-hero fight${n.why === 'operator' ? ' (:overview)' : ''}  → ${n.command}; back to ${label(n.controller)} within ${o.profile.camera.overview.maxSec} s, or when the director leaves the fight`);
+      const framed = n.framed === null ? '' : `, ${n.framed} of them in the picture`;
+      log(`${wall(n.at)}  OVERVIEW of a ${n.heroes}-hero fight${framed}${n.why === 'operator' ? ' (:overview)' : ''}  → ${n.command}; back to ${label(n.controller)} within ${o.profile.camera.overview.maxSec} s, or when the director leaves the fight or it leaves the picture`);
+    } else if (n.kind === 'overview-skipped') {
+      log(`${wall(n.at)}  no overview of this fight: ${n.why}`);
+    } else if (n.kind === 'overview-ended') {
+      log(`${wall(n.at)}  overview ends early: ${n.why}`);
     } else if (n.kind === 'hold') {
       log(`${wall(n.at)}  HOLDING (${n.hold.reason}): ${n.hold.note}`);
       // The cut key mustn't cut to a target the director has stopped standing behind (it's written again on DRIVING).
@@ -303,11 +308,27 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
   // exit. Never while the camera may be in free cam, where changing HUD settings was reported to crash the game.
   const feed = new CleanFeed(sendRaw);
   let feedWanted = false;
+  // A pending observer_restore.cfg is from a run that didn't put the clean feed back: the game may still hold its clean
+  // values, so the file's values are the ones to put back (CleanFeed). A file without a state line is from before it had
+  // one and may itself hold leftovers, so it isn't used.
+  const savedFeed = (now: number): Map<string, string> | null => {
+    if (!o.restoreCfg) return null;
+    let text: string;
+    try { text = readFileSync(o.restoreCfg, 'utf8'); } catch { return null; }
+    const saved = parseRestoreCfg(text, feed.settings);
+    if (saved.state === 'pending' && saved.values.size) {
+      log(`${wall(now)}  clean feed: the last run didn't put its settings back (${o.restoreCfg}); where the game still shows the clean value, its saved value goes back on exit.`);
+      return saved.values;
+    }
+    if (saved.state === 'unknown' && saved.values.size) log(`${wall(now)}  clean feed: ${o.restoreCfg} is from an older version and isn't used. If a run stopped without putting the clean feed back, check the values the game prints below.`);
+    return null;
+  };
   const feedTick = (now: number) => {
-    if (feedWanted && feed.state === 'off' && link?.verified && !agent.freeCam && feed.start(now)) log(`${wall(now)}  clean feed: reading the current settings first, to put them back on exit`);
+    if (feedWanted && feed.state === 'off' && link?.verified && !agent.freeCam && feed.start(now, savedFeed(now))) log(`${wall(now)}  clean feed: reading the current settings first, to put them back on exit`);
     const r = feed.tick(now);
     if (!r) return;
     log(`${wall(now)}  clean feed ON: ${feed.settings.map((x) => `${x.name} ${x.value}`).join(', ')}`);
+    if (r.saved.length) log(`             ${r.saved.join(', ')}: the game showed the clean value, left by the last run, so on exit ${r.saved.length === 1 ? 'it goes' : 'they go'} back to the value that run saved.`);
     if (r.unread.length) log(`             The client didn't print ${r.unread.join(', ')}, so on exit ${r.unread.length === 1 ? 'it goes' : 'they go'} back to the game's default instead of the value before.`);
     const cfg = feed.restoreCfg()!;
     if (o.restoreCfg) {
@@ -325,6 +346,11 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
     const line = feed.restoreLine();
     if (!feed.restore()) { log(`${wall()}  clean feed NOT put back ${why}: ${notOpen()}. In the game's console: ${o.restoreCfg ? `exec ${RESTORE_CFG.replace(/\.cfg$/, '')}` : line}`); return false; }
     log(`${wall()}  clean feed off ${why}: ${line}`);
+    // So the next run reads the game's values again instead of keeping these.
+    if (o.restoreCfg) {
+      try { writeFileSync(o.restoreCfg, feed.restoreCfg('put back')!); }
+      catch (e) { log(`             Couldn't mark ${o.restoreCfg} as put back (${(e as Error).message}); the next run will keep its values where the game shows the clean ones.`); }
+    }
     return true;
   };
 

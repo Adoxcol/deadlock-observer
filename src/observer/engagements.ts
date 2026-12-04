@@ -38,6 +38,8 @@ export interface Engagement {
   spread: number;
   /** Each side's centroid, keyed by team number (the overview camera looks across the line between them). */
   teamCentroids: Record<number, [number, number, number]>;
+  /** Each member's team and position, keyed by controller (the overview frames the fight's core from them). */
+  heroes: Record<number, { team: number; position: [number, number, number] }>;
 }
 
 export const dist = (a: readonly number[], b: readonly number[]) => Math.hypot(a[0]! - b[0]!, a[1]! - b[1]!, a[2]! - b[2]!);
@@ -94,7 +96,10 @@ export function detectEngagements(heroes: HeroFrame[], cfg: EngageConfig): Engag
     for (const team of Object.keys(sides).map(Number)) teamCentroids[team] = mean(idxs.filter((i) => hs[i]!.team === team).map((i) => hs[i]!.position!));
     const inGroup = new Set(idxs.map((i) => find(i)));
     const groupTtcs = ttcs.filter(([i]) => inGroup.has(find(i))).map(([, t]) => t);
+    const heroes: Engagement['heroes'] = {};
+    for (const i of idxs) { const h = hs[i]!; const p = h.position!; heroes[h.controller] = { team: h.team, position: [p[0], p[1], p[2]] }; }
     out.push({
+      heroes,
       members: idxs.map((i) => hs[i]!.controller).sort((a, b) => a - b),
       sides, imminent: !idxs.some((i) => engaged.has(i)),
       ttc: groupTtcs.length ? Math.min(...groupTtcs) : null,

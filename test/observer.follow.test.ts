@@ -295,6 +295,63 @@ describe('spectate: never for a match this PC plays in', () => {
     } finally { server.close(); }
   }, 10_000);
 
+  it("puts back a run's saved clean-feed values when the game still shows that run's leftovers", async () => {
+    // A fake game console that answers the echo check, prints `name = value` when asked and keeps what it is set to.
+    // The game still holds what the sixth live run (December 2026) found: the clean values a run that wasn't put back left.
+    const game: Record<string, string> = {
+      citadel_hide_replay_hud: '0', citadel_unit_status_hero_name_mode: '1', citadel_player_glow_disabled: '0',
+      citadel_trooper_glow_disabled: '0', citadel_boss_glow_disabled: '1', engine_no_focus_sleep: '0',
+    };
+    const server = net.createServer((sock) => {
+      let buf = ''; sock.on('error', () => {});
+      sock.on('data', (c) => {
+        buf += c.toString();
+        let nl: number;
+        while ((nl = buf.indexOf('\n')) >= 0) {
+          const line = buf.slice(0, nl).trim(); buf = buf.slice(nl + 1);
+          const echo = /^echo (.*)$/.exec(line);
+          if (echo) { sock.write(`${echo[1]}\n`); continue; }
+          for (const part of line.split(';').map((p) => p.trim())) {
+            const [name, value] = part.split(/\s+/);
+            if (!name || !(name in game)) continue;
+            if (value === undefined) sock.write(`${name} = ${game[name]}\n`); else game[name] = value;
+          }
+        }
+      });
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const port = (server.address() as AddressInfo).port;
+    // That run's file, still pending, with what the game held before it (boss glow off was the player's own).
+    const restoreCfg = join(tempDir(), 'observer_restore.cfg');
+    writeFileSync(restoreCfg, ['// state: pending', 'citadel_hide_replay_hud 0', 'citadel_unit_status_hero_name_mode 0', 'citadel_player_glow_disabled 0',
+      'citadel_trooper_glow_disabled 0', 'citadel_boss_glow_disabled 1', 'engine_no_focus_sleep 20', ''].join('\n'));
+    const sse = syntheticRecording().filter((l) => !l.e.startsWith('_') && l.e !== 'end').map((l) => `event: ${l.e}\ndata: ${JSON.stringify(l.d)}\n\n`).join('');
+    const fetchImpl = (async (_url: string, init?: RequestInit) => new Response(new ReadableStream({
+      start(c) { c.enqueue(new TextEncoder().encode(sse)); init?.signal?.addEventListener('abort', () => c.close(), { once: true }); },
+    }), { status: 200 })) as typeof fetch;
+    const logs: string[] = [];
+    const ac = new AbortController();
+    try {
+      const run = runSpectate({
+        stream: { broadcastUrl: 'https://a.steamcontent.com/tv/1', liveEventsUrl: 'http://le', apiUrl: 'https://api.test', outDir: tempDir(), syncPoll: false, maxReconnects: 0, fetchImpl },
+        host: '127.0.0.1', port, allowRemote: false, profile: DEFAULT_PROFILE, targeting: { by: 'entity', offset: 0 }, leadSec: 0, anticipationSec: 1.5,
+        playcast: false, tvDebug: false, signal: ac.signal, input: new PassThrough(), log: (l) => logs.push(l), cleanFeed: true, restoreCfg,
+      });
+      await vi.waitFor(() => expect(game.citadel_hide_replay_hud).toBe('1'), { timeout: 5000 }); // clean feed on
+      expect(readFileSync(restoreCfg, 'utf8')).toMatch(/^engine_no_focus_sleep 20 \/\/ kept from a run that did not put it back$/m);
+      expect(logs.join('\n')).toMatch(/the last run didn't put its settings back/);
+      ac.abort();
+      await run;
+      // On exit the game gets the values from before that run, not the leftovers it showed, and the file says so.
+      await vi.waitFor(() => expect(game.engine_no_focus_sleep).toBe('20'), { timeout: 2000 });
+      expect(game).toEqual({
+        citadel_hide_replay_hud: '0', citadel_unit_status_hero_name_mode: '0', citadel_player_glow_disabled: '0',
+        citadel_trooper_glow_disabled: '0', citadel_boss_glow_disabled: '1', engine_no_focus_sleep: '20',
+      });
+      expect(readFileSync(restoreCfg, 'utf8')).toMatch(/^\/\/ state: put back/m);
+    } finally { server.close(); }
+  }, 10_000);
+
   it('a dry run puts each cut in observer_cut.cfg for the cut key, and leaves no cut behind', async () => {
     // The same synthetic match from a fake live-events that stays open; the cut file is in a temporary folder.
     const sse = syntheticRecording().filter((l) => !l.e.startsWith('_') && l.e !== 'end').map((l) => `event: ${l.e}\ndata: ${JSON.stringify(l.d)}\n\n`).join('');

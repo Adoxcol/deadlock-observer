@@ -180,6 +180,22 @@ export interface CameraConfig {
     minPlannedSec: number;
     /** The direction it looks (yaw, degrees) when the two sides' positions and the ground map don't give one. */
     defaultYaw: number;
+    /** It frames the fight's core: the most of its heroes within this many units of one of them (framing.ts `fightCore`). */
+    coreRadius: number;
+    /** The free camera's field of view across the picture (degrees, 16:9), for which heroes are in it. Unmeasured. */
+    fov: number;
+    /** The share of its sight line, out to the camera's own spot, that must run over ground heroes have walked (0–1). */
+    minOpenShare: number;
+    /** It opens only with at least this many of the fight's heroes in the picture (when their positions are known)… */
+    minInFrame: number;
+    /** …and ends early, back to the hero, once fewer than this many are still in it. */
+    keepInFrame: number;
+    /**
+     * It opens only when telemetry (ahead of the picture) shows the fight staying in its picture at least this long
+     * (seconds). Replayed on seven recordings (114 minutes) with the rules above, 2 opens 15 (4 kills on air, 4.5 s on
+     * average), 3 only 7 (1 kill), before the cooldown and planner.
+     */
+    minHoldSec: number;
   };
 }
 
@@ -246,7 +262,8 @@ export const DEFAULT_PROFILE: DirectorConfig = {
     closeSteps: 16, farSteps: 8, afterCutMs: 0, reframeMinSec: 3, closeHeroes: [17],
     overview: {
       minHeroes: 6, objectiveMinHeroes: 4, distMin: 600, distMax: 1100, distPerSpread: 0.6, pitch: 60, maxSec: 8,
-      cooldownSec: 60, minPlannedSec: 6, defaultYaw: 90,
+      cooldownSec: 60, minPlannedSec: 6, defaultYaw: 90, coreRadius: 700, fov: 90, minOpenShare: 1, minInFrame: 3, keepInFrame: 2,
+      minHoldSec: 2,
     },
   },
 };
@@ -260,6 +277,7 @@ const POSITIVE = [
   'score.stakes.ultCastSec', 'score.stakes.pitLeadSec', 'score.stakes.cueSec', 'score.stakes.pushMinAdvantage', 'score.intensityScale', 'score.pressureEnemies', 'score.objectiveRadius', 'score.objectiveDamageScale', 'score.momentumWindowSec', 'score.momentumScale', 'score.overheadMinHeroes',
   'switching.targetShotSec', 'switching.ambientTargetShotSec', 'switching.teamHalfLifeSec',
   'camera.closeSteps', 'camera.overview.minHeroes', 'camera.overview.objectiveMinHeroes', 'camera.overview.distMin', 'camera.overview.maxSec',
+  'camera.overview.coreRadius',
   'plan.slotSec', 'plan.horizonSec', 'plan.minShotSec', 'plan.medianShotSec', 'plan.longShotSec', 'plan.shotSigma', 'plan.leadInSec', 'switching.teamBalanceMin', 'switching.teamBalanceMax', 'switching.teamRunCapSec', 'switching.otherSideShare',
 ];
 
@@ -316,7 +334,10 @@ export function resolveProfile(overrides: unknown, base: DirectorConfig = DEFAUL
   const ov = cam.overview;
   if (ov.distMax < ov.distMin) throw new Error('Profile: camera.overview.distMax must be at least distMin');
   if (!(ov.pitch > 0 && ov.pitch < 90)) throw new Error('Profile: camera.overview.pitch must be between 0 and 90 (degrees, looking down)');
-  for (const k of ['distPerSpread', 'cooldownSec', 'minPlannedSec'] as const) if (ov[k] < 0) throw new Error(`Profile: camera.overview.${k} must not be negative`);
+  for (const k of ['distPerSpread', 'cooldownSec', 'minPlannedSec', 'minHoldSec'] as const) if (ov[k] < 0) throw new Error(`Profile: camera.overview.${k} must not be negative`);
+  if (!(ov.fov > 0 && ov.fov < 180)) throw new Error('Profile: camera.overview.fov must be between 0 and 180 (degrees across the picture)');
+  if (ov.minOpenShare < 0 || ov.minOpenShare > 1) throw new Error('Profile: camera.overview.minOpenShare must be between 0 and 1');
+  for (const k of ['minInFrame', 'keepInFrame'] as const) if (!Number.isInteger(ov[k]) || ov[k] < 0) throw new Error(`Profile: camera.overview.${k} must be a whole number, 0 or more`);
   return cfg;
 }
 

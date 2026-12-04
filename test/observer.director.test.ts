@@ -173,7 +173,7 @@ describe('observer engagements (synthetic frames)', () => {
   });
 
   it('keeps engagement identities across frames by membership overlap', () => {
-    const a = { members: [1, 2], sides: { 2: 1, 3: 1 }, imminent: false, ttc: null, centroid: [0, 0, 0] as [number, number, number], spread: 0, teamCentroids: {} };
+    const a = { members: [1, 2], sides: { 2: 1, 3: 1 }, imminent: false, ttc: null, centroid: [0, 0, 0] as [number, number, number], spread: 0, teamCentroids: {}, heroes: {} };
     let r = trackEngagements(emptyTracker(), [a], 0, 1.5);
     expect(r.tracked[0]).toMatchObject({ id: 1, startedAt: 0 });
     r = trackEngagements(r.tracker, [{ ...a, members: [1, 2, 3] }], 1, 1.5);
