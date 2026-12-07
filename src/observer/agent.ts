@@ -64,6 +64,8 @@ export type AgentNote =
   | { kind: 'driving'; at: number }
   /** Cuts are timed on an estimated picture delay (sync.ts), not a measured one. Sent once each time that starts. */
   | { kind: 'estimate'; at: number; sec: number; basis: string }
+  /** The picture delay is measured from the client's playback lines (sync.ts). Sent once each time that starts. */
+  | { kind: 'measured'; at: number; sec: number }
   | { kind: 'console'; at: number; line: string; problem: string };
 
 export interface AgentOptions {
@@ -130,6 +132,7 @@ export class SpectatorAgent {
   private trailing: number | null = null;
   private shownGap: number | null = null;
   private estimateNoted = false;
+  private measuredNoted = false;
   /** The lookahead planner, with `plan` on. */
   readonly planner: Planner | null;
   /** The planner made the newest cut decision (false: the director's queue did). */
@@ -179,9 +182,13 @@ export class SpectatorAgent {
   consoleLine(line: string, at = this.now()) {
     const tick = PLAYCAST_TICK_RE.exec(line);
     if (tick) { this.clock.consoleTick(Number(tick[1]), at); this.broke = null; return; }
+    // The client's buffer and stream-state lines place its picture (sync.ts), so they also show it moving again.
+    const playback = this.clock.playbackLine(line, at);
+    if (playback === 'moving') { this.broke = null; return; }
+    if (playback === 'stopped') { this.broke = line; this.note({ kind: 'console', at, line, problem: "the client's broadcast playback stopped" }); return; }
     const delay = CLIENT_DELAY_RE.exec(line);
     if (delay) { this.clock.clientDelay(Number(delay[1])); return; }
-    if (PLAYBACK_BROKE_RE.test(line)) { this.broke = line; this.note({ kind: 'console', at, line, problem: "the client's broadcast playback broke" }); }
+    if (PLAYBACK_BROKE_RE.test(line)) { this.broke = line; this.clock.forgetPlayback(); this.note({ kind: 'console', at, line, problem: "the client's broadcast playback broke" }); }
     else {
       const refused = REFUSED_RE.exec(line);
       if (refused) { this.refused = `the client refused ${refused[1]}: "${line}"`; this.note({ kind: 'console', at, line, problem: `${refused[1]} is not available in this client` }); }
@@ -252,6 +259,8 @@ export class SpectatorAgent {
       this.estimateNoted = true;
       this.note({ kind: 'estimate', at: now, sec: lead.sec, basis: this.clock.estimated(now)?.basis ?? '' });
     }
+    if (lead?.source !== 'playback') this.measuredNoted = false;
+    else if (!this.measuredNoted) { this.measuredNoted = true; this.note({ kind: 'measured', at: now, sec: lead.sec }); }
     const w = this.wanted;
     if (hold || !command || !w) return;
     if (stay) { this.onAir!.controller = w.controller; return; }
@@ -374,7 +383,7 @@ export class SpectatorAgent {
 
   private deadInPicture(c: number, ct: number | null, now: number): boolean {
     const w = this.run.world;
-    const margin = this.clock.lead(now)?.source === 'estimated' ? DEAD_MARGIN_ESTIMATED_SEC : DEAD_MARGIN_SEC;
+    const margin = this.clock.lead(now)?.source === 'estimated' || this.clock.pictureUnsure(now) ? DEAD_MARGIN_ESTIMATED_SEC : DEAD_MARGIN_SEC;
     return ct === null ? w.deadBetween(c, w.time ?? -Infinity, Infinity) : w.deadBetween(c, ct - margin, ct + margin);
   }
 
@@ -407,12 +416,12 @@ export class SpectatorAgent {
    * The broadcast's `/sync` says how far the telemetry trails the broadcast (sync.ts): behind the tick where it starts a
    * new viewer, it's probably behind a broadcast viewer's picture too (held past `maxLateSec`, released under half of
    * it). A lobby spectator slot plays the match's own server, which on the one match measured ran 33 s ahead of the
-   * broadcast's newest tick (OBSERVER.md), so it's always held. Console ticks and a lead the operator set measure the
-   * picture itself and override this; an Enter mark doesn't, since it can only match a kill telemetry already sent.
+   * broadcast's newest tick (OBSERVER.md), so it's always held. Console and playback lines and a lead the operator set
+   * measure the picture itself and override this; an Enter mark doesn't, since it can only match a kill telemetry already sent.
    */
   private trailingHold(now: number, source: SyncSource | null): Hold | null {
     const gap = this.updateTrailing(now);
-    if (source === 'console' || source === 'fixed') return null;
+    if (source === 'console' || source === 'playback' || source === 'fixed') return null;
     if (this.picture === 'lobby') {
       const behind = gap?.newestSec ?? null;
       return {
@@ -491,7 +500,7 @@ export class SpectatorAgent {
     if (problem) return { refused: problem };
     const r = this.clock.mark(now); this.tick(now); return r;
   }
-  setLead(sec: number | null, now = this.now()) { this.clock.setFixed(sec); this.tick(now); }
+  setLead(sec: number | null, now = this.now()) { this.clock.setFixed(sec, now); this.tick(now); }
 
   /**
    * The operator's `:frame close|far`: sets the view on the hero on air now. Works with `framing` off too, as the live

@@ -101,3 +101,30 @@ Site unreachable from sandbox; no public documentation of an API, WebSocket, web
 1. Allow `api.deadlock-api.com` (and optionally `deadlocklabs.gg`) in the deployment network.
 2. Run one real private custom match: test `/custom/create` → callback → `/metadata` → `/live/url` → live-events SSE. Record results here.
 3. Request an API key if spectate quotas are insufficient.
+
+## 8. Observer client console: the picture's tick (gate G5)
+
+_Checked 2026-12-07 on six recorded spectator runs (Watch-tab broadcasts, November–December 2026). Each run has the Deadlock
+client's console log (`-condebug`, read through netcon) and the telemetry recording of the same run: the live-events events plus
+the broadcast's `/sync` answers. The recordings aren't in the repository, and the analysis scripts were throwaway. In this section
+✅ means checked on those logs, not on source code or documentation. Runs are named by match ID: 145183388, 145759954, 146497072,
+147518727, 147640516 and 148478851 are the first to sixth runs in OBSERVER.md §7, Tested so far._
+
+| Console line / field | Status | Evidence | Used for |
+|---|---|---|---|
+| `/sync` `fragment`, `keyframe_interval` | ✅ | Fragment f starts at `tick + (f − fragment) × keyframe_interval × tps` (3 s × 64 = 192 ticks): a residual of 0 on all 1,148 answers over the six recordings | Placing the fragments the client's lines name |
+| `[F] Stream buffered fragments falling behind, adjusting target playback rate to R. ( buffered: Xs, Y ticks)` | ✅ | The picture is at the first tick of fragment F + 2, less Y. Checked against the client's own `Stream State` ticks below (0, 2 and −8 ticks off, on three runs). Also checked against the 8 Grey Talon owl model loads that no camera command explains (145759954): each came 0.0–0.1 s from the hero's ultimate cooldown jumping in telemetry. The client prints the line every few tens of ms, and only while its buffer of downloaded broadcast is under about 9 s (575 ticks), when it slows its playback. It prints nothing while it plays at 1x, so runs with healthy playback (146497072, 147640516) have none | The agent's measured picture delay (`sync.ts`, `PLAYBACK_BUFFER_RE`) |
+| Playback between buffer lines | ✅ / ⚠️ | ✅ After a line the picture moves at the line's rate for about 0.5 s, then at 1x. That model has a median error of 0.2 s over 64 gaps, and 296.6 s of picture played in 296.7 s across long silent stretches. ⚠️ After a rate of 0.33 or less, the client stood still 3.4–3.6 s without printing, 7 times of 7 (after rates of 0.20–0.32; it didn't after 0.37 or 0.40). **Inferred** from those 7 cases, not documented anywhere | `PLAYBACK_RATE_HOLD_SEC`, `PLAYBACK_STALL_RATE`, `PLAYBACK_STALL_SEC` |
+| Which fragment F names | ⚠️ | The + 2 was found by fit: the stream-state ticks and the owl loads choose it over + 1. What F means inside the client is unknown | |
+| `T. Stream State A -> B, fragment F` | ✅ / ⚠️ | Entering `Before Delta Frames` or `Delta Frames`, T matched the buffer-line clock (above). Leaving `Waiting For Keyframe`, T was still the previous map's tick (3491). `Delta Frames -> Stop` came at match end or quit, before `OnDemoStreamStop` and `NETWORK_DISCONNECT_HLTVSTOP`. ⚠️ Few seen: 2 lines entering delta frames and 3 Stop lines over the six logs | The picture's tick; `Stop` holds the agent (`stalled`) |
+| `CSVCMsg_UserCommands_t: command N for slot S follows command M` | ❌ as a tick | N is each player's own user-command count, not the server tick. It restarted at 1 after `full command 1 for slot 2 replaces newer baseline 76435` (145183388). It repeated for 10 s for a lagging player, and advanced 14 a second for another (147518727). Against the buffer-line clock it sat 1.5–20 s low, by a different offset for each player: steady within a few ticks over 3–20 minutes for most players, drifting by 110–160 ticks for some. It does move with the picture, but read as a tick it would put the picture up to 20 s too far back, and it jumps | Not used |
+| `Tick: N. playcast:` (with `tv_debug 1`) | ❌ seen | Deadlock printed none on any of the six runs | Still read, in case a client prints it |
+| `Compensating for delay of X seconds` | ✅ | 8.54 s and 9.19 s on two matches | The estimate only |
+
+**What the measured clock showed on the sixth run (148478851).** The picture was about 6 s behind the telemetry at the start,
+near 30 s within two minutes, and 99 s by the end. Part of the late growth was the telemetry catching up, at about 1.37x real time
+for about 80 s. The client's rate went as low as 0.20. The estimate the agent timed its cuts on stayed between 4 and
+27 s. The run crashed 46 ms after `spec_player 5` (Bebop). By this clock the picture was then at tick 83206. Telemetry has Bebop
+killed at tick 82765 and the controller on its observer pawn from tick 83020 until 85266, so the cut named a hero who had been dead in the
+picture for 6.9 s. None of the run's other 41 cuts named a hero dead in the picture by this clock. So all three crashes followed a
+camera command naming a hero dead in the picture. That this causes the crashes is still **inferred** (3 of 3), not proven.

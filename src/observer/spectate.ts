@@ -299,6 +299,9 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
     } else if (n.kind === 'driving') log(`${wall(n.at)}  DRIVING the camera`);
     else if (n.kind === 'estimate') {
       log(`${wall(n.at)}  WARNING: the picture delay isn't measured, so cuts are timed on an ESTIMATE of ${secs(n.sec)} (${n.basis}). They may land a few seconds early or late: press Enter when a kill appears on the observer screen, or type :lead <seconds>, to measure it.`);
+    } else if (n.kind === 'measured') {
+      clog.write('info', `picture delay measured from the client's playback lines: ${n.sec.toFixed(1)} s`);
+      log(`${wall(n.at)}  The picture delay is MEASURED from the client's playback lines: ${secs(n.sec)} behind telemetry. Cuts are timed on it (Enter or :lead overrides it until the client's next line).`);
     } else { clog.write('info', `${n.problem}: ${n.line}`); log(`${wall(n.at)}  console: ${n.problem}: ${n.line}`); }
   };
 
