@@ -114,6 +114,63 @@ describe('observer playback clock (synthetic telemetry)', () => {
     expect(c.lead(60_000)).toMatchObject({ source: 'fixed', sec: 33 });
     expect(new PlaybackClock().lead(0)).toBeNull();
   });
+
+  // The playback lines below are SYNTHETIC, made up in the format the Deadlock client prints (OBSERVER.md §7).
+  const buffer = (fragment: number, rate: number, ticks: number) =>
+    `[${fragment}] Stream buffered fragments falling behind, adjusting target playback rate to ${rate.toFixed(2)}. ( buffered: ${(ticks / 64).toFixed(6)}s, ${ticks} ticks)`;
+
+  it("places the picture by the client's playback lines and carries it forward as telemetry drifts", () => {
+    const c = new PlaybackClock({ estimate: true });
+    c.telemetry(64 * 100, 100, 10_000);
+    // A buffer line before any /sync answer waits for the fragments to be placed.
+    expect(c.playbackLine(buffer(46, 0.8, 320), 10_000)).toBe('moving');
+    expect(c.lead(10_000)).toMatchObject({ source: 'estimated' });
+    // Fragment 45 starts at 90 s, each 3 s long: fragment 46 + 2 starts at 99 s, so the picture is 320 ticks (5 s) before.
+    c.broadcastSync({ tick: 64 * 90, fragment: 45, keyframe_interval: 3, tps: 64 }, 10_000);
+    expect(c.pictureTick(10_000)).toBe(64 * 94);
+    expect(c.lead(10_000)).toMatchObject({ source: 'playback', samples: 1 });
+    expect(c.lead(10_000)!.sec).toBeCloseTo(6, 5);
+    // 0.8x for half a second, then 1x.
+    expect(c.pictureTick(12_000)! / 64).toBeCloseTo(95.9, 5);
+    // The telemetry catches up (10 s in 5 s) while the picture plays on: the lead grows with it, where an estimate wouldn't.
+    c.telemetry(64 * 110, 110, 15_000);
+    expect(c.lead(15_000)!.sec).toBeCloseTo(110 - 98.9, 5);
+    // The client's own tick as its stream enters delta frames places the picture too; other lines say nothing.
+    expect(c.playbackLine('6528. Stream State Before Delta Frames -> Delta Frames, fragment 49', 15_000)).toBe('moving');
+    expect(c.lead(15_000)).toMatchObject({ source: 'playback', samples: 2 });
+    expect(c.lead(15_000)!.sec).toBeCloseTo(8, 5);
+    expect(c.playbackLine('3491. Stream State Waiting For Keyframe -> Full Frame, fragment 49', 15_000)).toBeNull(); // the previous map's tick
+    expect(c.playbackLine('CSVCMsg_UserCommands_t: command 5000 for slot 3 follows command 4999', 15_000)).toBeNull(); // a player's own count
+    expect(c.lead(15_000)!.sec).toBeCloseTo(8, 5);
+    // The stream stopped: the estimate again until the next line.
+    expect(c.playbackLine('6600. Stream State Delta Frames -> Stop, fragment 50', 16_000)).toBe('stopped');
+    expect(c.lead(16_000)).toMatchObject({ source: 'estimated' });
+  });
+
+  it('stands still after a slow buffer line, and a lead the operator gives later counts until the next line', () => {
+    const c = new PlaybackClock({ fixedLeadSec: 20 });
+    c.telemetry(64 * 100, 100, 10_000);
+    c.broadcastSync({ tick: 64 * 90, fragment: 45, keyframe_interval: 3, tps: 64 }, 10_000);
+    c.playbackLine(buffer(46, 0.25, 320), 10_000);
+    // Measured, so it wins over the --lead given at the start.
+    expect(c.lead(10_000)).toMatchObject({ source: 'playback' });
+    expect(c.lead(10_000)!.sec).toBeCloseTo(6, 5);
+    // After 0.25x the client stood still about 3.5 s before playing at 1x again, and the clock is unsure around then.
+    expect(c.pictureTick(13_000)).toBe(64 * 94);
+    expect(c.pictureTick(14_500)).toBe(64 * 95);
+    expect(c.pictureUnsure(15_500)).toBe(true);
+    expect(c.pictureUnsure(15_600)).toBe(false);
+    // :lead after the newest line counts instead, until the client's next line.
+    c.setFixed(12, 11_000);
+    expect(c.lead(11_000)).toMatchObject({ source: 'fixed', sec: 12 });
+    c.playbackLine(buffer(46, 0.9, 256), 12_000);
+    expect(c.lead(12_000)).toMatchObject({ source: 'playback' });
+    expect(c.lead(12_000)!.sec).toBeCloseTo(102 - 95, 5);
+    expect(c.pictureUnsure(12_000)).toBe(false);
+    // Fresh console Tick lines still come first.
+    c.consoleTick(64 * 99, 12_000);
+    expect(c.lead(12_000)).toMatchObject({ source: 'console' });
+  });
 });
 
 describe('observer camera targeting', () => {
@@ -297,6 +354,58 @@ describe('observer spectator agent (synthetic match, fake console)', () => {
     agent.command({ kind: 'release' }, 5100);
     expect(agent.hold?.reason).toBe('sync');
     expect(() => agent.command({ kind: 'take', target: 99 }, 5200)).toThrow(/not in this match/);
+  });
+
+  it("times its cuts on the picture the client's playback lines measure, over the estimate and the broadcast check", () => {
+    const link = new FakeLink(); const notes: AgentNote[] = [];
+    const clock = new PlaybackClock({ estimate: true });
+    const agent = new SpectatorAgent({ profile: DEFAULT_PROFILE, link, targeting: { by: 'entity', offset: 0 }, clock, onNote: (n) => notes.push(n), now: () => fakeNow });
+    // Each second a /sync answer has the broadcast start viewers about 10 s ahead of the telemetry (which alone holds the
+    // cuts as late), on fragments of 192 ticks with fragment f at tick 192 f. From 4 s, SYNTHETIC buffer lines put the
+    // client's picture 3 s behind the telemetry.
+    const feed = (now: number) => {
+      if (now % 1000 || now < 1000) return;
+      const tel = ((now - 1000) / 1000) * 64;
+      const f = Math.floor((tel + 10 * 64) / 192);
+      clock.broadcastSync({ tick: f * 192, fragment: f, keyframe_interval: 3, tps: 64 }, now);
+      if (now < 4000) return;
+      const picture = tel - 3 * 64; const F = Math.ceil(picture / 192); const ticks = (F + 2) * 192 - picture;
+      agent.consoleLine(`[${F}] Stream buffered fragments falling behind, adjusting target playback rate to 0.90. ( buffered: ${(ticks / 64).toFixed(6)}s, ${ticks} ticks)`, now);
+    };
+    play({ agent, link, untilMs: 3900, each: feed });
+    expect(agent.hold?.reason).toBe('late');
+    expect(link.sent).toEqual([]);
+    play({ agent, link, fromMs: 3900, untilMs: 15_000, each: feed });
+    expect(agent.status().lead).toMatchObject({ source: 'playback' });
+    expect(agent.status().lead!.sec).toBeCloseTo(3, 5);
+    expect(link.sent.length).toBeGreaterThan(0);
+    const measured = notes.filter((n) => n.kind === 'measured');
+    expect(measured).toEqual([{ kind: 'measured', at: 4000, sec: expect.closeTo(3, 5) }]);
+    // The first hero goes out as the measurement releases the hold; later cuts about 1.5 s ahead of each decision, as on
+    // a lead of 3 s set by hand.
+    const [first, ...later] = notes.filter((n): n is Extract<AgentNote, { kind: 'sent' }> => n.kind === 'sent');
+    expect(first).toMatchObject({ at: 4000, decision: { why: 'initial' } });
+    expect(later.length).toBeGreaterThan(0);
+    for (const s of later) {
+      expect(s.lateSec!).toBeGreaterThan(-1.8);
+      expect(s.lateSec!).toBeLessThan(-1.2);
+    }
+    // The stream stops: held as stalled. It starts again: driving on the client's tick, measured once more.
+    agent.consoleLine('832. Stream State Delta Frames -> Stop, fragment 4', 15_100);
+    agent.tick(15_100);
+    expect(agent.hold?.reason).toBe('stalled');
+    expect(agent.clock.lead(15_100)).toMatchObject({ source: 'estimated' });
+    agent.consoleLine('717. Stream State Before Delta Frames -> Delta Frames, fragment 4', 15_200);
+    agent.tick(15_200);
+    expect(agent.hold).toBeNull();
+    expect(agent.clock.lead(15_200)).toMatchObject({ source: 'playback' });
+    expect(agent.clock.lead(15_200)!.sec).toBeCloseTo(14.2 - 717 / 64, 5);
+    expect(notes.filter((n) => n.kind === 'measured')).toHaveLength(2);
+    // A broken playcast forgets the measured picture as well as holding.
+    agent.consoleLine('Playcast cannot retrieve fragment 5', 15_300);
+    agent.tick(15_300);
+    expect(agent.hold?.reason).toBe('stalled');
+    expect(agent.clock.lead(15_300)).toMatchObject({ source: 'estimated' });
   });
 
   // Deadlock crashed both times a camera command named a hero dead in the picture (OBSERVER.md §7). Hand-made events:

@@ -9,6 +9,9 @@ import { TICKS_PER_SECOND } from './frames.js';
  *
  * L comes from, best first:
  *  - console: "Tick: N. playcast:" lines the client prints (may need `tv_debug 1`; unverified). Measured all the time.
+ *  - playback: the client's own console lines about its broadcast playback (`playbackLine`), checked on four recorded
+ *    runs (OBSERVER.md §7). They place the picture at a server tick, which the clock then carries forward in real time.
+ *    An operator's mark or `:lead` given after the newest such line counts instead, until the next one.
  *  - the operator: Enter when a kill appears on the observer screen (matched to the newest kill telemetry received),
  *    or a fixed `--lead` / `:lead`. Whichever was given last counts.
  *  - an assumption: a dry run takes 0 (each cut is printed as its telemetry arrives).
@@ -21,7 +24,7 @@ import { TICKS_PER_SECOND } from './frames.js';
  * Separately, the broadcast's `/sync` answers say how far the telemetry trails the broadcast itself (`behindBroadcast`),
  * which the agent uses to stop cuts that would come after the action.
  */
-export type SyncSource = 'console' | 'marks' | 'fixed' | 'assumed' | 'estimated';
+export type SyncSource = 'console' | 'playback' | 'marks' | 'fixed' | 'assumed' | 'estimated';
 
 /**
  * How far a Watch-tab client's picture sat behind the tick the broadcast started it at: its "Compensating for delay of
@@ -37,6 +40,34 @@ export const CLIENT_DELAY_SEC = 8.5;
 export const DEFAULT_LEAD_SEC = 28;
 /** The client's console line with its start delay. */
 export const CLIENT_DELAY_RE = /Compensating for delay of (\d+(?:\.\d+)?) seconds/i;
+
+/**
+ * The client's playback lines (Deadlock, December 2026 logs; OBSERVER.md §7 and API_FEASIBILITY.md have the evidence).
+ * While its buffer of downloaded broadcast is under about 9 s, the client slows its playback and prints, every few
+ * tens of ms, `[F] Stream buffered fragments falling behind, adjusting target playback rate to R. ( buffered: Xs, Y ticks)`.
+ * The picture is then at the first tick of fragment F + 2 less Y, the fragments placed by the broadcast's `/sync`
+ * answers. The client prints nothing while its buffer is full and it plays at 1x.
+ */
+export const PLAYBACK_BUFFER_RE = /\[(\d+)\] Stream buffered fragments falling behind, adjusting target playback rate to (\d+(?:\.\d+)?)\. \( buffered: \d+(?:\.\d+)?s, (\d+) ticks\)/;
+/**
+ * `T. Stream State A -> B, fragment F`: T is the client's tick when its broadcast stream changes state. Entering
+ * `Before Delta Frames` or `Delta Frames` it is the picture's tick; `Stop` ends the playback. Leaving `Waiting For
+ * Keyframe` it is still the previous map's tick (3491 in one log), so that one says nothing.
+ */
+export const STREAM_STATE_RE = /^\s*(\d+)\. Stream State (.+?) -> (.+?), fragment (\d+)/;
+/** The buffer line's fragment F: the buffered ticks count back from the start of fragment F + this. */
+const BUFFER_FRAGMENT_OFFSET = 2;
+/** After a buffer line the picture keeps its stated rate this long, then plays at 1x (median error 0.2 s over 64 gaps). */
+export const PLAYBACK_RATE_HOLD_SEC = 0.5;
+/**
+ * After a buffer line at this rate or lower, the client then stood still about `PLAYBACK_STALL_SEC` without printing
+ * anything, 7 times of 7 over two runs (3.4–3.6 s each, after rates of 0.20–0.32). Inferred from those 7, not documented.
+ */
+export const PLAYBACK_STALL_RATE = 0.33;
+export const PLAYBACK_STALL_SEC = 3.5;
+
+/** What one console line said about the client's playback (`PlaybackClock.playbackLine`). */
+export type PlaybackLineKind = 'moving' | 'stopped';
 
 export interface SyncOptions {
   fixedLeadSec?: number | null;
@@ -84,6 +115,15 @@ export class PlaybackClock {
   private clientDelaySec: number | null = null;
   /** The newest `/sync` gap, kept for the estimate after the answers stop. */
   private lastJoinSec: number | null = null;
+  /** Where the broadcast's fragments are, from `/sync`: `fragment` starts at `tick`, each `ticks` long. */
+  private fragments: { fragment: number; tick: number; ticks: number; tps: number } | null = null;
+  /** A buffer line that came before any `/sync` answer placed the fragments. */
+  private unplaced: { fragment: number; buffered: number; rate: number; at: number } | null = null;
+  /** The picture's tick as the client's playback lines last placed it, received at `at` (ms), playing at `rate`. */
+  private picture: { tick: number; at: number; rate: number } | null = null;
+  private playbackLines = 0;
+  /** When the operator last gave a mark or a fixed lead (ms): given after the newest playback line, it counts instead. */
+  private manualAt = -Infinity;
   lastConsoleAt: number | null = null;
   lastConsoleTick: number | null = null;
 
@@ -112,6 +152,14 @@ export class PlaybackClock {
    */
   broadcastSync(body: Record<string, unknown>, at: number) {
     const join = num(body.tick); const max = num(body.maxtick); const tps = num(body.tps) ?? TICKS_PER_SECOND;
+    // `fragment` is the one starting at `tick`, each `keyframe_interval` seconds long: checked on 1,148 answers over six
+    // recordings, every one on the same line of fragments.
+    const fragment = num(body.fragment); const interval = num(body.keyframe_interval);
+    if (join !== null && fragment !== null && interval !== null && interval > 0 && tps > 0) {
+      this.fragments = { fragment, tick: join, ticks: interval * tps, tps };
+      const u = this.unplaced;
+      if (u) { this.unplaced = null; this.bufferLine(u.fragment, u.buffered, u.rate, u.at); }
+    }
     if (join === null || !this.newestTick || tps <= 0) return;
     const tel = this.newestTick.tick + Math.min(this.o.maxExtrapolateSec ?? 5, Math.max(0, (at - this.newestTick.at) / 1000)) * tps;
     this.syncs.push({ joinSec: (join - tel) / tps, newestSec: max === null ? null : (max - tel) / tps, at });
@@ -121,6 +169,65 @@ export class PlaybackClock {
 
   /** The client's start delay, from its "Compensating for delay of X seconds" console line. */
   clientDelay(sec: number) { if (Number.isFinite(sec) && sec >= 0) this.clientDelaySec = sec; }
+
+  /**
+   * One line from the client's console, if it is one of its playback lines (`PLAYBACK_BUFFER_RE`, `STREAM_STATE_RE`):
+   * 'moving' when it placed the picture, 'stopped' when the stream stopped (the picture is then forgotten). Null for any
+   * other line. The `CSVCMsg_UserCommands_t: command N` lines are not used: N is each player's own command count,
+   * which restarts at 1 when they reconnect (OBSERVER.md §7).
+   */
+  playbackLine(line: string, at: number): PlaybackLineKind | null {
+    const b = PLAYBACK_BUFFER_RE.exec(line);
+    if (b) { this.bufferLine(Number(b[1]), Number(b[3]), Number(b[2]), at); return 'moving'; }
+    const s = STREAM_STATE_RE.exec(line);
+    if (!s) return null;
+    if (s[3] === 'Stop') { this.forgetPlayback(); return 'stopped'; }
+    if (s[3] !== 'Delta Frames' && s[3] !== 'Before Delta Frames') return null;
+    this.picture = { tick: Number(s[1]), at, rate: 1 };
+    this.playbackLines++;
+    return 'moving';
+  }
+
+  /** A buffer line: fragment F, Y ticks buffered, playing at `rate`. Placed once a `/sync` answer says where F is. */
+  private bufferLine(fragment: number, buffered: number, rate: number, at: number) {
+    const f = this.fragments;
+    if (!f) { this.unplaced = { fragment, buffered, rate, at }; return; }
+    this.picture = { tick: f.tick + (fragment + BUFFER_FRAGMENT_OFFSET - f.fragment) * f.ticks - buffered, at, rate };
+    this.playbackLines++;
+  }
+
+  /** Drops the picture the playback lines placed (the playback broke or stopped); the next line places it again. */
+  forgetPlayback() { this.picture = null; this.unplaced = null; }
+
+  /**
+   * The picture's tick by the newest playback line, carried forward: at the line's rate for `PLAYBACK_RATE_HOLD_SEC`,
+   * then at 1x, or after a rate of `PLAYBACK_STALL_RATE` or less, standing still `PLAYBACK_STALL_SEC` first.
+   */
+  pictureTick(now: number): number | null {
+    const p = this.picture;
+    if (!p) return null;
+    const dt = Math.max(0, (now - p.at) / 1000);
+    const played = p.rate <= PLAYBACK_STALL_RATE ? Math.max(0, dt - PLAYBACK_STALL_SEC)
+      : p.rate * Math.min(dt, PLAYBACK_RATE_HOLD_SEC) + Math.max(0, dt - PLAYBACK_RATE_HOLD_SEC);
+    return p.tick + played * (this.fragments?.tps ?? TICKS_PER_SECOND);
+  }
+
+  /**
+   * True while the clock takes the client to be standing still after a slow buffer line, or just after: that pause is
+   * inferred (`PLAYBACK_STALL_SEC`), so the picture may be a few seconds off either way.
+   */
+  pictureUnsure(now: number): boolean {
+    const p = this.picture;
+    return !!p && p.rate <= PLAYBACK_STALL_RATE && now - p.at <= (PLAYBACK_STALL_SEC + 2) * 1000;
+  }
+
+  /** The lead by the client's playback lines, or null without one (or without telemetry to compare it with). */
+  private playbackLead(now: number): number | null {
+    const tick = this.pictureTick(now);
+    const time = tick === null ? null : this.timeOfTick(tick);
+    const edge = this.edge(now);
+    return time === null || edge === null ? null : edge - time;
+  }
 
   /** The estimated lead and what it rests on, or null with `estimate` off (see the module comment). */
   estimated(now: number): { sec: number; samples: number; basis: string } | null {
@@ -192,15 +299,16 @@ export class PlaybackClock {
     const leadSec = edge - k.time;
     this.markLeads.push(leadSec);
     if (this.markLeads.length > (this.o.samples ?? 5)) this.markLeads.shift();
-    this.manual = 'marks';
+    this.manual = 'marks'; this.manualAt = at;
     return { leadSec, killTime: k.time };
   }
 
-  /** A fixed lead from the operator (null clears it). Replaces earlier marks. */
-  setFixed(sec: number | null) {
+  /** A fixed lead from the operator (null clears it), given at `at`. Replaces earlier marks. */
+  setFixed(sec: number | null, at = Date.now()) {
     this.fixed = sec;
     this.markLeads = [];
     this.manual = sec === null ? null : 'fixed';
+    this.manualAt = at;
   }
 
   /** Drops the console's playback ticks (the operator resumed after a stall); fresh ones count again as they come. */
@@ -214,6 +322,9 @@ export class PlaybackClock {
   /** The current lead and where it came from, or null when unknown. */
   lead(now: number): { sec: number; source: SyncSource; samples: number } | null {
     if (this.consoleFresh(now) && this.consoleLeads.length) return { sec: median(this.consoleLeads), source: 'console', samples: this.consoleLeads.length };
+    const playback = this.playbackLead(now);
+    const manualNewer = this.manual !== null && this.picture !== null && this.manualAt > this.picture.at;
+    if (playback !== null && !manualNewer) return { sec: playback, source: 'playback', samples: this.playbackLines };
     if (this.manual === 'fixed' && this.fixed !== null) return { sec: this.fixed, source: 'fixed', samples: 1 };
     if (this.manual === 'marks' && this.markLeads.length) return { sec: median(this.markLeads), source: 'marks', samples: this.markLeads.length };
     if (this.assumed !== null) return { sec: this.assumed, source: 'assumed', samples: 0 };

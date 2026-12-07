@@ -596,7 +596,17 @@ Telemetry runs ahead of a client that watches the broadcast. Each decision waits
 seconds short of it, so the camera arrives just before the action. The picture delay comes from, best first:
 
 - **the client's playback ticks:** the agent sends `tv_debug 1`, and when the client prints `Tick: N. playcast:` lines the delay is
-  measured all the time. **Unverified** that Deadlock prints them;
+  measured all the time. Deadlock printed none on six runs;
+- **the client's playback lines** (G5, measured; checked on four recorded runs, not yet run live). While its buffer of downloaded
+  broadcast is under about 9 s, the client slows its playback and prints `[F] Stream buffered fragments falling behind, adjusting
+  target playback rate to R. ( buffered: Xs, Y ticks)`. The picture is then at the first tick of fragment F + 2, less Y, with the
+  fragments placed by the broadcast's `/sync` answers. When its stream enters delta frames, it prints `T. Stream State … -> Delta
+  Frames`, where T is the picture's tick. Between lines the agent carries the picture forward: at rate R for 0.5 s, then at 1x,
+  which is how a full buffer plays. After a rate of 0.33 or less, it takes the client to stand still for 3.5 s first. That pause
+  is **inferred** from 7 cases, so around it the dead-hero margin is 3 s instead of 1. `Delta Frames -> Stop` holds as `stalled`.
+  This overrides the estimate, the broadcast check (`late`, below) and a `--lead` given at the start. Enter or `:lead` given after
+  the client's newest line counts until its next line. The agent says once when it starts timing on these lines. Each player's
+  `CSVCMsg_UserCommands_t: command N` count is not used: it is no tick (Telemetry behind the picture, Measuring the picture);
 - **your marks:** press Enter when a kill appears on the observer screen. Your reaction time adds to the delay, and the default
   anticipation absorbs it;
 - **`--lead` or `:lead <sec>`.** Of marks and a fixed lead, the one given last counts;
@@ -661,7 +671,16 @@ keep counting through a pause), and holds the director's cuts (`late`) with the 
 - **A lobby spectator slot**: always held. It plays the match's own server, ahead of the broadcast the telemetry comes from, so
   each cut would come after the action; watch through the broadcast instead and type `:watch broadcast`.
 
-Console playback ticks and a lead you set (`--lead`, `:lead`) measure the picture itself, so they override this. Enter marks
+**Measuring the picture (G5, December 2026).** Six recorded runs were checked, each a client's console log beside the telemetry
+of the same run (API_FEASIBILITY.md §8 has the evidence). The console's `CSVCMsg_UserCommands_t: command N for slot S` lines
+looked like the picture's tick, but they aren't. N is each player's own command count: it restarts at 1 when they reconnect,
+stops while they lag, and sits 1.5–20 s behind the picture by a different amount for each player. The client's buffer lines do
+give the tick (How it times the cuts, above). Read only as each line arrives, as the agent reads them, they matched the client's
+own stream-state ticks within 8 ticks. The Grey Talon owl loads the camera didn't ask for came within 0.1 s of the ultimate's
+cooldown jumping in telemetry, all 8 of them. Runs whose client played at 1x throughout print no buffer lines, and none are needed
+then. On the sixth run, the measured picture fell from about 6 s behind the telemetry to 99 s, while the estimate stayed at 4–27 s.
+
+Console playback ticks and lines and a lead you set (`--lead`, `:lead`) measure the picture itself, so they override this. Enter marks
 don't, and aren't taken while it holds: a mark can only be matched to a kill telemetry has already sent, so with telemetry behind,
 it would match an earlier kill and give a wrong delay. `:take` still goes out. In a dry run, `observer_cut.cfg` is reset to "no
 cut yet" whenever the agent holds, so numpad + can't cut to a target the director has stopped standing behind. Without a
@@ -794,10 +813,10 @@ The agent sends nothing, and whoever is at the keyboard keeps the camera, while 
 | `operator` | You typed `:pause` (`:resume` hands it back) |
 | `link` | The console hasn't answered the agent's `echo` check, or refused the camera command. The check repeats every 10 s, so a hung game stops it |
 | `telemetry` / `director` | No telemetry yet, or it stopped (the director suspends) |
-| `stalled` | The client printed a playback error, or its playback ticks stopped (`:resume` once the picture moves again) |
+| `stalled` | The client printed a playback error or stopped its stream (`Stream State … -> Stop`), or its playback ticks stopped (`:resume`, or the client's next playback line, once the picture moves again) |
 | `sync` | The picture delay is unknown. With the estimate above there always is one, so a normal run no longer holds for this |
 | `late` | Telemetry is behind the picture: the measured delay says it arrives more than 3 s after the picture, the broadcast's `/sync` shows it behind where viewers start, or the client watches from a lobby spectator slot (above) |
-| `target` | Telemetry hasn't sent the hero's slot (or name) yet, or the slot plus the offset has no place on the top bar (1–12). Or the hero is dead in the picture: within 1 s of the picture's moment (3 s while the delay is an estimate), or dead in the newest telemetry when there's no picture time yet. Deadlock crashed both times a camera command named a dead hero (Tested so far), so this holds an operator `:take` too, until the respawn, and the hero sent again when another hold ends |
+| `target` | Telemetry hasn't sent the hero's slot (or name) yet, or the slot plus the offset has no place on the top bar (1–12). Or the hero is dead in the picture: within 1 s of the picture's moment (3 s while the delay is an estimate, or while the client may be standing still after a slow buffer line), or dead in the newest telemetry when there's no picture time yet. Deadlock crashed all three times a camera command named a hero dead in the picture (Tested so far), so this holds an operator `:take` too, until the respawn, and the hero sent again when another hold ends |
 | `roster` | The opening roster is still being checked for this PC's Steam accounts (above). Blocks `:take` and the keyboard too |
 
 An operator `:take` only needs the console (and the roster check), and its hero alive (`target` above): it names a hero, so it
@@ -861,7 +880,7 @@ The telemetry (a recording, like `record`) and a console log in the probe's form
 ### Tested so far
 
 Unit tests (`observer.spectator.test.ts`, synthetic data) cover the sync clock, the agent's holds and timing (the broadcast
-check and a lobby slot's hold included), targeting, and the netcon check against local fake consoles; `observer.start.test.ts` covers the launcher with Docker, Steam and the keyboard faked.
+check, a lobby slot's hold, and cuts timed on the client's playback lines, made up in the real format, included), targeting, and the netcon check against local fake consoles; `observer.start.test.ts` covers the launcher with Docker, Steam and the keyboard faked.
 `observer.cmd` was also run against the fake observer PC with typed answers, with and without a console. An end-to-end run against a fake observer PC (synthetic stream, fake netcon console with
 a picture 4 s behind) measured the delay at 4.0 s from playback ticks, cut 1.4 to 1.5 s before each action, and had both kills on
 screen. With Enter marks it held until the first mark, then covered the next kill.
@@ -961,16 +980,18 @@ pacing was better, but an overview sat for seconds on ground with no action and 
 led to the overview rules in P3 above (the core, the heroes in the picture, the lookahead and the early end). Three other
 findings:
 
-- **The picture delay drifted far from the estimate.** Deadlock's console printed `CSVCMsg_UserCommands_t: command N` lines,
-  where N follows the server tick (64 a second), which gives the picture's tick. **Inferred, not yet checked against a known
-  moment:** by that, the picture fell from 17 s behind telemetry to 110 s, while the estimate the cuts were timed on stayed
-  between 4 and 27 s. The client slowed its playback (its log shows the rate down to 0.29) as its fragment downloads fell behind,
-  and live-events was slow too: the network to the relay ran below real time. So most cuts later in the run reached the picture
-  long before their action. This may be the G5 measurement: it needs checking against Enter marks before the agent times on it.
+- **The picture delay drifted far from the estimate.** Measured afterwards from the client's buffer lines (Measuring the
+  picture), the picture fell from about 6 s behind the telemetry to 99 s, while the estimate the cuts were timed on stayed
+  between 4 and 27 s. The client slowed its playback (its log shows the rate down to 0.20) as its fragment downloads fell
+  behind. live-events was slow too: the network to the relay ran below real time. So most cuts later in the run reached the
+  picture long before their action. The console's `CSVCMsg_UserCommands_t: command N` lines first looked like the measurement,
+  but N turned out to be each player's own command count, not the tick. The agent now times its cuts on the buffer lines.
 - **Deadlock crashed again** (an access violation with a minidump), 46 ms after `spec_player 5;spec_dolly_in…`, as in the
-  second and third runs (43 ms). This time the hero (Bebop) was alive at the picture's moment by either delay (telemetry has
-  the death at 20:20.5, after it), so a dead hero doesn't explain this one: the dead-hero rule above is one cause at most, and
-  the crash's cause stays unknown. The minidump isn't analysed yet.
+  second and third runs (43 ms). By the estimate, and by the command counts, the hero (Bebop) was alive at the picture's
+  moment. By the measured picture he had been dead for 6.9 s (killed at tick 82765, on his observer pawn from 83020; the picture
+  was at 83206). That is the same shape as the other two crashes. Over the cuts the measured clock can place (the second,
+  fourth and sixth runs, 79 cuts), only the two that crashed named a hero dead in the picture. **Still inferred** (3 crashes of
+  3), not proven, and the minidump isn't analysed yet.
 - **The clean feed read leftovers as "before".** The fifth run had ended without putting the clean feed back, so this run read
   `citadel_unit_status_hero_name_mode 1` and `engine_no_focus_sleep 0` as the values to restore, and `observer_restore.cfg`
   holds them. (`citadel_boss_glow_disabled true` was no leftover: the fifth run read it so before changing anything.) The clean
@@ -978,8 +999,9 @@ findings:
   line. The two values have to be put back by hand once, in the game's console:
   `citadel_unit_status_hero_name_mode 0; engine_no_focus_sleep 20`.
 
-Still open: G5 (a measured picture delay; the sixth run's usercmd ticks may give one), the top bar order (for `--target
-topbar`), a whole match with the dead-hero hold, the cause of the crashes, and how the new overview rules look on screen.
+Still open: G5 on a live client. The measured picture delay from the client's playback lines is built and checked on recordings
+only; the stand-still after a slow line is inferred from 7 cases. Also open: the top bar order (for `--target topbar`), a whole
+match with the dead-hero hold, proof of what causes the crashes, and how the new overview rules look on screen.
 Settled: an `-insecure` client can't use a lobby's spectator slot (the fourth run).
 
 ---
@@ -988,8 +1010,8 @@ Settled: an `-insecure` client can't use a lobby's spectator slot (the fourth ru
 
 | Piece | Depends on |
 |---|---|
-| Automatic cuts on a real client | 26 went out with entity targeting on a Watch-tab broadcast (December 2026), until a cut to a dead hero crashed the game (§7, Tested so far; fixed, not yet run live). Still needs a live run with the dead-hero hold, and a measured picture delay (G5; `tv_debug 1` printed no ticks, so an Enter mark or `:lead` meanwhile) |
-| The lookahead planner on a real client (on by default since December 2026) | Automatic cuts proven live first, and a measured picture delay (G5): its cuts are timed on it, like the director's. Check that the cuts land with the kills' build-up, as on the replays (§5, Two fights at once) |
+| Automatic cuts on a real client | 26 went out with entity targeting on a Watch-tab broadcast (December 2026), until a cut to a dead hero crashed the game (§7, Tested so far; fixed, not yet run live). Still needs a live run with the dead-hero hold and the measured picture delay (G5: built from the client's playback lines, checked on recordings only; §7, How it times the cuts) |
+| The lookahead planner on a real client (on by default since December 2026) | Automatic cuts proven live first, with the measured picture delay (G5, as above): its cuts are timed on it, like the director's. Check that the cuts land with the kills' build-up, as on the replays (§5, Two fights at once) |
 | Following the client through a whole real match | A run to the end of a lobby match or a Watch-tab broadcast: the third run followed a broadcast for 4.5 minutes, until the crash |
 | Decision log in the database | Nothing |
 | P3 framing on a real client (built, §7: `--framing`, `--overview`, `--clean-feed`, off by default) | Run live twice (fifth and sixth runs): `spec_goto` moves the free camera, `spec_player` brings it back, the clean feed's reply format is `name = value`. Still to check: the overview rules of the sixth run's fix on screen (the field of view among them), how far a dolly step goes, and the clean feed's saved values after a run that stops first (built, tested against a fake console) |
