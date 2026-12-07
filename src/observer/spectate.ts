@@ -4,6 +4,7 @@ import { parseEntityEventName } from '../live/normalize.js';
 import { gameClock } from './analyze.js';
 import { SpectatorAgent, type AgentLink, type AgentNote, type Picture } from './agent.js';
 import { TOPBAR_COMMAND, type Targeting } from './camera.js';
+import { ControlServer } from './control.js';
 import { briefCommand, CleanFeed, parseRestoreCfg, RESTORE_CFG } from './framing.js';
 import { CUT_KEY, KEYBINDS_CFG, keyFor, writeCut } from './keybinds.js';
 import { formatReplay, heroName } from './replay.js';
@@ -70,6 +71,15 @@ export interface SpectateOptions {
   cutCfg?: string | null;
   /** How the telemetry is downloaded (the launcher's download-ahead), for the status line (`long` false) and :status. */
   feedNote?: (long: boolean) => string;
+  /**
+   * Port for the control API on 127.0.0.1 (control.ts): screens and scripts see the session and send it the terminal's
+   * commands. Null or unset: off. 0 takes any free port (tests).
+   */
+  controlPort?: number | null;
+  /** The control API's token; a fresh random one per run when unset. */
+  controlToken?: string;
+  /** Called once the control API listens, with its address and token. */
+  onControl?: (url: string, token: string) => void;
 }
 
 export interface SpectateResult {
@@ -150,7 +160,7 @@ export class PlayerGuard {
 }
 
 export const SPECTATE_KEYS = `Keys (type, then Enter):
-  <Enter>              a kill just appeared on the observer screen (measures the picture delay)
+  <Enter> or :mark     a kill just appeared on the observer screen (measures the picture delay)
   :pause / :resume     take the camera yourself / hand it back
   :take <slot|name>    show this hero until :release      :lock / :unlock   keep the current hero
   :release             back to the director                :lead <sec>       set the picture delay by hand
@@ -232,7 +242,12 @@ export function printAboveInput(out: NodeJS.WritableStream, rl: Pick<Interface, 
 export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
   // On a terminal the keys below are read by readline, which keeps the typed line; everything printed goes above it.
   let typing: Interface | null = null;
-  const log = o.log ?? ((s: string) => (typing ? printAboveInput(process.stdout, typing, s) : console.log(s)));
+  const print = o.log ?? ((s: string) => (typing ? printAboveInput(process.stdout, typing, s) : console.log(s)));
+  // Everything the run prints also goes to the control API's screens (control.ts), once that is on.
+  let control: ControlServer | null = null;
+  // While a control API command runs, what it prints is also its reply.
+  let capture: string[] | null = null;
+  const log = (s: string) => { print(s); control?.log(s); capture?.push(s); };
   const stop = new AbortController();
   o.signal?.addEventListener('abort', () => stop.abort(), { once: true });
   const dry = o.port === null;
@@ -444,43 +459,47 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
     });
     rl.prompt();
   }
-  // Closing stdin doesn't stop it, so it can run unattended; :quit and Ctrl+C do.
-  rl.on('line', (raw) => {
-    const line = raw.trim();
+  /**
+   * Runs one command line, typed in the terminal or sent to the control API (control.ts), and prints its answer through
+   * `out`. The control API can't send raw console commands (!): only the terminal can.
+   */
+  const execute = (line: string, out: (s: string) => void, from: 'terminal' | 'control') => {
     try {
       // While the roster is being checked (or this PC was found in it), only :quit, :status and :help answer.
-      if (agent.gate && !/^:(quit|q|status|help)$/.test(line)) { log(status()); return; }
-      if (!line) {
+      if (agent.gate && !/^:(quit|q|status|help)$/.test(line)) { out(status()); return; }
+      if (!line && from === 'control') { out('An empty line does nothing here: :mark marks a kill on screen.'); return; }
+      if (!line || line === ':mark') {
         // Logged either way: `analyze --probe` matches marks afterwards, with all the telemetry in hand.
         const r = agent.mark(); clog.write('mark', 'kill');
-        if (r && 'refused' in r) { log(`${wall()}  mark not taken: ${r.refused}`); return; }
-        log(r ? `${wall()}  mark: kill at ${gameClock(r.killTime)} is on screen, so the picture is ${secs(r.leadSec)} behind telemetry (now ${secs(agent.clock.lead(Date.now())?.sec)})` : `${wall()}  mark: no kill received in the last 30 s to match it to`);
+        if (r && 'refused' in r) { out(`${wall()}  mark not taken: ${r.refused}`); return; }
+        out(r ? `${wall()}  mark: kill at ${gameClock(r.killTime)} is on screen, so the picture is ${secs(r.leadSec)} behind telemetry (now ${secs(agent.clock.lead(Date.now())?.sec)})` : `${wall()}  mark: no kill received in the last 30 s to match it to`);
         return;
       }
       if (line.startsWith('!')) {
+        if (from === 'control') { out('Raw console commands (!) are taken from the terminal only.'); return; }
         const cmd = line.slice(1).trim();
         const ok = !dry && sendRaw(cmd);
         // The console log leaves the agent's own commands to its notes, so a typed one is written here.
         if (ok && agentCommand(cmd)) clog.write('cmd', cmd);
-        log(dry ? 'dry run: no console' : ok ? `${wall()}  sent: ${cmd}` : `${wall()}  not sent: ${notOpen()}`);
+        out(dry ? 'dry run: no console' : ok ? `${wall()}  sent: ${cmd}` : `${wall()}  not sent: ${notOpen()}`);
         return;
       }
-      if (!line.startsWith(':')) { log('Commands start with ":" (or "!" for a raw console command). :help lists them.'); return; }
+      if (!line.startsWith(':')) { out('Commands start with ":" (or "!" for a raw console command). :help lists them.'); return; }
       const [cmd, ...args] = line.slice(1).split(/\s+/); const arg = args.join(' ');
       switch (cmd) {
         case 'pause': agent.pause(); break;
         case 'resume': agent.resume(); break;
-        case 'lock': case 'unlock': case 'release': agent.command({ kind: cmd as 'lock' | 'unlock' | 'release' }); log(`${wall()}  ${cmd}`); break;
+        case 'lock': case 'unlock': case 'release': agent.command({ kind: cmd as 'lock' | 'unlock' | 'release' }); out(`${wall()}  ${cmd}`); break;
         case 'take': {
           const h = arg ? findHero(arg) : undefined;
-          if (!h) { log(`No hero matches "${arg}". :roster lists them.`); break; }
-          agent.command({ kind: 'take', target: h.controller }); log(`${wall()}  take: ${label(h.controller)} until :release`); break;
+          if (!h) { out(`No hero matches "${arg}". :roster lists them.`); break; }
+          agent.command({ kind: 'take', target: h.controller }); out(`${wall()}  take: ${label(h.controller)} until :release`); break;
         }
         case 'lead': {
-          if (arg === 'auto' || arg === 'off') { agent.setLead(null); log('Picture delay: back to console ticks or Enter marks.'); break; }
+          if (arg === 'auto' || arg === 'off') { agent.setLead(null); out('Picture delay: back to console ticks or Enter marks.'); break; }
           const v = Number(arg);
-          if (!arg || !Number.isFinite(v)) { log('usage: :lead <seconds> (or :lead auto)'); break; }
-          agent.setLead(v); log(`Picture delay set to ${v} s.`); break;
+          if (!arg || !Number.isFinite(v)) { out('usage: :lead <seconds> (or :lead auto)'); break; }
+          agent.setLead(v); out(`Picture delay set to ${v} s.`); break;
         }
         case 'offset': case 'target': {
           const cur = agent.targeting;
@@ -489,49 +508,93 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
             ? (arg === 'name' ? { by: 'name' } : arg === 'entity' || arg === 'topbar' ? { by: arg, offset } : null)
             // An offset keeps the entity or top bar targeting it corrects (name targeting goes back to entity indexes).
             : (/^[+-]?\d{1,2}$/.test(arg) ? { by: cur.by === 'topbar' ? 'topbar' : 'entity', offset: Number(arg) } : null);
-          if (!t) { log(cmd === 'target' ? 'usage: :target entity  or  :target topbar  or  :target name' : 'usage: :offset <whole number>, e.g. :offset 1 or :offset -1'); break; }
+          if (!t) { out(cmd === 'target' ? 'usage: :target entity  or  :target topbar  or  :target name' : 'usage: :offset <whole number>, e.g. :offset 1 or :offset -1'); break; }
           agent.setTargeting(t);
           const kept = o.onTargeting?.(t);
-          log(`${wall()}  targeting: ${targetingText(t)}${kept ? ` (${kept})` : ''}`);
+          out(`${wall()}  targeting: ${targetingText(t)}${kept ? ` (${kept})` : ''}`);
           break;
         }
         case 'watch': {
           const p: Picture | null = arg === 'broadcast' || arg === 'lobby' ? arg : null;
-          if (!p) { log('usage: :watch broadcast  (playcast or the Watch tab)  or  :watch lobby  (a lobby spectator slot)'); break; }
-          agent.setPicture(p); log(`${wall()}  picture: ${pictureText(p)}`); break;
+          if (!p) { out('usage: :watch broadcast  (playcast or the Watch tab)  or  :watch lobby  (a lobby spectator slot)'); break; }
+          agent.setPicture(p); out(`${wall()}  picture: ${pictureText(p)}`); break;
         }
         case 'frame': {
-          if (arg !== 'close' && arg !== 'far') { log('usage: :frame close  or  :frame far'); break; }
+          if (arg !== 'close' && arg !== 'far') { out('usage: :frame close  or  :frame far'); break; }
           const r = agent.frameNow(arg);
-          if ('refused' in r) log(`${wall()}  not framed: ${r.refused}`);
+          if ('refused' in r) out(`${wall()}  not framed: ${r.refused}`);
           break;
         }
         case 'overview': {
           const r = agent.overviewNow();
-          if ('refused' in r) log(`${wall()}  no overview: ${r.refused}`);
+          if ('refused' in r) out(`${wall()}  no overview: ${r.refused}`);
           break;
         }
         case 'cleanfeed': {
           if (arg === 'on') {
-            if (dry) { log(`dry run: no console. The clean feed would set ${feed.settings.map((x) => `${x.name} ${x.value}`).join('; ')}`); break; }
+            if (dry) { out(`dry run: no console. The clean feed would set ${feed.settings.map((x) => `${x.name} ${x.value}`).join('; ')}`); break; }
             feedWanted = true;
-            if (feed.state !== 'off') log(`clean feed is already ${feed.state}`);
-            else if (agent.freeCam) log('clean feed waits until the camera follows a hero again (HUD changes in free cam were reported to crash the game)');
+            if (feed.state !== 'off') out(`clean feed is already ${feed.state}`);
+            else if (agent.freeCam) out('clean feed waits until the camera follows a hero again (HUD changes in free cam were reported to crash the game)');
             feedTick(Date.now());
           } else if (arg === 'off') { feedWanted = false; feedOff('(:cleanfeed off)'); }
-          else log(`usage: :cleanfeed on  or  :cleanfeed off (now ${feed.state})`);
+          else out(`usage: :cleanfeed on  or  :cleanfeed off (now ${feed.state})`);
           break;
         }
-        case 'status': log(status()); break;
-        case 'roster': log(guard && !guard.passed ? 'The roster is shown once the check that this PC doesn\'t play in the match passes.' : roster()); break;
+        case 'status': out(status()); break;
+        case 'roster': out(guard && !guard.passed ? 'The roster is shown once the check that this PC doesn\'t play in the match passes.' : roster()); break;
         case 'playcast': playcast(); break;
-        case 'help': log(SPECTATE_KEYS); break;
+        case 'help': out(SPECTATE_KEYS); break;
         case 'quit': case 'q': quitByOperator = true; stop.abort(); break;
-        default: log(`Unknown command :${cmd ?? ''}. :help lists them.`);
+        default: out(`Unknown command :${cmd ?? ''}. :help lists them.`);
       }
-    } catch (e) { log(`${wall()}  ${(e as Error).message}`); }
-    finally { typing?.prompt(); }
-  });
+    } catch (e) { out(`${wall()}  ${(e as Error).message}`); }
+  };
+  // Closing stdin doesn't stop it, so it can run unattended; :quit and Ctrl+C do.
+  rl.on('line', (raw) => { execute(raw.trim(), log, 'terminal'); typing?.prompt(); });
+
+  // The control API's view of the session. While the roster is being checked it shows only that, as the terminal does.
+  // It holds telemetry ahead of the picture (who the director wants next): for staff screens on this PC only.
+  const controlState = () => {
+    const at = Date.now();
+    if (agent.gate) return { at, gate: agent.gate };
+    const s = agent.status(at); const d = s.director;
+    return {
+      at, gate: null, hold: s.hold, paused: s.paused,
+      onAir: s.onAir ? { controller: s.onAir.controller, command: s.onAir.command, at: s.onAir.at, view: s.onAir.view } : null,
+      director: d ? { mode: d.mode, action: d.action, why: d.why, wants: d.shot?.target ?? null } : null,
+      picture: {
+        source: s.picture, delaySec: s.lead?.sec ?? null, delayFrom: s.lead?.source ?? null,
+        showing: s.clientTime, telemetry: s.edge,
+      },
+      console: dry ? { state: 'dry run', note: 'no console: commands are printed' } : link ? { state: link.state, note: link.note } : { state: 'closed', note: notOpen() },
+      cuts: s.sent, queued: s.queued, framed: s.framed, overviews: s.overviews, cleanFeed: feed.state, targeting: agent.targeting,
+      roster: agent.run.rosterEntries().map((r) => ({ controller: r.controller, slot: r.slot, name: r.name, heroId: r.heroId, hero: heroName(r.heroId), team: r.team })),
+    };
+  };
+  if (o.controlPort !== undefined && o.controlPort !== null) {
+    const server = new ControlServer({
+      port: o.controlPort, token: o.controlToken,
+      handlers: {
+        state: controlState,
+        command: (line) => {
+          const replies: string[] = [];
+          // Questions are answered to the screen that asked; the terminal shows the rest, with who sent it.
+          if (/^:(status|roster|help)$/.test(line)) { execute(line, (x) => replies.push(x), 'control'); return replies; }
+          log(`${wall()}  control API: ${line || '(empty line)'}`);
+          capture = replies;
+          try { execute(line, log, 'control'); } finally { capture = null; }
+          return replies;
+        },
+      },
+    });
+    try {
+      const url = await server.start();
+      control = server;
+      print(`Control API: ${url} (this PC only). Screens and scripts send the header "Authorization: Bearer ${server.token}"; the token is new each run.`);
+      o.onControl?.(url, server.token);
+    } catch (e) { log(`Control API not started: ${(e as Error).message}. Is another spectator using port ${o.controlPort}?`); }
+  }
 
   let recording = '';
   try {
@@ -561,6 +624,7 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
   } finally {
     // `link` is set in a callback, which TypeScript's narrowing doesn't see.
     clearInterval(timer); clearInterval(statusTimer);
+    await control?.stop(); control = null;
     // The last prompt goes, so the run's summary starts on a clean line.
     if (typing) { typing = null; clearLine(process.stdout, 0); cursorTo(process.stdout, 0); }
     rl.close();

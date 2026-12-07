@@ -499,8 +499,8 @@ console port, targeting (`entity`, `topbar` or `name`; the older `slot` reads as
 the match (`matchFrom`: `client` or `typed`), Deadlock's folder (`deadlockDir`; found through Steam when null), and download-ahead:
 `downloadAhead` (how many fragments ahead, 0 to 8; 3 by default, 0 turns it off), `aheadLiveEventsUrl` (its live-events,
 `http://localhost:3002`) and `proxyPort` (3129), `plan` (`true` by default; `false` is `--no-plan`), and `framing`, `overview` and
-`cleanFeed` (the P3 options below; `false` by default). A correction typed during a run (`:offset`, `:target`) is saved there for next
-time. `DEADLOCK_API_KEY` stays in `.env`.
+`cleanFeed` (the P3 options below; `false` by default), and `controlPort` (the control API below; `null`, off, by default). A
+correction typed during a run (`:offset`, `:target`) is saved there for next time. `DEADLOCK_API_KEY` stays in `.env`.
 
 ### Following the client
 
@@ -589,6 +589,7 @@ and how it goes each minute; then pass `--live-events http://localhost:3002`.
 | `--no-plan` | Leave every cut to the director's queue. By default the lookahead planner (§2) cuts while the picture is at least `plan.minLeadSec` behind telemetry, and the director's queue below that and during a take. On by default since December 2026, measured on replays only (§5, Two fights at once): **not yet run on a live client** |
 | `--framing` / `--overview` / `--clean-feed` | P3 (below): close or far view by dolly with each cut; an overview from a free camera above big fights; an overlay-ready picture, put back on exit. Off by default: **untested on a live client** |
 | `--profile <file>` / `--out <dir>` / `--label <name>` | As for `replay` and `record` |
+| `--control <port>` | The control API (below) on `127.0.0.1:<port>`: the session's state and the same commands, for screens and scripts |
 
 ### How it times the cuts
 
@@ -834,13 +835,47 @@ spectator tool is fine. That's for the observer account's owner to decide.
 
 ### Keys
 
-Type, then Enter: Enter alone (kill on screen), `:pause`, `:resume`, `:take <slot|name|hero>`, `:release`, `:lock`, `:unlock`,
+Type, then Enter: Enter alone or `:mark` (kill on screen), `:pause`, `:resume`, `:take <slot|name|hero>`, `:release`, `:lock`, `:unlock`,
 `:lead <sec|auto>`, `:offset <n>` and `:target entity|topbar|name` (when the camera shows a different player than the one named ON AIR),
 `:watch broadcast|lobby` (where the picture comes from), `:frame close|far` (zoom on the hero on air now; works without
 `--framing`, for the live test), `:overview` (a free camera above the director's fight now, then back as above; works without
 `--overview`, and says why when no spot frames the fight), `:cleanfeed on|off`, `:status`, `:roster`, `:playcast` (also makes the picture the
 broadcast), `!<console command>`, `:help`, `:quit`. Closing the input doesn't stop it, so it
 can run unattended; `:quit` or Ctrl+C does.
+
+### Control API (`--control <port>`)
+
+The first piece of the broadcast tools (a control room, a phone remote, overlays): one way in for every screen, built on the
+commands above, so a screen can do what the terminal does and nothing the agent doesn't already guard. `--control 3131` (or
+`"controlPort": 3131` in the launcher's settings) starts a small HTTP server in the spectator, `control.ts`, with Node's own
+`http` and no new dependency. Without it nothing listens, as before.
+
+- **This PC only.** It listens on `127.0.0.1` and answers only requests that name it (`127.0.0.1:<port>` or
+  `localhost:<port>`, against DNS rebinding) and carry `Authorization: Bearer <token>`. The spectator prints the token at
+  the start; it is new each run, and the launcher keeps one for all the matches it follows, so a screen reconnects without
+  a new one. A request from another site's page (its `Origin`) is refused, and there are no CORS headers, so a web page
+  can't drive the camera through the browser. The API carries telemetry ahead of the picture (who the director wants next,
+  the run's log), which must stay with the staff: a phone remote comes later, with pairing.
+- `GET /api/state`: JSON. While the roster is being checked, only `{ gate }`, as the terminal shows. Then: the hold and
+  pause, the hero on air, the director's mode, action, reason and the hero it wants, the picture (where it comes from, the
+  delay and where it came from, the game time it shows, the newest telemetry), the console's state, counts of cuts, queued
+  decisions, framing lines and overviews, the clean feed's state, the targeting, and the roster (entity index, slot, name,
+  hero, team).
+- `POST /api/command` with JSON `{"line": ":take 3"}`: one line in the terminal's language (Keys, above), at most 200
+  characters. The answer is `{"replies": [...]}`, everything the run printed while it ran; the terminal also shows the line,
+  as `control API: :take 3`. `:status`, `:roster` and `:help` answer the asker only. Not taken: raw console commands (`!`),
+  which only the terminal sends, and an empty line (use `:mark` for a kill on screen).
+- `GET /api/events`: server-sent events, `state` (the snapshot above) every second and `log` (`{at, line}`) for each line
+  the run prints. Send the token as a header: read it with `fetch`, not `EventSource`, which can't send one. At most 8 at once.
+
+```powershell
+$h = @{ Authorization = 'Bearer <token>' }
+Invoke-RestMethod http://127.0.0.1:3131/api/state -Headers $h
+Invoke-RestMethod http://127.0.0.1:3131/api/command -Method Post -Headers $h -ContentType 'application/json' -Body '{"line": ":take 3"}'
+```
+
+Tested with a fake session and a dry run of the synthetic match (`observer.control.test.ts`), not yet with a live client.
+Next: the control room page served from here, with live hero state and the planner's coming fights.
 
 ### What it leaves behind
 

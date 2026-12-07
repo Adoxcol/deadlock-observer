@@ -63,7 +63,7 @@ const HELP = `Smart Observer tools. See docs/OBSERVER_TEST_KIT.md (Phase 0) and 
           [--live-events <url>] [--api <url>] [--host 127.0.0.1] [--allow-remote]
           [--target entity|topbar|name] [--slot-offset <n>] [--lead <sec>] [--anticipation <sec>]
           [--playcast] [--watch broadcast|lobby] [--no-tv-debug] [--no-plan] [--profile <profile.json>] [--out <dir>] [--label <name>]
-          [--framing] [--overview] [--clean-feed]
+          [--framing] [--overview] [--clean-feed] [--control <port>]
       The standalone spectator: runs the director on live telemetry and moves the observer
       client's camera over netcon (spec_player <entity index of the hero's controller> by default;
       --target topbar sends citadel_spectate_topbar_player <slot>, --target name spec_player "<name>";
@@ -77,6 +77,8 @@ const HELP = `Smart Observer tools. See docs/OBSERVER_TEST_KIT.md (Phase 0) and 
       --clean-feed: no replay HUD or glows, hero names over health bars; put back on exit.
       The three are untested on a live client (docs/OBSERVER.md §7 has the test order).
       Keys inside: Enter when a kill appears on screen, :pause, :resume, :take, :help.
+      --control <port>: the control API on 127.0.0.1 (state, events and the same commands, for screens and
+      scripts; it prints a token to send as "Authorization: Bearer <token>"). docs/OBSERVER.md §7.
 
   keybinds [--write] [--force] [--deadlock-dir <folder>]
       The fallback when the game's console takes no commands: prints which numpad key cuts to which
@@ -217,6 +219,7 @@ async function spectate(args: string[]) {
     playcast: { type: 'boolean' }, watch: { type: 'string' }, 'no-tv-debug': { type: 'boolean' }, profile: { type: 'string' },
     out: { type: 'string' }, label: { type: 'string' }, entities: { type: 'string' }, 'max-reconnects': { type: 'string' }, plan: { type: 'boolean' },
     'no-plan': { type: 'boolean' }, framing: { type: 'boolean' }, overview: { type: 'boolean' }, 'clean-feed': { type: 'boolean' },
+    control: { type: 'string' },
   } });
   const liveEventsUrl = values['live-events'] ?? env('LIVE_EVENTS_URL');
   if (!liveEventsUrl) throw new Error('No live-events URL. Pass --live-events http://localhost:3000 or set LIVE_EVENTS_URL (docker compose --profile live up -d live-events).');
@@ -235,6 +238,8 @@ async function spectate(args: string[]) {
   if (target !== 'entity' && target !== 'topbar' && target !== 'name') throw new Error('--target must be entity, topbar or name (spec_player takes the entity index, so "slot" is gone)');
   const offset = num('slot-offset', values['slot-offset'], 0)!;
   if (!Number.isInteger(offset)) throw new Error('--slot-offset must be a whole number');
+  const control = values.control === undefined ? null : Number(values.control);
+  if (control !== null && (!Number.isInteger(control) || control < 1024 || control > 65535)) throw new Error('--control must be a port, 1024-65535');
   const anticipation = num('anticipation', values.anticipation, 1.5)!;
   if (anticipation < 0 || anticipation > 30) throw new Error('--anticipation must be 0-30 seconds');
   const { sent } = await runSpectate({
@@ -250,6 +255,7 @@ async function spectate(args: string[]) {
     leadSec: num('lead', values.lead, null), anticipationSec: anticipation, plan: !values['no-plan'],
     framing: !!values.framing, overview: !!values.overview, cleanFeed: !!values['clean-feed'],
     restoreCfg: values['clean-feed'] && port !== null ? restoreCfgPath() : null,
+    controlPort: control,
     playcast: !!values.playcast, picture: watch, tvDebug: !values['no-tv-debug'], signal: stopSignal(),
     thisPc: pcAccounts(systemSteamReader()),
     cutCfg: port === null ? dryRunCut() : null,
