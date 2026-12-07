@@ -1,10 +1,10 @@
 import { request } from 'node:http';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ControlServer } from '../src/observer/control.js';
+import { CONTROL_ROOM, ControlServer } from '../src/observer/control.js';
 import { DEFAULT_PROFILE } from '../src/observer/profiles.js';
 import { runSpectate } from '../src/observer/spectate.js';
 import { syntheticRecording } from './fixtures/observerSynthetic.js';
@@ -102,6 +102,45 @@ describe('observer control API (control.ts)', () => {
     expect(text).toMatch(/event: log\ndata: \{"at":\d+,"line":"12:00:00.0  ON AIR  Cy"\}\n\n/);
   });
 
+  it('serves the control room page without the token, under a strict policy, and nothing else from its folder', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'observer-room-')); dirs.push(dir);
+    writeFileSync(join(dir, 'index.html'), '<!doctype html><p>room</p>');
+    writeFileSync(join(dir, 'app.js'), 'console.log(1)');
+    writeFileSync(join(dir, 'secret.txt'), 'not served');
+    const server = new ControlServer({ port: 0, token: TOKEN, pages: dir, handlers: { state: () => ({}), command: () => [] } });
+    servers.push(server);
+    await server.start();
+    expect(server.roomUrl).toBe(`${server.url}/#token=${TOKEN}`);
+    const page = await new Promise<{ status: number; headers: Record<string, unknown>; body: string }>((resolve, reject) => {
+      const r = request({ host: '127.0.0.1', port: server.port, path: '/' }, (res) => {
+        let body = ''; res.setEncoding('utf8');
+        res.on('data', (c: string) => { body += c; });
+        res.on('end', () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body }));
+      });
+      r.on('error', reject); r.end();
+    });
+    expect(page.status).toBe(200);
+    expect(page.body).toBe('<!doctype html><p>room</p>');
+    expect(page.headers['content-type']).toBe('text/html; charset=utf-8');
+    expect(page.headers['content-security-policy']).toMatch(/default-src 'none'.*script-src 'self'.*connect-src 'self'.*frame-ancestors 'none'/);
+    expect(page.headers['x-frame-options']).toBe('DENY');
+    expect(page.headers['referrer-policy']).toBe('no-referrer');
+    expect((await call(server.port, { path: '/app.js?v=2', auth: null })).body).toBe('console.log(1)');
+    // The page's files only, and the API still needs the token.
+    expect((await call(server.port, { path: '/secret.txt', auth: null })).status).toBe(401);
+    expect((await call(server.port, { path: '/secret.txt' })).status).toBe(404);
+    expect((await call(server.port, { path: '/index.html' })).status).toBe(404);
+    expect((await call(server.port, { path: '/api/state', auth: null })).status).toBe(401);
+    // A missing file says so; another host gets nothing, page or not.
+    expect((await call(server.port, { path: '/style.css', auth: null })).status).toBe(404);
+    expect((await call(server.port, { path: '/', auth: null, headers: { host: `evil.example:${server.port}` } })).status).toBe(403);
+    // Without a page folder there is no page.
+    const bare = await serve();
+    expect((await call(bare.port, { path: '/', auth: null })).status).toBe(401);
+    // The repository's own page is there to serve.
+    for (const f of ['index.html', 'app.js', 'style.css']) expect(existsSync(join(CONTROL_ROOM, f))).toBe(true);
+  });
+
   it("drives a dry run like the terminal: take, pause and quit, with the terminal's limits", async () => {
     const sse = syntheticRecording().filter((l) => !l.e.startsWith('_') && l.e !== 'end').map((l) => `event: ${l.e}\ndata: ${JSON.stringify(l.d)}\n\n`).join('');
     const fetchImpl = (async (_url: string, init?: RequestInit) => new Response(new ReadableStream({
@@ -121,11 +160,24 @@ describe('observer control API (control.ts)', () => {
       await vi.waitFor(() => expect(url).not.toBe(''), { timeout: 5000 });
       // The token is printed for the person at the terminal, and isn't sent to the screens' log stream.
       expect(logs.some((l) => l.includes(token) && l.startsWith('Control API: '))).toBe(true);
+      expect(logs.some((l) => l.startsWith(`Control room: ${url}/#token=${token}`))).toBe(true);
       const api = (path: string, init: RequestInit = {}) => fetch(url + path, { ...init, headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' } });
       const state = async () => (await api('/api/state')).json() as Promise<Record<string, any>>;
       const cmd = async (line: string) => ((await (await api('/api/command', { method: 'POST', body: JSON.stringify({ line }) })).json()) as { replies: string[] }).replies;
       await vi.waitFor(async () => expect((await state()).roster).toHaveLength(4), { timeout: 5000 });
       expect((await state()).roster[0]).toEqual({ controller: 1, slot: 1, name: 'Ana', heroId: null, hero: expect.any(String), team: 2 });
+      // The control room's view: the newest hero state, the fights ahead of the picture, and no cue or take yet.
+      const first = await state();
+      expect(first.heroes).toHaveLength(4);
+      expect(Object.keys(first.heroes[0]).sort()).toEqual(['alive', 'controller', 'diedAt', 'health', 'maxHealth', 'netWorth', 'team', 'ultReady']);
+      expect(Array.isArray(first.upcoming)).toBe(true);
+      expect(first).toMatchObject({ cue: null, manual: null, locked: false });
+      // A cue needs a fight ahead of the picture.
+      expect((await cmd(':cue 999'))[0]).toMatch(/^No fight 999 between the picture and the newest telemetry/);
+      expect(await cmd(':cue off')).toEqual(['No cue.']);
+      // A hero by controller (`#2`), as the control room sends it for heroes with no slot.
+      expect((await cmd(':take #2')).join(' ')).toMatch(/take: Bo .* until :release/);
+      expect((await state()).manual).toBe(2);
 
       const take = await cmd(':take Cy');
       expect(take.join('\n')).toMatch(/take: Cy .* until :release/);

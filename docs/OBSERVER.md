@@ -854,7 +854,8 @@ spectator tool is fine. That's for the observer account's owner to decide.
 
 ### Keys
 
-Type, then Enter: Enter alone or `:mark` (kill on screen), `:pause`, `:resume`, `:take <slot|name|hero>`, `:release`, `:lock`, `:unlock`,
+Type, then Enter: Enter alone or `:mark` (kill on screen), `:pause`, `:resume`, `:take <slot|name|hero|#entity>`, `:release`, `:lock`, `:unlock`,
+`:cue <fight>|off` (follow a coming fight; the control room below lists them),
 `:lead <sec|auto>`, `:offset <n>` and `:target entity|topbar|name` (when the camera shows a different player than the one named ON AIR),
 `:watch broadcast|lobby` (where the picture comes from), `:frame close|far` (zoom on the hero on air now; works without
 `--framing`, for the live test), `:overview` (a free camera above the director's fight now, then back as above; works without
@@ -879,13 +880,17 @@ commands above, so a screen can do what the terminal does and nothing the agent 
   pause, the hero on air, the director's mode, action, reason and the hero it wants, the picture (where it comes from, the
   delay and where it came from, the game time it shows, the newest telemetry), the console's state, counts of cuts, queued
   decisions, framing lines and overviews, the clean feed's state, the targeting, and the roster (entity index, slot, name,
-  hero, team).
+  hero, team). For the control room: the operator's take (`manual`) and lock, the heroes in the newest telemetry (`heroes`:
+  alive, when they died, health, net worth, ultimate ready), who is dead at the picture's moment (`picture.dead`), the
+  coming fights (`upcoming`, below) and the cue.
 - `POST /api/command` with JSON `{"line": ":take 3"}`: one line in the terminal's language (Keys, above), at most 200
   characters. The answer is `{"replies": [...]}`, everything the run printed while it ran; the terminal also shows the line,
   as `control API: :take 3`. `:status`, `:roster` and `:help` answer the asker only. Not taken: raw console commands (`!`),
   which only the terminal sends, and an empty line (use `:mark` for a kill on screen).
 - `GET /api/events`: server-sent events, `state` (the snapshot above) every second and `log` (`{at, line}`) for each line
   the run prints. Send the token as a header: read it with `fetch`, not `EventSource`, which can't send one. At most 8 at once.
+- `GET /`, `/app.js`, `/style.css`: the control room page (below), without the token. It holds no data. Nothing else in its
+  folder is served.
 
 ```powershell
 $h = @{ Authorization = 'Bearer <token>' }
@@ -894,7 +899,37 @@ Invoke-RestMethod http://127.0.0.1:3131/api/command -Method Post -Headers $h -Co
 ```
 
 Tested with a fake session and a dry run of the synthetic match (`observer.control.test.ts`), not yet with a live client.
-Next: the control room page served from here, with live hero state and the planner's coming fights.
+
+### Control room
+
+With `--control` the spectator also prints `Control room: http://127.0.0.1:<port>/#token=…`: open it in a browser on this PC.
+The page is `web/control` (HTML, CSS and plain JavaScript: no build step, no dependency). It reads the token from the part
+of the address after `#`, which a browser never sends to a server, keeps it for the tab only and takes it out of the address
+bar; it asks for the token when it has none or the server refuses it. Its content security policy lets it load only its own
+files and talk only to this server, and every name on it goes in as text.
+
+- **Header**: what the camera is doing (driving, holding and why, paused), the picture delay with where it came from and
+  the game time on screen, how far telemetry runs ahead, the console, the cuts. Buttons: **Director** (the director drives
+  again: ends a take, a cue and the lock), **Lock**/Unlock, **Pause**/Resume, **Overview**, **Kill on screen** (`:mark`).
+- **Heroes** by team, from the newest telemetry: health, net worth, ultimate ready, ON AIR, NEXT (the hero the director
+  wants), YOURS (a take). Telemetry runs ahead of the picture, so a death still to come there reads "dies on screen in
+  N s", and a hero dead in the picture but back in telemetry reads "dead on screen" (from the planner's slot at the
+  picture's moment). Click a hero to take them (`:take`) until Director.
+- **Coming up**: the planner's fights between the picture and the newest telemetry (`upcoming.ts`), on screen first, then
+  by when they reach the picture: the sides, heroes closing in, an objective, kills ahead, how long they run. **Follow**
+  (`:cue <fight>`) takes the fight's hero worth showing most (the planner's values where it starts) `plan.leadInSec`
+  (3.5 s) before it reaches the picture, and hands back to the director `plan.aftermathSec` (2 s) after the picture last
+  held it. A take, a release, the lock, unlock or pause end a cue, as does `:cue off`. **Show … now** takes that hero at once.
+- **Log**: the run's lines, and a box for any command above except raw console commands (`!`).
+
+It shows the picture's future: a staff screen, off stream and away from the players.
+
+Checked in a browser on a dry run of a recorded match played at game speed, with the picture 20 s behind telemetry: a cue
+took its hero 3.5 s before the fight reached the picture and handed back after it, and takes, the lock, pause, Director,
+the command box, the token prompt and the disconnected state worked. Not yet with a live client. Limits: a cue shows one
+hero, so the director doesn't choose shots within the fight while it runs; the hero stats are telemetry, ahead of the
+picture; in follow mode the server starts again with each match, on the same port and token, and the page reconnects by
+itself.
 
 ### What it leaves behind
 
@@ -1050,18 +1085,22 @@ Settled: an `-insecure` client can't use a lobby's spectator slot (the fourth ru
 | Following the client through a whole real match | A run to the end of a lobby match or a Watch-tab broadcast: the third run followed a broadcast for 4.5 minutes, until the crash |
 | Decision log in the database | Nothing |
 | P3 framing on a real client (built, §7: `--framing`, `--overview`, `--clean-feed`, off by default) | Run live twice (fifth and sixth runs): `spec_goto` moves the free camera, `spec_player` brings it back, the clean feed's reply format is `name = value`. Still to check: the overview rules of the sixth run's fix on screen (the field of view among them), how far a dolly step goes, and the clean feed's saved values after a run that stops first (built, tested against a fake console) |
+| The control room with a live client (built, §7) | A live run with `--control`: checked on a dry run of a recording only |
+| A phone remote | Pairing a phone with the control API over the local network; it listens on this PC only until then |
+| Overlays for the stream | Hero state at the picture's moment rather than telemetry's, so nothing on stream runs ahead of the match |
 | Pressing the cut key from a program | Steam's automation clause (Subscriber Agreement 4.C); the observer account owner's decision |
 | Joining a match automatically with a bot account | Steam and game coordinator automation; not planned |
 
 ## Files
 
 `src/observer/` — `frames.ts`, `engagements.ts`, `scoring.ts`, `director.ts`, `planner.ts`, `camera.ts`, `profiles.ts`, `metrics.ts`,
-`run.ts`, `replay.ts`, `service.ts`, `access.ts`, the spectator agent's `netcon.ts`, `sync.ts`, `agent.ts`, `framing.ts`, `spectate.ts` and its
+`run.ts`, `replay.ts`, `service.ts`, `access.ts`, the spectator agent's `netcon.ts`, `sync.ts`, `agent.ts`, `framing.ts`, `spectate.ts`, its control
+API `control.ts` with `upcoming.ts` for the coming fights and the cue (the control room page is `web/control`), and its
 launcher `start.ts` (with `gamelog.ts` for the game's log, `steam.ts` for Steam's folders and accounts, and `keybinds.ts` for the
 numpad fallback), `fetchtest.ts` for the broadcast download test, `relayproxy.ts` for download-ahead, and the `replay`,
 `spectate`, `start`, `keybinds`, `fetchtest` and `ahead` commands in `cli.ts`. `observer.cmd` at the repo root runs `start`, and `observer-fetchtest.cmd` runs `fetchtest`. The listener hook is in
 `live/ingestor.ts` (`LiveListener`), the routes and the WebSocket topic in `app.ts`, the access rule in `auth/rbac.ts`
 (`observerDenial`). Tests with synthetic, labelled fixtures in `test/observer.director.test.ts`, `observer.planner.test.ts`,
 `observer.service.test.ts`, `observer.spectator.test.ts`, `observer.framing.test.ts`, `observer.start.test.ts`, `observer.follow.test.ts`,
-`observer.keybinds.test.ts`, `observer.fetchtest.test.ts` and `observer.relayproxy.test.ts`. The console is
+`observer.keybinds.test.ts`, `observer.fetchtest.test.ts`, `observer.relayproxy.test.ts`, `observer.control.test.ts` and `observer.upcoming.test.ts`. The console is
 `apps/web/src/pages/ObserverConsole.vue`.
