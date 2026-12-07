@@ -2,6 +2,7 @@ import { execFile, spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { randomBytes } from 'node:crypto';
 import { createInterface } from 'node:readline/promises';
 import type { Picture } from './agent.js';
 import type { Targeting } from './camera.js';
@@ -63,6 +64,11 @@ export interface ObserverSettings {
   /** P3: no replay HUD or glows, hero names over health bars, put back on exit (spectate.ts). */
   cleanFeed: boolean;
   /**
+   * The control API's port on 127.0.0.1 (control.ts), for screens and scripts that drive the spectator; null is off.
+   * The launcher makes one token per start and keeps it across matches, so a screen reconnects without a new one.
+   */
+  controlPort: number | null;
+  /**
    * How the observer client watches: the spectator loads the broadcast (`playcast`), someone loaded the broadcast
    * (`broadcast`: the Watch tab, or playcast typed in the console), or someone took a lobby spectator slot (`lobby`,
    * which runs ahead of the broadcast telemetry comes from, so cuts are held). The old value `spectator` reads as `lobby`.
@@ -81,7 +87,7 @@ export interface ObserverSettings {
 
 export const DEFAULT_SETTINGS: ObserverSettings = {
   liveEventsUrl: 'http://localhost:3000', downloadAhead: 3, aheadLiveEventsUrl: 'http://localhost:3002', proxyPort: 3129, port: 2121, target: 'entity', slotOffset: 0, anticipationSec: 1.5, leadSec: null, plan: true,
-  framing: false, overview: false, cleanFeed: false,
+  framing: false, overview: false, cleanFeed: false, controlPort: null,
   watch: 'playcast', lastMatch: null, outDir: 'recordings', profile: null, matchFrom: 'client', deadlockDir: null,
 };
 
@@ -117,6 +123,7 @@ export function loadSettings(path: string): { settings: ObserverSettings; existe
   take('framing', (v) => typeof v === 'boolean', 'true or false');
   take('overview', (v) => typeof v === 'boolean', 'true or false');
   take('cleanFeed', (v) => typeof v === 'boolean', 'true or false');
+  take('controlPort', (v) => v === null || int(1024, 65535)(v), 'a port number (1024-65535) or null (off)');
   // "spectator" (before broadcast and lobby were told apart) meant a slot in the lobby, the safe reading: cuts are held.
   if (r.watch === 'spectator') r.watch = 'lobby';
   take('watch', (v) => v === 'playcast' || v === 'broadcast' || v === 'lobby', '"playcast", "broadcast" or "lobby"');
@@ -482,6 +489,8 @@ async function launch(o: StartOptions, s: ObserverSettings, feed: Feed): Promise
   saveSettings(o.settingsPath, s);
   d.endQuestions();
 
+  // One control API token for this start, kept across the matches it follows (each run's server takes it again).
+  const controlToken = randomBytes(24).toString('base64url');
   const options = (match: { matchId?: string; broadcastUrl?: string }, playcast: boolean, picture: Picture, signal: AbortSignal | undefined): SpectateOptions => ({
     stream: {
       matchId: match.matchId, broadcastUrl: match.broadcastUrl, liveEventsUrl: feed.url, apiUrl: o.apiUrl, apiKey: o.apiKey,
@@ -493,6 +502,7 @@ async function launch(o: StartOptions, s: ObserverSettings, feed: Feed): Promise
     leadSec: s.leadSec, anticipationSec: s.anticipationSec, plan: s.plan,
     framing: s.framing, overview: s.overview, cleanFeed: s.cleanFeed,
     restoreCfg: s.cleanFeed && deadlockDir ? join(cfgDir(deadlockDir), RESTORE_CFG) : null,
+    controlPort: s.controlPort, controlToken,
     playcast, picture, tvDebug: true, signal, thisPc, cutCfg,
     feedNote: proxy ? (long: boolean) => aheadNote(proxy.stats(), long) : undefined,
     onTargeting: (t: Targeting) => {
