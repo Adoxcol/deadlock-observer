@@ -4,9 +4,10 @@ import { parseEntityEventName } from '../live/normalize.js';
 import { gameClock } from './analyze.js';
 import { SpectatorAgent, type AgentLink, type AgentNote, type Picture } from './agent.js';
 import { TOPBAR_COMMAND, type Targeting } from './camera.js';
-import { ControlServer } from './control.js';
+import { CONTROL_ROOM, ControlServer } from './control.js';
 import { briefCommand, CleanFeed, parseRestoreCfg, RESTORE_CFG } from './framing.js';
 import { CUT_KEY, KEYBINDS_CFG, keyFor, writeCut } from './keybinds.js';
+import { cueHeldAt, cueStep, deadInPicture, upcomingFights, type Cue } from './upcoming.js';
 import { formatReplay, heroName } from './replay.js';
 import { NetconLink, type NetconState } from './netcon.js';
 import { ProbeLog } from './probe.js';
@@ -169,6 +170,7 @@ export const SPECTATE_KEYS = `Keys (type, then Enter):
   :watch broadcast|lobby     where the picture comes from: the broadcast (playcast, Watch tab) or a lobby spectator slot
   :frame close|far     zoom on the hero on air now (dolly)     :overview   a free camera above the director's fight now
   :cleanfeed on|off    hide the replay HUD and glows, hero names over health bars (put back on exit)
+  :cue <fight>|off     show a coming fight when it reaches the picture, then back to the director (fight numbers: the control room)
   :status   :roster    :playcast    !<console command>     :quit (or Ctrl+C)`;
 
 /** Commands the agent sends, logged from its notes (with what they mean) rather than as they go out. */
@@ -415,7 +417,26 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
     '', SPECTATE_KEYS, '', `Console log: ${clog.path}`,
   ].join('\n'));
 
-  const timer = setInterval(() => { agent.tick(); feedTick(Date.now()); }, 100);
+  // The operator's cue (:cue, the control room's Follow): a coming fight, taken when it reaches the picture (less the
+  // planner's lead-in) and handed back to the director once it has left the picture (upcoming.ts).
+  let cue: Cue | null = null;
+  const cueTick = (now: number) => {
+    if (!cue || agent.gate) return;
+    const c = cue; const ct = agent.clock.clientTime(now);
+    const step = cueStep(c, agent.run.slots, ct, { leadInSec: o.profile.plan.leadInSec, afterSec: o.profile.plan.aftermathSec });
+    c.heldAt = cueHeldAt(c, agent.run.slots, ct);
+    if (step.kind === 'wait') return;
+    if (step.kind === 'drop') { cue = null; log(`${wall(now)}  cue dropped: ${step.why}`); return; }
+    if (step.kind === 'take') {
+      try { agent.command({ kind: 'take', target: step.target }, now); c.taken = step.target; log(`${wall(now)}  CUE  fight ${c.fight} reaches the picture: ${label(step.target)}`); }
+      catch (e) { cue = null; log(`${wall(now)}  cue dropped: ${(e as Error).message}`); }
+      return;
+    }
+    cue = null;
+    agent.command({ kind: 'release' }, now);
+    log(`${wall(now)}  CUE  fight ${c.fight} ${step.why === 'ended' ? 'is over' : 'has left the picture'}: back to the director`);
+  };
+  const timer = setInterval(() => { agent.tick(); feedTick(Date.now()); cueTick(Date.now()); }, 100);
   const statusTimer = setInterval(() => {
     const s = agent.status();
     log(`${wall()}  [status] ${s.hold ? `holding (${s.hold.reason})` : 'driving'} · on air ${s.onAir ? label(s.onAir.controller) : 'nothing yet'} · picture delay ${s.lead ? `${secs(s.lead.sec)} (${s.lead.source})` : 'unknown'} · telemetry ${s.edge === null ? 'none yet' : gameClock(s.edge)}${s.broadcast ? ` · ${gapText(s.broadcast)}` : ''}${o.feedNote ? ` · ${o.feedNote(false)}` : ''} · ${s.sent} cuts${s.framed || s.overviews ? ` (+${s.framed} framing, ${s.overviews} overview lines)` : ''}`);
@@ -445,6 +466,8 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
   const findHero = (q: string) => {
     const rows = agent.run.rosterEntries();
     if (/^\d+$/.test(q)) return rows.find((r) => r.slot === Number(q));
+    // `#12`: by controller, for heroes with no slot or name yet (the control room uses it).
+    if (/^#\d+$/.test(q)) return rows.find((r) => r.controller === Number(q.slice(1)));
     const lq = q.toLowerCase();
     return rows.find((r) => r.name?.toLowerCase() === lq) ?? rows.find((r) => r.name?.toLowerCase().includes(lq) || heroName(r.heroId).toLowerCase().includes(lq));
   };
@@ -489,6 +512,8 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
       }
       if (!line.startsWith(':')) { out('Commands start with ":" (or "!" for a raw console command). :help lists them.'); return; }
       const [cmd, ...args] = line.slice(1).split(/\s+/); const arg = args.join(' ');
+      // A camera command of the operator's own replaces a cue.
+      if (cue && (cmd === 'take' || cmd === 'release' || cmd === 'lock' || cmd === 'unlock' || cmd === 'pause')) { cue = null; out(`${wall()}  cue cancelled`); }
       switch (cmd) {
         case 'pause': agent.pause(); break;
         case 'resume': agent.resume(); break;
@@ -544,6 +569,22 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
           else out(`usage: :cleanfeed on  or  :cleanfeed off (now ${feed.state})`);
           break;
         }
+        case 'cue': {
+          if (arg === 'off') {
+            if (!cue) { out('No cue.'); break; }
+            const was = cue; cue = null;
+            if (was.taken !== null) agent.command({ kind: 'release' });
+            out(`${wall()}  cue off${was.taken !== null ? ': back to the director' : ''}`);
+            break;
+          }
+          const id = Number(arg);
+          const f = Number.isInteger(id) ? upcomingFights(agent.run.slots, agent.clock.clientTime(Date.now()), Infinity).find((x) => x.id === id) : undefined;
+          if (!f) { out(arg ? `No fight ${arg} between the picture and the newest telemetry. The control room lists them.` : 'usage: :cue <fight number>  or  :cue off'); break; }
+          cue = { fight: id, taken: null, heldAt: null };
+          out(`${wall()}  cue: fight ${id} ${f.onScreen ? 'is on screen' : `reaches the picture in ${secs(f.startsIn)}`}; the camera goes to it then, and back to the director after`);
+          cueTick(Date.now());
+          break;
+        }
         case 'status': out(status()); break;
         case 'roster': out(guard && !guard.passed ? 'The roster is shown once the check that this PC doesn\'t play in the match passes.' : roster()); break;
         case 'playcast': playcast(); break;
@@ -564,20 +605,31 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
     const s = agent.status(at); const d = s.director;
     return {
       at, gate: null, hold: s.hold, paused: s.paused,
+      // The operator's overrides: a take (:take, until :release) and the lock (:lock).
+      manual: agent.run.state.manual?.target ?? null, locked: agent.run.state.locked,
       onAir: s.onAir ? { controller: s.onAir.controller, command: s.onAir.command, at: s.onAir.at, view: s.onAir.view } : null,
       director: d ? { mode: d.mode, action: d.action, why: d.why, wants: d.shot?.target ?? null } : null,
       picture: {
         source: s.picture, delaySec: s.lead?.sec ?? null, delayFrom: s.lead?.source ?? null,
         showing: s.clientTime, telemetry: s.edge,
+        // Who is dead in the picture: `heroes` below is telemetry, which can be a death or a respawn ahead of it.
+        dead: deadInPicture(agent.run.slots, s.clientTime),
       },
       console: dry ? { state: 'dry run', note: 'no console: commands are printed' } : link ? { state: link.state, note: link.note } : { state: 'closed', note: notOpen() },
       cuts: s.sent, queued: s.queued, framed: s.framed, overviews: s.overviews, cleanFeed: feed.state, targeting: agent.targeting,
       roster: agent.run.rosterEntries().map((r) => ({ controller: r.controller, slot: r.slot, name: r.name, heroId: r.heroId, hero: heroName(r.heroId), team: r.team })),
+      // The newest telemetry, ahead of the picture by `picture.telemetry - picture.showing` seconds.
+      heroes: agent.run.lastHeroes.map((h) => ({
+        controller: h.controller, team: h.team, alive: h.alive, diedAt: h.diedAt, health: h.health, maxHealth: h.maxHealth,
+        netWorth: h.netWorth, ultReady: h.ultReady,
+      })),
+      upcoming: upcomingFights(agent.run.slots, s.clientTime),
+      cue,
     };
   };
   if (o.controlPort !== undefined && o.controlPort !== null) {
     const server = new ControlServer({
-      port: o.controlPort, token: o.controlToken,
+      port: o.controlPort, token: o.controlToken, pages: CONTROL_ROOM,
       handlers: {
         state: controlState,
         command: (line) => {
@@ -594,7 +646,8 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
     try {
       const url = await server.start();
       control = server;
-      print(`Control API: ${url} (this PC only). Screens and scripts send the header "Authorization: Bearer ${server.token}"; the token is new each run.`);
+      print(`Control room: ${server.roomUrl}  (open it in a browser on this PC; the address carries the token, so keep it to the staff)`);
+      print(`Control API: ${url}/api (this PC only). Scripts send the header "Authorization: Bearer ${server.token}".`);
       o.onControl?.(url, server.token);
     } catch (e) { log(`Control API not started: ${(e as Error).message}. Is another spectator using port ${o.controlPort}?`); }
   }

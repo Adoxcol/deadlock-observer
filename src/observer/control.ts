@@ -3,8 +3,11 @@
 // framework. It never listens beyond this PC: a phone remote comes later, with pairing (docs/OBSERVER.md §7).
 
 import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 /** What the server asks the session for. */
 export interface ControlHandlers {
@@ -22,7 +25,20 @@ export interface ControlOptions {
   handlers: ControlHandlers;
   /** How often connected screens get the state (ms). */
   statePushMs?: number;
+  /** The folder of the control room page (`CONTROL_ROOM`); null or unset serves no page. */
+  pages?: string | null;
 }
+
+/** The control room page's files, at `web/control` in the repository (the same from `src` and from `dist`). */
+export const CONTROL_ROOM = fileURLToPath(new URL('../../web/control/', import.meta.url));
+/** The page's files: what each path serves. Nothing else in the folder is served. */
+const PAGES: Record<string, { file: string; type: string }> = {
+  '/': { file: 'index.html', type: 'text/html; charset=utf-8' },
+  '/app.js': { file: 'app.js', type: 'text/javascript; charset=utf-8' },
+  '/style.css': { file: 'style.css', type: 'text/css; charset=utf-8' },
+};
+/** The page loads only its own files and talks only to this server. */
+const PAGE_POLICY = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 /** It listens here only: the API carries telemetry ahead of the picture, which must not reach the players. */
 export const CONTROL_HOST = '127.0.0.1';
@@ -42,6 +58,8 @@ const MAX_BACKLOG = 1 << 20;
  * - `GET /api/state`: the session snapshot (`ControlHandlers.state`).
  * - `POST /api/command` with JSON `{"line": ":take 3"}`: runs it, answers `{"replies": [...]}`.
  * - `GET /api/events`: server-sent events, `state` every `statePushMs` and `log` for each line the run prints.
+ * - `GET /`: the control room page (`pages`). It holds no data and needs no token: it reads the token from the address's
+ *   `#token=` part, which the browser never sends to a server, and sends it with each request.
  */
 export class ControlServer {
   readonly token: string;
@@ -57,6 +75,8 @@ export class ControlServer {
 
   get port(): number { return this.boundPort; }
   get url(): string { return `http://${CONTROL_HOST}:${this.boundPort}`; }
+  /** The control room's address, with the token after `#`, which the browser keeps to itself. */
+  get roomUrl(): string { return `${this.url}/#token=${this.token}`; }
 
   async start(): Promise<string> {
     const server = createServer((req, res) => {
@@ -93,11 +113,13 @@ export class ControlServer {
     if (!local.includes(req.headers.host ?? '')) return this.json(res, 403, { error: 'wrong host' });
     const origin = req.headers.origin;
     if (origin !== undefined && !local.some((h) => origin === `http://${h}`)) return this.json(res, 403, { error: 'requests from other sites are refused' });
+    const path = (req.url ?? '/').split('?')[0] ?? '/';
+    const page = PAGES[path];
+    if (page && this.o.pages && req.method === 'GET') return this.page(res, this.o.pages, page);
     if (!this.authorized(req.headers.authorization)) {
       res.setHeader('WWW-Authenticate', 'Bearer');
       return this.json(res, 401, { error: 'send the token the spectator printed: Authorization: Bearer <token>' });
     }
-    const path = (req.url ?? '/').split('?')[0];
     if (path === '/api/state' && req.method === 'GET') return this.json(res, 200, this.safeState());
     if (path === '/api/events' && req.method === 'GET') return this.openStream(res);
     if (path === '/api/command' && req.method === 'POST') return this.command(req, res);
@@ -137,6 +159,13 @@ export class ControlServer {
     this.streams.add(res);
     res.on('close', () => this.streams.delete(res));
     this.write(res, 'state', this.safeState());
+  }
+
+  private page(res: ServerResponse, dir: string, p: { file: string; type: string }) {
+    let body: Buffer;
+    try { body = readFileSync(join(dir, p.file)); } catch { return this.json(res, 404, { error: `the control room page is missing (${p.file})` }); }
+    res.writeHead(200, { 'Content-Type': p.type, 'Content-Security-Policy': PAGE_POLICY, 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer' });
+    res.end(body);
   }
 
   private safeState(): unknown {

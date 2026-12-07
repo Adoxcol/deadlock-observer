@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Control room · Deadlock Observer</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header class="bar">
+    <div class="brand">Control room</div>
+    <div id="status" class="status" role="status">Connecting…</div>
+    <dl class="facts">
+      <div><dt>Picture</dt><dd id="f-picture">–</dd></div>
+      <div><dt>Telemetry ahead</dt><dd id="f-ahead">–</dd></div>
+      <div><dt>Console</dt><dd id="f-console">–</dd></div>
+      <div><dt>Cuts</dt><dd id="f-cuts">–</dd></div>
+    </dl>
+    <div class="controls">
+      <button type="button" id="b-director" data-cmd=":release" title="The director drives again: ends a take, a cue or the lock (:release, :unlock)">Director</button>
+      <button type="button" id="b-lock" data-cmd=":lock" title="Keep the hero on air (:lock / :unlock)">Lock</button>
+      <button type="button" id="b-pause" data-cmd=":pause" title="Stop sending camera commands (:pause / :resume)">Pause</button>
+      <button type="button" data-cmd=":overview" title="A free camera above the director's fight (:overview)">Overview</button>
+      <button type="button" data-cmd=":mark" title="A kill just appeared on the observer screen: measures the picture delay (:mark)">Kill on screen</button>
+    </div>
+  </header>
+
+  <div id="gate" class="gate" hidden></div>
+
+  <main id="room">
+    <section class="teams" aria-label="Heroes">
+      <div class="team" data-team="2"><h2>Amber</h2><ol id="team-2" class="tiles"></ol></div>
+      <div class="team" data-team="3"><h2>Sapphire</h2><ol id="team-3" class="tiles"></ol></div>
+      <p class="note">Hero state is the newest telemetry, ahead of the picture. Click a hero to show them until you press Director.</p>
+    </section>
+
+    <section class="coming" aria-labelledby="coming-h">
+      <h2 id="coming-h">Coming up</h2>
+      <p class="note">Fights between the picture and the newest telemetry. Follow cuts to one as it reaches the picture, then hands back to the director. Staff only: this is the picture's future.</p>
+      <ol id="fights" class="fights"></ol>
+      <p id="fights-empty" class="empty">Nothing ahead of the picture yet.</p>
+    </section>
+
+    <section class="log" aria-labelledby="log-h">
+      <h2 id="log-h">Log</h2>
+      <ol id="log" class="lines"></ol>
+      <form id="cmd" class="cmd" autocomplete="off">
+        <label for="cmd-line" class="sr">Command</label>
+        <input id="cmd-line" name="line" placeholder=":take 3   :cue 12   :status   :help" maxlength="200" spellcheck="false">
+        <button type="submit">Send</button>
+      </form>
+    </section>
+  </main>
+
+  <dialog id="token-dialog">
+    <form method="dialog" id="token-form">
+      <h2>Token needed</h2>
+      <p>Open the control room from the address the spectator printed (it ends in <code>#token=…</code>), or paste the token here.</p>
+      <input id="token-input" aria-label="Token" spellcheck="false" autocomplete="off">
+      <button type="submit">Connect</button>
+    </form>
+  </dialog>
+</body>
+</html>
