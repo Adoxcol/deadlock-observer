@@ -35,7 +35,7 @@ Tracking is reliable when either (a) the lobby is created through deadlock-api's
 | Match metadata / final stats | ✅ (public matches, verified on lobby match 129343601) ⚠️ (private customs) | `GET /v1/matches/{match_id}/metadata` (`CMsgMatchMetaDataContents`) — requires salts to be known/ingested | none | default | Poll with backoff after match end; if 404 for N hours → "Match data pending" → moderator manual result |
 | Player match history | ✅ | `GET /v1/players/{account_id}/match-history` | none | default | Profile enrichment only |
 | Live broadcast URL | ✅ | `GET /v1/matches/{match_id}/live/url` returns broadcast URL + `lobby_id` | key optional | anon: 6/h per IP; key: 10/10min, 50/h | Never call per browser; one backend subscription |
-| Hero data/assets | ✅ | `GET /v1/assets/heroes` (assets API) | none | default | Seed hero roster; cache; portraits served by upstream CDN — check licence, fallback to initials |
+| Hero data/assets | ✅ | `GET /v1/assets/heroes` (assets API). Checked 2026-12-08 without `only_active`: 65 heroes, 62 with `images.icon_image_small` (128×128 PNG, `_webp` variant ~10 KB), 61 with `images.icon_hero_card` (280×380, `_webp` ~50 KB), on `assets-bucket.deadlock-api.com` | none | default | Seed hero roster; cache; portraits served by upstream CDN — check licence, fallback to initials. The control room loads them through the spectator at runtime (`portraits.ts`); none are stored |
 | Hero bans in public stats | ✅ | `/v1/analytics/hero-ban-stats` | none | default | Not needed for PUG |
 | API keys | ✅ | `X-API-Key` header (UUID), via Patreon tier | — | raises limits | Store server-side only (`DEADLOCK_API_KEY`) |
 

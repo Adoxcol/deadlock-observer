@@ -1,7 +1,8 @@
 /*
  * The control room, in the Deadlock PUG site's look (docs/UI.md in deadlock-bd-pug): smoky charcoal, worn brass,
  * aged-paper text, heavy all-caps display type and small mono labels. Amber always on the left, Sapphire on the right.
- * No game artwork or fonts: the fonts below are used when installed, else the system's own heavy and mono faces.
+ * No game artwork or fonts in the repository: hero portraits come from deadlock-api through the spectator while it
+ * runs (lettered badges without them), and the fonts below are used when installed, else the system's own faces.
  */
 
 :root {
@@ -187,7 +188,8 @@ main.stale .program, main.stale .team, main.stale .center { opacity: .4; filter:
 .program:has(.tally[data-state="hold"]) { background: linear-gradient(90deg, rgb(227 163 59 / .08), transparent 40%), rgb(21 18 14 / .92); }
 .program:has(.tally[data-state="paused"]), .program:has(.tally[data-state="idle"]) { background: rgb(21 18 14 / .92); }
 
-.air { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "tally who" "tally drive" "note note"; gap: 4px 16px; align-items: center; min-width: 0; }
+.air { display: grid; grid-template-columns: auto auto minmax(0, 1fr); grid-template-areas: "tally pic who" "tally pic drive" "note note note"; gap: 4px 16px; align-items: center; min-width: 0; }
+#air-mono { grid-area: pic; margin-left: -4px; }
 .tally {
   grid-area: tally; align-self: stretch; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px;
   min-width: 86px; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r); background: var(--bg);
@@ -230,7 +232,7 @@ main.stale .program, main.stale .team, main.stale .center { opacity: .4; filter:
 
 .controls { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
 
-/* ---------- Hero monograms (no portraits: no game artwork here) ---------- */
+/* ---------- Hero badges: the portrait, or the hero's letters without one ---------- */
 
 .mono {
   --hue: 30; position: relative; display: grid; place-items: center; flex: none; width: 36px; height: 36px; overflow: hidden;
@@ -244,6 +246,19 @@ main.stale .program, main.stale .team, main.stale .center { opacity: .4; filter:
 .mono[data-team="3"] { --team: var(--sapphire); }
 .mono-lg { width: 54px; height: 54px; font-size: 18px; border-bottom-width: 3px; }
 .mono-xs { width: 20px; height: 20px; font-size: 8.5px; border-bottom-width: 2px; border-radius: 3px; }
+/* On air: the tall card portrait (280×380), like a player card. */
+.mono-card { width: 60px; height: 80px; font-size: 20px; border-bottom-width: 3px; box-shadow: 0 6px 16px -6px rgb(0 0 0 / .8); }
+.mono-pip { width: 22px; height: 22px; font-size: 8.5px; border-bottom-width: 2px; border-radius: 3px; }
+.mono-pip.dying { border-color: var(--danger); box-shadow: 0 0 0 1px var(--danger), 0 0 8px var(--danger); }
+.mono-log { display: inline-grid; width: 18px; height: 18px; margin-right: 5px; vertical-align: -4px; font-size: 7.5px; border-bottom-width: 2px; border-radius: 3px; }
+.mono { user-select: none; } /* a copied log line is its text, without the badge's letters */
+.mono > .ini { position: relative; }
+.mono > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .25s; }
+.mono-card > img { object-position: 50% 0; }
+.mono.pic > img { opacity: 1; }
+.mono.pic > .ini { visibility: hidden; }
+/* The face icons have a clear background: the hero's hue shows behind, darker at the edge. */
+.mono.pic { background: radial-gradient(circle at 50% 38%, hsl(var(--hue) 30% 26%), hsl(var(--hue) 26% 9%) 75%); }
 /* Dead: the colour drains and a red slash lands, like a ban in the PUG draft. */
 .mono.dead { filter: grayscale(1) brightness(.75); }
 .mono.dead::after {
@@ -319,19 +334,29 @@ main.stale .program, main.stale .team, main.stale .center { opacity: .4; filter:
   display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 12px; padding: 10px 14px;
   background: linear-gradient(90deg, rgb(232 163 58 / .14), rgb(14 12 10 / .6) 42%, rgb(14 12 10 / .6) 58%, rgb(90 143 224 / .14)), var(--surface);
 }
-.sb-side { display: flex; align-items: center; gap: 10px; min-width: 0; }
+/* Crest, team and souls on top; a portrait per hero underneath, mirrored for Sapphire. */
+.sb-side {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "crest name souls" "pips pips pips";
+  align-items: center; gap: 7px 10px; min-width: 0;
+}
 .sb-side[data-team="2"] { --team: var(--amber); }
-.sb-side[data-team="3"] { --team: var(--sapphire); justify-content: flex-end; text-align: right; }
-.sb-team { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
-.sb-side[data-team="3"] .sb-team { align-items: flex-end; }
-.sb-name { font: 900 13px/1 var(--display); font-synthesis: none; text-transform: uppercase; letter-spacing: .05em; color: var(--team); }
-.sb-souls { font: 900 22px/1 var(--display); font-synthesis: none; font-variant-numeric: tabular-nums; color: var(--text); }
-.sb-side[data-team="2"] .sb-souls { margin-left: auto; }
-.sb-side[data-team="3"] .sb-souls { margin-right: auto; }
-.pips { display: flex; gap: 3px; }
-.pip { width: 8px; height: 8px; transform: rotate(45deg); background: var(--team); box-shadow: 0 0 6px -1px var(--team); }
-.pip.dead { background: transparent; border: 1px solid var(--line); box-shadow: none; }
-.pip.dying { background: var(--danger); box-shadow: 0 0 6px var(--danger); }
+.sb-side[data-team="3"] { --team: var(--sapphire); grid-template-areas: "souls name crest" "pips pips pips"; text-align: right; }
+.sb-team { display: contents; }
+.sb-side .crest { grid-area: crest; }
+.sb-name { grid-area: name; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 900 13px/1 var(--display); font-synthesis: none; text-transform: uppercase; letter-spacing: .05em; color: var(--team); }
+.sb-souls { grid-area: souls; font: 900 22px/1 var(--display); font-synthesis: none; font-variant-numeric: tabular-nums; color: var(--text); }
+.pips { grid-area: pips; display: flex; gap: 3px; min-width: 0; }
+.sb-side[data-team="3"] .pips { justify-content: flex-end; }
+.pips .mono-pip { flex: 0 1 22px; width: auto; height: auto; aspect-ratio: 1; min-width: 13px; }
+/* A narrow scorebug drops the crests, so the team name and souls keep their room. */
+.score { container-type: inline-size; }
+@container (max-width: 560px) {
+  .sb-side .crest { display: none; }
+  .sb-name { font-size: 12px; letter-spacing: 0; }
+  .sb-souls { font-size: 19px; }
+  .sb-side { column-gap: 5px; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name souls" "pips pips"; }
+  .sb-side[data-team="3"] { grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "souls name" "pips pips"; }
+}
 .sb-mid { display: flex; flex-direction: column; align-items: center; gap: 6px; width: 140px; }
 /* A diamond tile with upright letters. */
 .vs {
@@ -459,6 +484,12 @@ dialog .btn { align-self: flex-start; margin-top: 6px; }
   .tkt { padding: 0 16px 0 14px; }
 }
 
+/* The camera buttons get a row of their own before they squeeze the name on air. */
+@media (max-width: 1499px) {
+  .program { grid-template-columns: minmax(0, 1fr) minmax(0, .8fr); }
+  .controls { grid-column: 1 / -1; justify-content: flex-start; }
+}
+
 @media (min-width: 1280px) and (min-height: 760px) {
   body { height: 100vh; }
   .lines { height: auto; max-height: none; min-height: 56px; }
@@ -469,8 +500,6 @@ dialog .btn { align-self: flex-start; margin-top: 6px; }
 
 @media (max-width: 1279px) {
   main { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "program program" "center center" "amber sapphire" "log log"; grid-template-rows: none; }
-  .program { grid-template-columns: minmax(0, 1fr) minmax(0, .8fr); }
-  .controls { grid-column: 1 / -1; justify-content: flex-start; }
   .fights { grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); }
   .facts { order: 3; flex-basis: 100%; overflow-x: auto; padding-bottom: 2px; }
   .status { margin-left: auto; }
@@ -507,7 +536,11 @@ dialog .btn { align-self: flex-start; margin-top: 6px; }
   .score { gap: 8px; padding: 10px; }
   .sb-mid { width: 84px; }
   .sb-souls { font-size: 17px; }
+  .sb-name { font-size: 10px; }
   .crest-sm { display: none; }
+  .pips { gap: 2px; }
+  .mono-pip { font-size: 6.5px; }
+  .mono-card { width: 51px; height: 68px; }
   .quick { display: none; }
   .lines { height: 40vh; }
 }

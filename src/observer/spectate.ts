@@ -10,6 +10,7 @@ import { CUT_KEY, KEYBINDS_CFG, keyFor, writeCut } from './keybinds.js';
 import { cueHeldAt, cueStep, deadInPicture, upcomingFights, type Cue } from './upcoming.js';
 import { formatReplay, heroName } from './replay.js';
 import { NetconLink, type NetconState } from './netcon.js';
+import { portraitSource } from './portraits.js';
 import { ProbeLog } from './probe.js';
 import type { DirectorConfig } from './profiles.js';
 import { runRecord, type RecordOptions } from './record.js';
@@ -630,6 +631,8 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
   if (o.controlPort !== undefined && o.controlPort !== null) {
     const server = new ControlServer({
       port: o.controlPort, token: o.controlToken, pages: CONTROL_ROOM,
+      // Fetched from deadlock-api only when a screen shows a hero (not o.stream.fetchImpl, which is the telemetry feed).
+      portraits: portraitSource(o.stream.apiUrl),
       handlers: {
         state: controlState,
         command: (line) => {

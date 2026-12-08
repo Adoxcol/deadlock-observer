@@ -8,6 +8,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { PortraitSize, PortraitSource } from './portraits.js';
 
 /** What the server asks the session for. */
 export interface ControlHandlers {
@@ -27,6 +28,8 @@ export interface ControlOptions {
   statePushMs?: number;
   /** The folder of the control room page (`CONTROL_ROOM`); null or unset serves no page. */
   pages?: string | null;
+  /** Hero portraits for the page (`portraits.ts`); null or unset serves none, and the page shows letters instead. */
+  portraits?: PortraitSource | null;
 }
 
 /** The control room page's files, at `web/control` in the repository (the same from `src` and from `dist`). */
@@ -39,6 +42,8 @@ const PAGES: Record<string, { file: string; type: string }> = {
 };
 /** The page loads only its own files and talks only to this server. */
 const PAGE_POLICY = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+/** A hero's portrait: `/hero/<hero id>/icon` or `/hero/<hero id>/card`. */
+const PORTRAIT_PATH = /^\/hero\/(\d{1,4})\/(icon|card)$/;
 
 /** It listens here only: the API carries telemetry ahead of the picture, which must not reach the players. */
 export const CONTROL_HOST = '127.0.0.1';
@@ -60,6 +65,8 @@ const MAX_BACKLOG = 1 << 20;
  * - `GET /api/events`: server-sent events, `state` every `statePushMs` and `log` for each line the run prints.
  * - `GET /`: the control room page (`pages`). It holds no data and needs no token: it reads the token from the address's
  *   `#token=` part, which the browser never sends to a server, and sends it with each request.
+ * - `GET /hero/<id>/icon|card`: a hero's portrait (`portraits`), also without the token. An `<img>` can't send one, and
+ *   a portrait is the same public art for everyone.
  */
 export class ControlServer {
   readonly token: string;
@@ -116,6 +123,8 @@ export class ControlServer {
     const path = (req.url ?? '/').split('?')[0] ?? '/';
     const page = PAGES[path];
     if (page && this.o.pages && req.method === 'GET') return this.page(res, this.o.pages, page);
+    const hero = PORTRAIT_PATH.exec(path);
+    if (hero && req.method === 'GET') return this.portrait(res, Number(hero[1]), hero[2] as PortraitSize);
     if (!this.authorized(req.headers.authorization)) {
       res.setHeader('WWW-Authenticate', 'Bearer');
       return this.json(res, 401, { error: 'send the token the spectator printed: Authorization: Bearer <token>' });
@@ -166,6 +175,21 @@ export class ControlServer {
     try { body = readFileSync(join(dir, p.file)); } catch { return this.json(res, 404, { error: `the control room page is missing (${p.file})` }); }
     res.writeHead(200, { 'Content-Type': p.type, 'Content-Security-Policy': PAGE_POLICY, 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer' });
     res.end(body);
+  }
+
+  private portrait(res: ServerResponse, heroId: number, size: PortraitSize) {
+    const source = this.o.portraits;
+    if (!source) return this.json(res, 404, { error: 'no hero portraits on this server' });
+    source(heroId, size).then((p) => {
+      if (!p) return this.json(res, 404, { error: `no portrait for hero ${heroId}` });
+      if (res.headersSent) return;
+      // The browser keeps it for the run, so a log full of heroes doesn't ask again for each line.
+      res.writeHead(200, {
+        'Content-Type': p.type, 'Content-Length': p.body.length, 'Cache-Control': 'private, max-age=86400',
+        'Content-Security-Policy': "default-src 'none'",
+      });
+      res.end(p.body);
+    }, (e: unknown) => this.json(res, 502, { error: (e as Error).message }));
   }
 
   private safeState(): unknown {
