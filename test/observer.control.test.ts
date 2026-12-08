@@ -21,12 +21,12 @@ afterEach(async () => {
 
 /** A raw HTTP request, so a test can send any Host or Origin. */
 function call(port: number, o: { method?: string; path: string; headers?: Record<string, string>; body?: string; auth?: string | null }) {
-  return new Promise<{ status: number; body: string }>((resolve, reject) => {
+  return new Promise<{ status: number; body: string; headers: Record<string, unknown> }>((resolve, reject) => {
     const headers: Record<string, string> = { ...(o.auth === null ? {} : { authorization: `Bearer ${o.auth ?? TOKEN}` }), ...o.headers };
     const r = request({ host: '127.0.0.1', port, method: o.method ?? 'GET', path: o.path, headers }, (res) => {
       let body = ''; res.setEncoding('utf8');
       res.on('data', (c: string) => { body += c; });
-      res.on('end', () => resolve({ status: res.statusCode ?? 0, body }));
+      res.on('end', () => resolve({ status: res.statusCode ?? 0, body, headers: res.headers }));
     });
     r.on('error', reject);
     r.end(o.body);
@@ -139,6 +139,40 @@ describe('observer control API (control.ts)', () => {
     expect((await call(bare.port, { path: '/', auth: null })).status).toBe(401);
     // The repository's own page is there to serve.
     for (const f of ['index.html', 'app.js', 'style.css']) expect(existsSync(join(CONTROL_ROOM, f))).toBe(true);
+  });
+
+  it('serves hero portraits without the token, for this host only, and nothing else under /hero', async () => {
+    const asked: string[] = [];
+    const server = new ControlServer({
+      port: 0, token: TOKEN, handlers: { state: () => ({}), command: () => [] },
+      portraits: async (id, size) => {
+        asked.push(`${id}/${size}`);
+        if (id === 13) throw new Error('the API broke');
+        return id === 7 ? { type: 'image/webp', body: Buffer.from(`RIFF${size}WEBP`) } : null;
+      },
+    });
+    servers.push(server);
+    await server.start();
+    const icon = await call(server.port, { path: '/hero/7/icon', auth: null });
+    expect(icon.status).toBe(200);
+    expect(icon.body).toBe('RIFFiconWEBP');
+    expect(icon.headers['content-type']).toBe('image/webp');
+    expect(icon.headers['cache-control']).toBe('private, max-age=86400');
+    expect(icon.headers['content-security-policy']).toBe("default-src 'none'");
+    expect(icon.headers['x-content-type-options']).toBe('nosniff');
+    expect((await call(server.port, { path: '/hero/7/card', auth: null })).body).toBe('RIFFcardWEBP');
+    expect((await call(server.port, { path: '/hero/8/icon', auth: null })).status).toBe(404);
+    expect((await call(server.port, { path: '/hero/13/icon', auth: null })).status).toBe(502);
+    // Only that shape, and only GET: anything else is the API's, which wants the token.
+    expect((await call(server.port, { path: '/hero/7/big', auth: null })).status).toBe(401);
+    expect((await call(server.port, { path: '/hero/x/icon', auth: null })).status).toBe(401);
+    expect((await call(server.port, { path: '/hero/123456/icon', auth: null })).status).toBe(401);
+    expect((await call(server.port, { path: '/hero/7/icon', method: 'POST', auth: null })).status).toBe(401);
+    expect((await call(server.port, { path: '/hero/7/icon', auth: null, headers: { host: `evil.example:${server.port}` } })).status).toBe(403);
+    expect(asked).toEqual(['7/icon', '7/card', '8/icon', '13/icon']);
+    // Without a portrait source there are none.
+    const bare = await serve();
+    expect((await call(bare.port, { path: '/hero/7/icon', auth: null })).status).toBe(404);
   });
 
   it("drives a dry run like the terminal: take, pause and quit, with the terminal's limits", async () => {

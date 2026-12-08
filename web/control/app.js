@@ -36,6 +36,15 @@ function takeToken() {
   return sessionStorage.getItem(TOKEN_KEY);
 }
 
+// A new run's address pasted into this tab changes only the part after `#`, which doesn't reload the page: take it here.
+addEventListener('hashchange', () => {
+  const t = takeToken();
+  if (!t || t === token) return;
+  token = t;
+  if ($('token-dialog').open) $('token-dialog').close();
+  connect();
+});
+
 function askToken() {
   const d = $('token-dialog');
   if (!d.open) d.showModal();
@@ -118,22 +127,52 @@ const secs = (s) => (s === null || s === undefined ? '–' : `${s < 10 ? s.toFix
 const souls = (n) => (n === null || n === undefined ? '–' : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(Math.round(n)));
 const human = (why) => (why ? WHY[why] ?? why.replace(/[-_]/g, ' ') : '');
 const initials = (name) => (name ?? '?').split(/[\s&'-]+/).filter(Boolean).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
-/** A steady muted hue per hero, so their monograms tell apart at a glance. */
+/** A steady muted hue per hero, behind their portrait or their letters. */
 const hueOf = (name) => [...(name ?? '')].reduce((a, c) => a + c.charCodeAt(0) * 7, 0) % 360;
 
-function setMono(node, r, dead = false) {
-  if (!r) { node.textContent = ''; node.classList.remove('dead'); delete node.dataset.team; return; }
-  node.textContent = initials(r.hero);
+// ---------- Hero portraits ----------
+// The spectator serves them (`/hero/<id>/icon|card`), fetched from deadlock-api: the repository holds none. Until one
+// loads, or when there is none (offline), the hero's letters show instead.
+
+const PORTRAIT_RETRY_MS = 60_000;
+const loaded = new Set(); // portraits shown once: the browser has them, so they show at once
+const missing = new Map(); // portrait address → when it failed
+
+function portrait(heroId, size, onLoad) {
+  if (heroId === null || heroId === undefined) return null;
+  const src = `/hero/${heroId}/${size}`;
+  const failed = missing.get(src);
+  if (failed !== undefined && Date.now() - failed < PORTRAIT_RETRY_MS) return null;
+  const img = new Image();
+  img.alt = ''; img.decoding = 'async'; img.draggable = false;
+  img.addEventListener('load', () => { loaded.add(src); missing.delete(src); onLoad(); }, { once: true });
+  img.addEventListener('error', () => { loaded.delete(src); missing.set(src, Date.now()); img.remove(); }, { once: true });
+  img.src = src;
+  if (loaded.has(src)) onLoad();
+  return img;
+}
+
+/** A hero's badge: their portrait (`icon`, or the taller `card`), with their letters until it loads. */
+function setMono(node, r, dead = false, size = 'icon') {
+  if (!r) { node.replaceChildren(); node.classList.remove('dead', 'pic'); delete node.dataset.team; delete node.dataset.key; return; }
   node.style.setProperty('--hue', String(hueOf(r.hero)));
   node.dataset.team = String(r.team);
   node.classList.toggle('dead', dead);
+  node.title = r.hero;
+  const key = `${r.heroId ?? r.hero}/${size}`;
+  if (node.dataset.key === key) return; // the same hero: keep the portrait already there
+  node.dataset.key = key;
+  node.classList.remove('pic');
+  const img = portrait(r.heroId, size, () => { if (node.dataset.key === key) node.classList.add('pic'); });
+  img?.addEventListener('error', () => { if (node.dataset.key === key) node.classList.remove('pic'); }, { once: true });
+  node.replaceChildren(el('span', 'ini', initials(r.hero)), ...(img ? [img] : []));
 }
 
 /**
  * Keeps a list's items in place between updates (keyed), so a button under the pointer or keyboard focus survives the
  * once-a-second state. `make` builds an item: { el, update(data) }.
  */
-const keyed = new Map();
+const keyed = new WeakMap(); // a list's items, gone with the list (a fight's sides)
 function sync(list, items, keyOf, make) {
   let cache = keyed.get(list);
   if (!cache) keyed.set(list, (cache = new Map()));
@@ -205,7 +244,7 @@ function renderProgram(s) {
   $('tally-time').textContent = air ? clock((s.at - air.at) / 1000) : '';
 
   const dead = !!air && s.picture.dead.includes(air.controller);
-  setMono($('air-mono'), r, dead);
+  setMono($('air-mono'), r, dead, 'card');
   const name = $('air-name');
   if (r) {
     name.textContent = r.name ?? r.hero; name.dataset.team = String(r.team);
@@ -330,11 +369,19 @@ function renderScore(s) {
     const hs = rows.map((r) => [r, s.heroes.find((h) => h.controller === r.controller) ?? null]);
     total[team] = hs.reduce((a, [, h]) => a + (h?.netWorth ?? 0), 0);
     $(`souls-${team}`).textContent = hs.some(([, h]) => h?.netWorth !== null && h?.netWorth !== undefined) ? souls(total[team]) : '–';
-    $(`pips-${team}`).replaceChildren(...hs.map(([r, h]) => {
-      const d = deathOf(s, r, h);
-      const pip = el('span', `pip${d ? ` ${d.kind}` : ''}`); pip.title = `${r.name ?? r.hero}${d ? `: ${d.text.toLowerCase()}` : ''}`;
-      return pip;
-    }));
+    // A portrait per hero: drained and slashed when dead, ringed red when about to die on screen.
+    sync($(`pips-${team}`), hs.map(([r, h]) => ({ s, r, h })), (x) => x.r.controller, () => {
+      const pip = el('span', 'mono mono-pip');
+      return {
+        el: pip,
+        update({ s, r, h }) {
+          const d = deathOf(s, r, h);
+          setMono(pip, r, d?.kind === 'dead');
+          pip.classList.toggle('dying', d?.kind === 'dying');
+          pip.title = `${r.name ?? r.hero} · ${r.hero}${d ? `: ${d.text.toLowerCase()}` : ''}`;
+        },
+      };
+    });
   }
   const sum = total[2] + total[3];
   $('tug-2').style.flexGrow = String(sum ? total[2] / sum : 1);
@@ -395,13 +442,21 @@ function makeFight() {
       t.push(el('span', 'tag dim', f.ongoing ? `${secs(f.runsFor)}+` : secs(f.runsFor)));
       tags.replaceChildren(...t);
       for (const [node, team] of [[left, 2], [right, 3]]) {
-        node.replaceChildren(...(f.sides[team] ?? []).map((c) => {
-          const r = rowOf(s, c); const chip = el('span', `who-chip${c === f.focus ? ' focus' : ''}`); chip.dataset.team = String(team);
-          const m = el('span', 'mono mono-xs'); setMono(m, r, s.picture.dead.includes(c));
-          chip.append(m, el('span', '', nameOf(s, c)));
-          if (c === f.focus) chip.title = 'The hero Follow and Show now cut to';
-          return chip;
-        }));
+        // Kept in place (keyed), so the portraits don't reload every second.
+        sync(node, (f.sides[team] ?? []).map((c) => ({ s, f, c })), (x) => x.c, () => {
+          const chip = el('span', 'who-chip'); chip.dataset.team = String(team);
+          const m = el('span', 'mono mono-xs'); const label = el('span');
+          chip.append(m, label);
+          return {
+            el: chip,
+            update({ s, f, c }) {
+              setMono(m, rowOf(s, c), s.picture.dead.includes(c));
+              label.textContent = nameOf(s, c);
+              chip.classList.toggle('focus', c === f.focus);
+              chip.title = c === f.focus ? 'The hero Follow and Show now cut to' : '';
+            },
+          };
+        });
       }
       follow.lastChild.textContent = cued ? (s.cue.taken === null ? 'Following · waiting' : 'Following') : 'Follow';
       follow.dataset.cmd = cued ? ':cue off' : `:cue ${f.id}`;
@@ -421,14 +476,38 @@ function renderFights(s) {
   sync($('fights'), s.upcoming.map((f) => ({ s, f })), (x) => x.f.id, makeFight);
 }
 
+/**
+ * A log line with a portrait before each hero it names the way the spectator names one, `name (Hero, Team, slot N)`
+ * (replay.ts), so a bare name can't match an ordinary word. The text stays as it was.
+ */
+function withPortraits(text) {
+  const hits = [];
+  for (const r of state?.roster ?? []) {
+    const needle = `${r.name ?? `controller ${r.controller}`} (${r.hero}`;
+    for (let i = text.indexOf(needle); i >= 0; i = text.indexOf(needle, i + needle.length)) hits.push({ i, end: i + needle.length, r });
+  }
+  if (!hits.length) return [text];
+  hits.sort((a, b) => a.i - b.i || b.end - a.end);
+  const out = []; let at = 0; let end = 0;
+  for (const h of hits) {
+    if (h.i < end) continue; // inside a longer name already marked
+    if (h.i > at) out.push(text.slice(at, h.i));
+    const m = el('span', 'mono mono-log'); m.setAttribute('aria-hidden', 'true'); setMono(m, h.r);
+    out.push(m);
+    at = h.i; end = h.end;
+  }
+  out.push(text.slice(at));
+  return out;
+}
+
 function addLog(line, kind) {
   const list = $('log');
   const atBottom = list.scrollTop + list.clientHeight >= list.scrollHeight - 8;
   for (const part of String(line).split('\n')) {
     const li = el('li', kind ?? '');
     const m = /^(\d{1,2}:\d{2}:\d{2})\s+(.*)$/s.exec(part);
-    if (m) { li.append(el('span', 't', m[1]), m[2]); if (!kind && /\bCUE\b|\bcue\b/.test(m[2])) li.classList.add('cue'); }
-    else li.textContent = part;
+    if (m) { li.append(el('span', 't', m[1]), ...withPortraits(m[2])); if (!kind && /\bCUE\b|\bcue\b/.test(m[2])) li.classList.add('cue'); }
+    else li.append(...withPortraits(part));
     list.append(li);
   }
   while (list.children.length > MAX_LOG) list.firstChild.remove();

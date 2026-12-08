@@ -891,6 +891,15 @@ commands above, so a screen can do what the terminal does and nothing the agent 
   the run prints. Send the token as a header: read it with `fetch`, not `EventSource`, which can't send one. At most 8 at once.
 - `GET /`, `/app.js`, `/style.css`: the control room page (below), without the token. It holds no data. Nothing else in its
   folder is served.
+- `GET /hero/<hero id>/icon` and `/hero/<hero id>/card`: a hero's portrait for the page, also without the token. An
+  `<img>` can't send one, and a portrait is the same public art for everyone. `portraits.ts` fetches it from
+  deadlock-api (`GET /v1/assets/heroes`, then the image) the first time a screen asks, and keeps it in memory for the run.
+  - `icon` is `icon_image_small`, a 128×128 face; `card` is `icon_hero_card`, the 280×380 card portrait. WebP when
+    offered.
+  - Only raster images (WebP, PNG, JPEG) over https, at most 1 MB: an SVG from this server's address could run script.
+  - Nothing is fetched until a screen asks. A failure is kept for a minute, then tried again; until then the answer is
+    404 and the page shows the hero's letters.
+  - No artwork is stored in the repository or on disk.
 
 ```powershell
 $h = @{ Authorization = 'Bearer <token>' }
@@ -920,13 +929,19 @@ files and talk only to this server, and every name on it goes in as text.
   (`:cue <fight>`) takes the fight's hero worth showing most (the planner's values where it starts) `plan.leadInSec`
   (3.5 s) before it reaches the picture, and hands back to the director `plan.aftermathSec` (2 s) after the picture last
   held it. A take, a release, the lock, unlock or pause end a cue, as does `:cue off`. **Show … now** takes that hero at once.
-- **Log**: the run's lines, and a box for any command above except raw console commands (`!`).
+- **Log**: the run's lines, and a box for any command above except raw console commands (`!`). The hero's face goes
+  before each player a line names the way the spectator names one, `name (Hero, Team, slot N)`: on-air lines and
+  `:status`, for example. The text stays as it was. A bare name gets no face, since it could match an ordinary word.
+- **Portraits**: hero portraits from `/hero/…` appear on the hero on air (the tall card), the hero the director wants, the
+  hero lists, the scorebug, the fight cards and the log. The hero's letters show until a portrait loads, and stay when
+  there is none (offline, or deadlock-api is down).
 
 It shows the picture's future: a staff screen, off stream and away from the players.
 
 Checked in a browser on a dry run of a recorded match played at game speed, with the picture 20 s behind telemetry: a cue
 took its hero 3.5 s before the fight reached the picture and handed back after it, and takes, the lock, pause, Director,
-the command box, the token prompt and the disconnected state worked. Not yet with a live client. Limits: a cue shows one
+the command box, the token prompt and the disconnected state worked. The portraits were checked the same way, with
+deadlock-api's real images, at 1600×900, 1280×800 and phone size. Not yet with a live client. Limits: a cue shows one
 hero, so the director doesn't choose shots within the fight while it runs; the hero stats are telemetry, ahead of the
 picture; in follow mode the server starts again with each match, on the same port and token, and the page reconnects by
 itself.
