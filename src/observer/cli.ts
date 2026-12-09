@@ -13,7 +13,7 @@ import { isBroadcastHost, lookupBroadcastUrl, runRecord } from './record.js';
 import { aheadNote, startRelayProxy } from './relayproxy.js';
 import { formatReplay, replayRecording } from './replay.js';
 import { runSpectate } from './spectate.js';
-import { aheadContainer, LIVE_EVENTS_IMAGE, proxyAddress, runStart, systemDeps, systemSteamReader } from './start.js';
+import { aheadContainer, appDeps, appLine, LIVE_EVENTS_IMAGE, proxyAddress, runStart, systemDeps, systemSteamReader } from './start.js';
 import { findDeadlock, pcAccounts } from './steam.js';
 
 /**
@@ -31,11 +31,13 @@ import { findDeadlock, pcAccounts } from './steam.js';
  */
 const HELP = `Smart Observer tools. See docs/OBSERVER_TEST_KIT.md (Phase 0) and docs/OBSERVER.md (director).
 
-  start   [--settings <file>]
+  start   [--settings <file>] [--live-events-exe <file>] [--app]
       The easy way: checks live-events (starts its Docker container if needed) and Deadlock's
       console (offers to start Deadlock through Steam with it), asks for the match, then runs
       spectate. Settings are kept in observer-settings.json at the repo root. observer.cmd at the
-      repo root runs this on a double-click.
+      repo root runs this on a double-click. --live-events-exe starts that live-events program
+      on this PC instead of a container (the desktop app's Windows build). --app is for the
+      desktop app: questions and the control room's address go out as "@app" JSON lines.
 
   record  --match <id> | --broadcast-url <url>
           [--live-events <url>] [--api <url>] [--out <dir>] [--label <name>]
@@ -264,12 +266,16 @@ async function spectate(args: string[]) {
 }
 
 async function start(args: string[]) {
-  const { values } = parseArgs({ args, options: { settings: { type: 'string' } } });
+  const { values } = parseArgs({ args, options: { settings: { type: 'string' }, 'live-events-exe': { type: 'string' }, app: { type: 'boolean' } } });
   const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+  const app = !!values.app;
   const code = await runStart({
     settingsPath: values.settings ? userPath(values.settings) : resolve(repoRoot, 'observer-settings.json'),
-    deps: systemDeps(), spectate: runSpectate, signal: stopSignal(),
+    deps: app ? appDeps() : systemDeps(), spectate: runSpectate, signal: stopSignal(),
     apiUrl: env('DEADLOCK_API_URL') ?? 'https://api.deadlock-api.com', apiKey: env('DEADLOCK_API_KEY'),
+    liveEventsExe: values['live-events-exe'] ? userPath(values['live-events-exe']) : null,
+    onControlRoom: app ? (url) => { process.stdout.write(`${appLine({ t: 'control', url })}\n`); } : undefined,
+    onRunSummary: app ? (s) => { process.stdout.write(`${appLine({ t: 'status', ...s })}\n`); } : undefined,
   });
   process.exit(code);
 }
@@ -387,8 +393,9 @@ It downloads nothing while this isn't running. Ctrl+C stops.
 }
 
 async function main() {
-  loadDotEnv();
   const [cmd, ...rest] = process.argv.slice(2);
+  // The desktop app passes the environment itself (its API key); a .env near its folder isn't read.
+  if (!rest.includes('--app')) loadDotEnv();
   switch (cmd) {
     case 'record': return record(rest);
     case 'probe': return probe(rest);

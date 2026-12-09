@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main",
+  "description": "The launcher window (the app's own page) may listen for the observer's output. The control room window loads the spectator's page from 127.0.0.1 and gets no access to the app.",
+  "windows": ["main"],
+  "permissions": ["core:event:default"]
+}

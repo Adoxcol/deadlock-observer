@@ -1,11 +1,14 @@
 import { execFile, spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
+import { createServer, type AddressInfo } from 'node:net';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { randomBytes } from 'node:crypto';
+import { createInterface as createLineReader } from 'node:readline';
 import { createInterface } from 'node:readline/promises';
 import type { Picture } from './agent.js';
 import type { Targeting } from './camera.js';
+import { controlRoomUrl } from './control.js';
 import { ClientTracker, consoleTrouble, describeSituation, LogTail, situation, type ClientState } from './gamelog.js';
 import { RESTORE_CFG } from './framing.js';
 import { cfgDir, CUT_CFG, CUT_KEY, foreignFiles, installKeybinds, KEYBINDS_CFG, keybindsReady, keybindsStatus, UNBINDS_CFG } from './keybinds.js';
@@ -13,7 +16,7 @@ import { NetconLink } from './netcon.js';
 import { DEFAULT_PROFILE, loadProfile } from './profiles.js';
 import { isBroadcastHost } from './record.js';
 import { aheadNote, startRelayProxy, type RelayProxy } from './relayproxy.js';
-import type { SpectateOptions, SpectateResult } from './spectate.js';
+import type { RunSummary, SpectateOptions, SpectateResult } from './spectate.js';
 import { consoleLogPath, findDeadlock, pcAccounts, type PcAccounts, type SteamReader } from './steam.js';
 
 /**
@@ -23,6 +26,10 @@ import { consoleLogPath, findDeadlock, pcAccounts, type PcAccounts, type SteamRe
  * game's own log, `-condebug`), or for a typed match ID. Settings live in one JSON file. `observer.cmd` at the repo root
  * runs it on a double-click. With download-ahead on (the default) telemetry comes from a live-events container of its own
  * that downloads through a proxy in this process (relayproxy.ts), which fetches the broadcast a few fragments ahead.
+ *
+ * The desktop app (app/) runs it as `start --app --live-events-exe <file>`: live-events is then a program shipped with
+ * the app (a Windows build of deadlock-api's live-events), started here instead of a container, and the questions go to
+ * the app's window as messages (`appDeps`).
  */
 export const DEADLOCK_STEAM_APP_ID = 1422450;
 /**
@@ -39,7 +46,10 @@ export interface ObserverSettings {
    * live-events downloads one at a time, which was too slow from a PC far from Valve's relay (November 2026).
    */
   downloadAhead: number;
-  /** The live-events that downloads through the proxy: a container of its own, so the one at liveEventsUrl stays as it is. */
+  /**
+   * The live-events that downloads through the proxy: a container of its own (or, in the desktop app, the bundled program),
+   * so the one at liveEventsUrl stays as it is.
+   */
   aheadLiveEventsUrl: string;
   /** The proxy's port on 127.0.0.1. */
   proxyPort: number;
@@ -158,10 +168,18 @@ const INSECURE_NOTE = '  "-insecure" turns VAC off until Deadlock restarts: it s
 
 export type ConsoleProbe = 'verified' | 'silent' | 'closed';
 export interface ExecResult { code: number | null; stdout: string; missing: boolean }
+/** A program left running in the background (the bundled live-events). */
+export interface Background {
+  /** How it ended: "exit code 1", or why it couldn't start. */
+  exited: Promise<string>;
+  stop(): void;
+}
 
 /** Everything the launcher does to the outside world, so tests can replace it. */
 export interface StartDeps {
   ask(question: string): Promise<string>;
+  /** Shows the choices and returns the index picked. Without it they're listed in the log and asked for by number. */
+  choose?(options: string[], def: number): Promise<number>;
   /** Ends the questions before the spectator takes over the keyboard. */
   endQuestions(): void;
   log(line: string): void;
@@ -180,6 +198,10 @@ export interface StartDeps {
   gameRunning(): Promise<boolean | null>;
   /** Starts the download-ahead proxy on 127.0.0.1. */
   relayProxy(o: { port: number; ahead: number }): Promise<RelayProxy>;
+  /** Starts a program in the background with these variables added to the environment, its output going to `logPath`. */
+  background?(file: string, env: Record<string, string>, logPath: string): Background;
+  /** A port on 127.0.0.1 that nothing listens on now. */
+  freePort?(): Promise<number>;
   platform: NodeJS.Platform;
   home?: string;
 }
@@ -197,6 +219,7 @@ export class GameWatch {
 }
 
 async function choose(d: StartDeps, options: string[], def: number): Promise<number> {
+  if (d.choose) return d.choose(options, def);
   options.forEach((o, i) => d.log(`  ${i + 1}  ${o}`));
   for (;;) {
     const a = (await d.ask(`Choose 1-${options.length} [${def + 1}]: `)).trim();
@@ -293,10 +316,70 @@ export async function ensureAheadLiveEvents(url: string, proxyPort: number, d: S
   return false;
 }
 
-export interface Feed { url: string; proxy: RelayProxy | null }
+export interface Feed {
+  url: string;
+  proxy: RelayProxy | null;
+  /** The bundled live-events this start began (the desktop app), stopped with it. */
+  liveEvents?: Background | null;
+}
 
-/** Where the spectator reads telemetry: live-events with download-ahead when it's on and works, otherwise the plain one. */
-export async function ensureFeed(s: ObserverSettings, d: StartDeps): Promise<Feed | null> {
+/**
+ * Starts the bundled live-events program (`exe`, the desktop app's Windows build of deadlock-api's live-events) on this PC
+ * to answer at `url`, downloading through the download-ahead proxy on `proxyPort` when given. It listens on 127.0.0.1
+ * only, and writes its log to `logPath`. Returns it once it answers.
+ */
+export async function startLiveEventsExe(exe: string, url: string, proxyPort: number | null, logPath: string, d: StartDeps, waitSec = 30): Promise<Background | null> {
+  const u = new URL(url);
+  const setting = proxyPort === null ? 'liveEventsUrl' : 'aheadLiveEventsUrl';
+  if (!LOCAL.has(u.hostname)) { d.log(`  "${setting}" (${url}) isn't on this PC, so the bundled live-events can't answer there.`); return null; }
+  if (!d.background) { d.log('  This launcher can\'t start programs in the background.'); return null; }
+  if (await d.httpUp(url)) { d.log(`  Something else answers at ${url}. Set "${setting}" in the settings file to a free port on this PC.`); return null; }
+  const port = u.port || (u.protocol === 'https:' ? '443' : '80');
+  // RUST_LOG: its default logs each broadcast packet.
+  const env: Record<string, string> = { HOST: '127.0.0.1', PORT: port, RUST_LOG: 'info' };
+  if (proxyPort !== null) env.HTTP_PROXY = env.http_proxy = `http://127.0.0.1:${proxyPort}`;
+  d.log(`  Starting live-events on ${url}${proxyPort === null ? '' : ', downloading through the proxy'}…`);
+  let le: Background;
+  try { le = d.background(exe, env, logPath); } catch (e) { d.log(`  live-events didn't start: ${(e as Error).message}`); return null; }
+  let ended: string | null = null;
+  void le.exited.then((how) => { ended = how; });
+  for (let i = 0; i < waitSec; i++) {
+    if (await d.httpUp(url)) { d.log(`  live-events answers at ${url}.`); return le; }
+    if (ended !== null) { d.log(`  live-events stopped before it answered (${ended}). Its log: ${logPath}`); return null; }
+    await d.sleep(1000);
+  }
+  le.stop();
+  d.log(`  live-events started, but nothing answers at ${url} after ${waitSec} s. Its log: ${logPath}`);
+  return null;
+}
+
+/** `ensureFeed` with the bundled live-events: the same choices, with the program in place of the containers. */
+async function bundledFeed(s: ObserverSettings, d: StartDeps, exe: string, logPath: string): Promise<Feed | null> {
+  if (s.downloadAhead > 0) {
+    d.log(`  Download-ahead: a proxy on this PC fetches the broadcast ${s.downloadAhead} fragments ahead of live-events ("downloadAhead" in the settings file, 0 turns it off).`);
+    let proxy: RelayProxy | null = null;
+    try { proxy = await d.relayProxy({ port: s.proxyPort, ahead: s.downloadAhead }); } catch (e) {
+      d.log(`  The proxy couldn't listen on 127.0.0.1:${s.proxyPort} (${(e as Error).message}). Is another observer running? Otherwise set "proxyPort" in the settings file.`);
+    }
+    if (proxy) {
+      const le = await startLiveEventsExe(exe, s.aheadLiveEventsUrl, s.proxyPort, logPath, d);
+      if (le) return { url: s.aheadLiveEventsUrl, proxy, liveEvents: le };
+      await proxy.close();
+    }
+    d.log('  Going on without download-ahead: live-events downloads one fragment at a time, so telemetry may trail the picture.');
+  }
+  // A live-events already answering here (one run by hand, or a container) is used as it is.
+  if (await d.httpUp(s.liveEventsUrl)) { d.log(`  live-events answers at ${s.liveEventsUrl}.`); return { url: s.liveEventsUrl, proxy: null }; }
+  const le = await startLiveEventsExe(exe, s.liveEventsUrl, null, logPath, d);
+  return le ? { url: s.liveEventsUrl, proxy: null, liveEvents: le } : null;
+}
+
+/**
+ * Where the spectator reads telemetry: live-events with download-ahead when it's on and works, otherwise the plain one.
+ * With `exe` (the desktop app), live-events is that program, its log at `logPath`; otherwise it runs in Docker.
+ */
+export async function ensureFeed(s: ObserverSettings, d: StartDeps, exe: string | null = null, logPath = 'live-events.log'): Promise<Feed | null> {
+  if (exe) return bundledFeed(s, d, exe, logPath);
   let up: Promise<boolean> | null = null;
   const docker = () => (up ??= ensureDocker(d));
   if (s.downloadAhead > 0) {
@@ -419,7 +502,19 @@ export interface StartOptions {
   apiUrl: string;
   apiKey?: string;
   signal?: AbortSignal;
+  /** The bundled live-events program (the desktop app), started on this PC instead of a Docker container. */
+  liveEventsExe?: string | null;
+  /**
+   * The control room's address (with its token), each time a run starts its control API: the desktop app opens it. With
+   * this set, the control API is on even when "controlPort" is null, on a free port kept for the whole start.
+   */
+  onControlRoom?: (url: string) => void;
+  /** The running spectator in brief, once a second (the desktop app's launcher shows it). */
+  onRunSummary?: (s: AppStatus) => void;
 }
+
+/** A run's summary with the download-ahead's last minute (fragments live-events asked for, and of those ahead); null: off. */
+export type AppStatus = RunSummary & { download: { asked: number; ahead: number } | null };
 
 /** The launcher. Returns the exit code. */
 export async function runStart(o: StartOptions): Promise<number> {
@@ -432,9 +527,10 @@ export async function runStart(o: StartOptions): Promise<number> {
   else d.log(`Settings: ${o.settingsPath}`);
 
   d.log('\n1/3  live-events (reads the match broadcast)');
-  const feed = await ensureFeed(s, d);
+  const logPath = join(resolve(dirname(o.settingsPath), s.outDir), 'live-events.log');
+  const feed = await ensureFeed(s, d, o.liveEventsExe ?? null, logPath);
   if (!feed) { d.endQuestions(); return 1; }
-  try { return await launch(o, s, feed); } finally { await feed.proxy?.close(); }
+  try { return await launch(o, s, feed); } finally { await feed.proxy?.close(); feed.liveEvents?.stop(); }
 }
 
 /** The rest of the launcher, once live-events answers at `feed.url`. */
@@ -489,8 +585,11 @@ async function launch(o: StartOptions, s: ObserverSettings, feed: Feed): Promise
   saveSettings(o.settingsPath, s);
   d.endQuestions();
 
-  // One control API token for this start, kept across the matches it follows (each run's server takes it again).
+  // One control API token for this start, kept across the matches it follows (each run's server takes it again). The
+  // desktop app always gets a control room; its port, picked once, is kept too, so the open room reconnects by itself.
   const controlToken = randomBytes(24).toString('base64url');
+  const controlPort = s.controlPort ?? (o.onControlRoom && d.freePort ? await d.freePort() : null);
+  const onControl = o.onControlRoom ? (url: string, token: string) => o.onControlRoom!(controlRoomUrl(url, token)) : undefined;
   const options = (match: { matchId?: string; broadcastUrl?: string }, playcast: boolean, picture: Picture, signal: AbortSignal | undefined): SpectateOptions => ({
     stream: {
       matchId: match.matchId, broadcastUrl: match.broadcastUrl, liveEventsUrl: feed.url, apiUrl: o.apiUrl, apiKey: o.apiKey,
@@ -502,9 +601,10 @@ async function launch(o: StartOptions, s: ObserverSettings, feed: Feed): Promise
     leadSec: s.leadSec, anticipationSec: s.anticipationSec, plan: s.plan,
     framing: s.framing, overview: s.overview, cleanFeed: s.cleanFeed,
     restoreCfg: s.cleanFeed && deadlockDir ? join(cfgDir(deadlockDir), RESTORE_CFG) : null,
-    controlPort: s.controlPort, controlToken,
+    controlPort, controlToken, onControl,
     playcast, picture, tvDebug: true, signal, thisPc, cutCfg,
     feedNote: proxy ? (long: boolean) => aheadNote(proxy.stats(), long) : undefined,
+    onSummary: o.onRunSummary ? (r: RunSummary) => o.onRunSummary!({ ...r, download: proxy ? { ...proxy.stats().recent } : null }) : undefined,
     onTargeting: (t: Targeting) => {
       // A correction typed during the run (:offset, :target) is kept for next time.
       s.target = t.by; if (t.by !== 'name') s.slotOffset = t.offset;
@@ -642,17 +742,77 @@ export function systemSteamReader(): SteamReader {
   };
 }
 
-/** The real outside world. */
+/** The real outside world, asking on the terminal. */
 export function systemDeps(): StartDeps {
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   rl.on('SIGINT', () => { rl.close(); console.log('\nStopped.'); process.exit(130); });
+  return {
+    ...systemWorld(),
+    ask: (q) => rl.question(q),
+    endQuestions: () => rl.close(),
+    log: (line) => console.log(line),
+  };
+}
+
+/** The desktop app reads the observer's output: a line starting with this is a JSON message for it, every other line is the log. */
+export const APP_PREFIX = '@app ';
+export type AppMessage =
+  /** A question: the app shows `q` and sends back one line. */
+  | { t: 'ask'; q: string }
+  /** Choices: the app sends back the number picked (1 for the first), or an empty line for `def` (0-based). */
+  | { t: 'choose'; options: string[]; def: number }
+  /** No more questions: lines sent now go to the spectator as commands (`:status`, `:quit`, …). */
+  | { t: 'questions-done' }
+  /** The control room is up at `url` (the token is after `#`). */
+  | { t: 'control'; url: string }
+  /** The running spectator in brief, once a second. */
+  | ({ t: 'status' } & AppStatus)
+  /** For the app to open: only Steam's link that starts Deadlock, which the app takes (and nothing else). */
+  | { t: 'open'; url: string };
+export const appLine = (m: AppMessage) => `${APP_PREFIX}${JSON.stringify(m)}`;
+
+/**
+ * The launcher's outside world in the desktop app: as on the terminal, but the questions go to the app as messages and
+ * their answers come back one line each on `input`. Lines sent while nothing is asked are dropped. Steam is started by the
+ * app: it keeps every process of a run in one Windows job, which ends with the run, and Steam (with Deadlock) must not.
+ */
+export function appDeps(io: { input: NodeJS.ReadableStream; write: (line: string) => void } = { input: process.stdin, write: (line) => { process.stdout.write(`${line}\n`); } }): StartDeps {
+  const rl = createLineReader({ input: io.input, terminal: false });
+  let waiting: { resolve: (line: string) => void; reject: (e: Error) => void } | null = null;
+  let closed = false;
+  rl.on('line', (line) => { const w = waiting; waiting = null; w?.resolve(line); });
+  rl.on('close', () => {
+    closed = true;
+    const w = waiting; waiting = null;
+    w?.reject(new Error('the app closed the observer\'s input before it answered'));
+  });
+  const answer = () => (closed
+    ? Promise.reject(new Error('the app closed the observer\'s input before it answered'))
+    : new Promise<string>((resolve, reject) => { waiting = { resolve, reject }; }));
+  return {
+    ...systemWorld(),
+    ask: (q) => { io.write(appLine({ t: 'ask', q: q.trim() })); return answer(); },
+    choose: async (options, def) => {
+      for (;;) {
+        io.write(appLine({ t: 'choose', options, def }));
+        const a = (await answer()).trim();
+        if (!a) return def;
+        const n = Number(a);
+        if (Number.isInteger(n) && n >= 1 && n <= options.length) return n - 1;
+      }
+    },
+    endQuestions: () => { rl.close(); io.write(appLine({ t: 'questions-done' })); },
+    log: (line) => io.write(line),
+    openUrl: (url) => io.write(appLine({ t: 'open', url })),
+  };
+}
+
+/** The real outside world, apart from asking and printing. */
+function systemWorld(): Omit<StartDeps, 'ask' | 'endQuestions' | 'log'> {
   const detached = (file: string, args: string[]) => {
     try { const c = spawn(file, args, { detached: true, stdio: 'ignore', windowsHide: true }); c.on('error', () => {}); c.unref(); return true; } catch { return false; }
   };
   return {
-    ask: (q) => rl.question(q),
-    endQuestions: () => rl.close(),
-    log: (line) => console.log(line),
     httpUp: async (url) => { try { await fetch(url, { signal: AbortSignal.timeout(2000) }); return true; } catch { return false; } },
     exec: (cmd, args, opt = {}) => {
       const r = spawnSync(cmd, args, { encoding: 'utf8', stdio: opt.show ? ['ignore', 'inherit', 'inherit'] : 'pipe', windowsHide: true });
@@ -670,6 +830,25 @@ export function systemDeps(): StartDeps {
     readText: (path) => { try { return readFileSync(path, 'utf8'); } catch { return null; } },
     writeText: (path, text) => writeFileSync(path, text),
     relayProxy: (r) => startRelayProxy(r),
+    background: (file, env, logPath) => {
+      mkdirSync(dirname(logPath), { recursive: true });
+      const out = openSync(logPath, 'w');
+      let c: ReturnType<typeof spawn>;
+      try { c = spawn(file, [], { env: { ...process.env, ...env }, stdio: ['ignore', out, out], windowsHide: true }); } finally { closeSync(out); }
+      const stop = () => { if (c.exitCode === null && c.signalCode === null) c.kill(); };
+      // Also when this process ends without stopping it.
+      process.once('exit', stop);
+      const exited = new Promise<string>((resolveExit) => {
+        c.once('error', (e) => resolveExit(`couldn't start: ${e.message}`));
+        c.once('exit', (code, sig) => resolveExit(sig ? `ended by ${sig}` : `exit code ${code}`));
+      }).finally(() => process.off('exit', stop));
+      return { exited, stop };
+    },
+    freePort: () => new Promise((resolvePort, reject) => {
+      const s = createServer();
+      s.once('error', reject);
+      s.listen(0, '127.0.0.1', () => { const { port } = s.address() as AddressInfo; s.close(() => resolvePort(port)); });
+    }),
     gameRunning: () => new Promise((resolveRunning) => {
       if (process.platform !== 'win32') { resolveRunning(null); return; }
       execFile('tasklist', ['/FI', 'IMAGENAME eq deadlock.exe', '/NH', '/FO', 'CSV'], { encoding: 'utf8', windowsHide: true, timeout: 10_000 },

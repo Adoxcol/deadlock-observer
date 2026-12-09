@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Deadlock Observer</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body data-phase="idle">
+  <!-- Icons: stroked 24×24 outlines, drawn for this app. -->
+  <svg class="sprite" aria-hidden="true">
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0M9 9l6 6M15 9l-6 6"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3.5 22 20.5H2zM12 10v4.5M12 17.5h.01"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15l12-7.5z"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><path d="M6 6h12v12H6z"/></symbol>
+    <symbol id="i-hold" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0M10 9v6M14 9v6"/></symbol>
+    <symbol id="i-camera" viewBox="0 0 24 24"><path d="M3 7h12v10H3zM15 10.5l6-3.5v10l-6-3.5"/></symbol>
+    <symbol id="i-radio" viewBox="0 0 24 24"><path d="M12 12h.01M8.5 8.5a5 5 0 0 0 0 7M15.5 8.5a5 5 0 0 1 0 7M5.6 5.6a9 9 0 0 0 0 12.8M18.4 5.6a9 9 0 0 1 0 12.8"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6zM14 3v4h4"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+    <symbol id="i-key" viewBox="0 0 24 24"><path d="M4 14.5a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0-7 0M10 12l9-9M15.5 6.5 18 9M13 9l2 2"/></symbol>
+    <symbol id="i-monitor" viewBox="0 0 24 24"><path d="M3 4h18v12H3zM8 20h8M12 16v4"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 20 6v6c0 4.8-3.4 8-8 9-4.6-1-8-4.2-8-9V6zM9 12l2 2 4-4"/></symbol>
+    <symbol id="i-game" viewBox="0 0 24 24"><path d="M6.5 8h11a4.5 4.5 0 0 1 4.5 4.5v.5a3.5 3.5 0 0 1-6.3 2.1L14.5 14h-5l-1.2 1.1A3.5 3.5 0 0 1 2 13v-.5A4.5 4.5 0 0 1 6.5 8zM7 10.5v3M5.5 12h3M16 11h.01M18 13h.01"/></symbol>
+    <symbol id="i-keyboard" viewBox="0 0 24 24"><path d="M3 6h18v12H3zM7 10h.01M11 10h.01M15 10h.01M7 14h10"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12zM9 12a3 3 0 1 0 6 0a3 3 0 1 0-6 0"/></symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24"><path d="M4 5h16v14H4zM8 10l3 2.5L8 15M13 15h4"/></symbol>
+    <symbol id="i-users" viewBox="0 0 24 24"><path d="M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21c0-4 3-6 7-6s7 2 7 6M16 3.5a4 4 0 0 1 0 7.5M18 15c2.5.5 4 2.5 4 6"/></symbol>
+    <symbol id="i-user" viewBox="0 0 24 24"><path d="M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c0-4 3.6-6 8-6s8 2 8 6"/></symbol>
+    <symbol id="i-quit" viewBox="0 0 24 24"><path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10"/></symbol>
+    <symbol id="i-next" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+    <symbol id="i-retry" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><path d="M4 11a7 7 0 1 0 14 0a7 7 0 1 0-14 0M16 16l4.5 4.5"/></symbol>
+    <symbol id="i-plug" viewBox="0 0 24 24"><path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4"/></symbol>
+    <symbol id="i-you" viewBox="0 0 24 24"><path d="M5 7l5 5-5 5M12 17h7"/></symbol>
+    <symbol id="i-dot" viewBox="0 0 24 24"><path d="M10 12a2 2 0 1 0 4 0a2 2 0 1 0-4 0"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><path d="M9 9h11v11H9zM5 15H4V4h11v1"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0M12 7v5l3 2"/></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3"/></symbol>
+  </svg>
+
+  <header class="top">
+    <svg class="lens" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="9.5"/><circle cx="16" cy="16" r="4"/><path d="M16 1.5v4M16 26.5v4M1.5 16h4M26.5 16h4"/></svg>
+    <div class="brand"><div class="word">Observer</div><div class="by">Deadlock PUGs</div></div>
+    <div id="state" class="pill" data-state="idle" role="status"><span class="dot"></span><span id="state-text">Ready</span></div>
+    <div class="actions">
+      <button id="room-btn" class="btn primary" type="button" hidden title="The control room, in its own window"><svg><use href="#i-monitor"/></svg>Control room</button>
+      <button id="stop-btn" class="btn danger" type="button" hidden><svg><use href="#i-stop"/></svg>Stop</button>
+      <button id="key-btn" class="btn key-btn" type="button"><svg><use href="#i-key"/></svg>API key <span id="key-state" class="muted">not set</span></button>
+      <button id="folder-btn" class="btn square" type="button" aria-label="Data folder" title="Data folder: settings, recordings and live-events.log"><svg><use href="#i-folder"/></svg></button>
+    </div>
+  </header>
+
+  <nav class="steps" aria-label="Steps">
+    <div class="step" data-step="1" data-state="pending"><span class="num"><span>1</span><svg><use href="#i-check"/></svg></span><div class="sw"><div class="name">live-events</div><div class="sub">Reads the match broadcast</div></div></div>
+    <div class="step" data-step="2" data-state="pending"><span class="num"><span>2</span><svg><use href="#i-check"/></svg></span><div class="sw"><div class="name">Deadlock</div><div class="sub">Console check</div></div></div>
+    <div class="step" data-step="3" data-state="pending"><span class="num"><span>3</span><svg><use href="#i-check"/></svg></span><div class="sw"><div class="name">Match</div><div class="sub">Which one to follow</div></div></div>
+    <div class="step" data-step="4" data-state="pending"><span class="num"><span>4</span><svg><use href="#i-check"/></svg></span><div class="sw"><div class="name">Spectate</div><div class="sub">Camera and control room</div></div></div>
+  </nav>
+
+  <div class="strip">
+    <b id="m-match">Match</b>
+    <span id="m-picture" class="chip" hidden>Broadcast</span>
+    <span id="m-dry" class="chip warn" hidden>Dry run</span>
+    <span id="m-rec" class="chip" hidden><span class="rec"></span>Recording</span>
+    <span id="m-time" class="since">Running for 0:00</span>
+  </div>
+
+  <div class="tiles">
+    <div class="tile" id="t-camera" data-tone="ok"><span class="ico"><svg><use href="#i-play"/></svg></span><div class="tw"><div class="label">Camera</div><div class="value">Starting</div><div class="sub">&nbsp;</div></div></div>
+    <div class="tile" id="t-telemetry" data-tone="feed"><span class="ico"><svg><use href="#i-clock"/></svg></span><div class="tw"><div class="label">Telemetry</div><div class="value">–</div><div class="sub">No broadcast timing yet</div></div></div>
+    <div class="tile" id="t-download" data-tone="feed"><span class="ico"><svg><use href="#i-download"/></svg></span><div class="tw"><div class="label">Download-ahead</div><div class="value">–</div><div class="sub">&nbsp;</div></div></div>
+    <div class="tile" id="t-cuts" data-tone="cam"><span class="ico"><svg><use href="#i-camera"/></svg></span><div class="tw"><div class="label">Cuts</div><div class="value">0</div><div class="sub">None yet</div></div></div>
+  </div>
+
+  <main class="body">
+    <section id="idle" class="card main-card">
+      <div class="eyebrow" id="idle-eyebrow">Ready</div>
+      <h1 id="idle-title">Start spectating</h1>
+      <p class="lede">The observer starts live-events on this PC, checks Deadlock's console, then asks which match to follow.
+        Once it runs, the control room opens in a window of its own.</p>
+      <p id="missing" class="callout bad" hidden></p>
+      <div class="row-line">
+        <button id="start-btn" class="btn primary big" type="button"><svg><use href="#i-play"/></svg>Start</button>
+        <span id="version" class="muted small"></span>
+      </div>
+    </section>
+
+    <section id="busy" class="card main-card" hidden>
+      <div class="eyebrow" id="busy-step">Starting</div>
+      <h1 id="busy-title">Starting</h1>
+      <p id="busy-text" class="lede"></p>
+    </section>
+
+    <section id="ask" class="card main-card" hidden>
+      <div class="eyebrow" id="q-step"></div>
+      <h1 id="q-title"></h1>
+      <p id="q-body" class="lede"></p>
+      <div id="q-code" class="codeblock" hidden>
+        <code id="q-code-text"></code>
+        <button id="q-copy" class="btn small" type="button"><svg><use href="#i-copy"/></svg><span>Copy</span></button>
+      </div>
+      <div id="q-warn" class="callout" hidden><svg><use href="#i-alert"/></svg><span id="q-warn-text"></span></div>
+      <div id="choices" class="choices"></div>
+      <form id="answer-form" class="answer" hidden>
+        <input id="answer" autocomplete="off" spellcheck="false" aria-labelledby="q-title">
+        <button class="btn primary" type="submit">Continue</button>
+      </form>
+      <div class="q-foot">
+        <span id="q-hint" class="muted">Click an answer, or press its number.</span>
+        <button id="quit-choice" class="btn link" type="button" hidden><svg><use href="#i-quit"/></svg>Quit</button>
+      </div>
+    </section>
+
+    <section id="activity" class="card activity" data-tab="activity">
+      <div class="act-head">
+        <div class="tabs" role="tablist">
+          <button id="tab-activity" role="tab" type="button" aria-selected="true">Activity</button>
+          <button id="tab-log" role="tab" type="button" aria-selected="false">Full log</button>
+        </div>
+        <span class="muted small newest">Newest first</span>
+        <div id="filters" class="filters" role="group" aria-label="Show">
+          <button type="button" data-filter="all" aria-pressed="true">All <span class="n" data-count="all">0</span></button>
+          <button type="button" data-filter="camera" aria-pressed="false">Camera <span class="n" data-count="camera">0</span></button>
+          <button type="button" data-filter="feed" aria-pressed="false">Feed <span class="n" data-count="feed">0</span></button>
+          <button type="button" data-filter="problems" aria-pressed="false">Problems <span class="n" data-count="problems">0</span></button>
+        </div>
+        <button id="clear-btn" class="btn small" type="button">Clear</button>
+      </div>
+      <p id="empty" class="empty">Nothing yet. Press Start.</p>
+      <div id="rows" class="rows" data-filter="all"></div>
+      <div id="log" class="log" role="log"></div>
+    </section>
+  </main>
+
+  <form id="command-bar" class="command-bar">
+    <button id="pause-btn" class="btn" type="button" data-cmd=":pause"><svg><use href="#i-pause"/></svg><span>Pause</span></button>
+    <button id="take-btn" class="btn" type="button"><svg><use href="#i-user"/></svg>Follow player…</button>
+    <button id="release-btn" class="btn" type="button" title="Hand the camera back to the director (:release)"><svg><use href="#i-back"/></svg>Back to the director</button>
+    <label class="cmd">
+      <span class="prompt" aria-hidden="true">›</span>
+      <input id="command" autocomplete="off" spellcheck="false" placeholder="Type a command: :take 3, :release, :quit" aria-label="Command for the spectator">
+      <button class="btn small" type="submit">Send</button>
+    </label>
+  </form>
+
+  <dialog id="key-dialog" aria-labelledby="key-title">
+    <form id="key-form">
+      <h2 id="key-title">deadlock-api key</h2>
+      <p class="muted small">Optional. Without one, deadlock-api answers about 6 match lookups an hour from this PC. The key is
+        kept in this PC's app data (the data folder), never in the app's own files, and is used from the next start.</p>
+      <input id="key" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your key" aria-label="deadlock-api key">
+      <p id="key-msg" class="msg small" role="status"></p>
+      <div class="dialog-actions">
+        <button id="key-clear" class="btn link" type="button">Remove the saved key</button>
+        <button id="key-close" class="btn" type="button">Close</button>
+        <button class="btn primary" type="submit">Save</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>

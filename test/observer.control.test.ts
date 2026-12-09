@@ -6,7 +6,7 @@ import { PassThrough } from 'node:stream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CONTROL_ROOM, ControlServer } from '../src/observer/control.js';
 import { DEFAULT_PROFILE } from '../src/observer/profiles.js';
-import { runSpectate } from '../src/observer/spectate.js';
+import { type RunSummary, runSpectate } from '../src/observer/spectate.js';
 import { syntheticRecording } from './fixtures/observerSynthetic.js';
 
 // SYNTHETIC TEST DATA only: a fake session behind the server, and the synthetic match (fixtures) for a dry run.
@@ -228,6 +228,36 @@ describe('observer control API (control.ts)', () => {
       await cmd(':quit');
       expect(await run).toMatchObject({ stoppedBy: 'operator' });
       await expect(fetch(`${url}/api/state`)).rejects.toThrow(); // the server closed with the run
+    } finally { ac.abort(); await run.catch(() => {}); }
+  }, 15_000);
+
+  it('sums the run up once a second for the desktop app, and stops with it', async () => {
+    const sse = syntheticRecording().filter((l) => !l.e.startsWith('_') && l.e !== 'end').map((l) => `event: ${l.e}\ndata: ${JSON.stringify(l.d)}\n\n`).join('');
+    const fetchImpl = (async (_url: string, init?: RequestInit) => new Response(new ReadableStream({
+      start(c) { c.enqueue(new TextEncoder().encode(sse)); init?.signal?.addEventListener('abort', () => c.close(), { once: true }); },
+    }), { status: 200 })) as typeof fetch;
+    const outDir = mkdtempSync(join(tmpdir(), 'observer-summary-')); dirs.push(outDir);
+    const input = new PassThrough();
+    const summaries: RunSummary[] = [];
+    const ac = new AbortController();
+    const run = runSpectate({
+      stream: { matchId: '42', broadcastUrl: 'https://a.steamcontent.com/tv/1', liveEventsUrl: 'http://le', apiUrl: 'https://api.test', outDir, syncPoll: false, maxReconnects: 0, fetchImpl },
+      host: '127.0.0.1', port: null, allowRemote: false, profile: DEFAULT_PROFILE, targeting: { by: 'entity', offset: 0 }, leadSec: 0, anticipationSec: 1.5,
+      playcast: false, tvDebug: false, signal: ac.signal, input, log: () => {}, onSummary: (s) => summaries.push(s),
+    });
+    try {
+      await vi.waitFor(() => expect(summaries.length).toBeGreaterThan(0), { timeout: 5000 });
+      expect(summaries[0]).toMatchObject({ match: '42', dry: true, aheadSec: null });
+      input.write(':take Cy\n');
+      await vi.waitFor(() => expect(summaries.at(-1)?.onAir).toMatchObject({ name: 'Cy' }), { timeout: 5000 });
+      expect(summaries.at(-1)!.cuts).toBeGreaterThan(0);
+      input.write(':pause\n');
+      await vi.waitFor(() => expect(summaries.at(-1)?.camera).toBe('paused'), { timeout: 5000 });
+      input.write(':quit\n');
+      await run;
+      const n = summaries.length;
+      await new Promise((r) => setTimeout(r, 1200));
+      expect(summaries.length).toBe(n); // none after the run
     } finally { ac.abort(); await run.catch(() => {}); }
   }, 15_000);
 });

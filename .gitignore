@@ -7,3 +7,8 @@ observer-settings*.json
 recordings/
 *.log
 coverage/
+
+# Desktop app build outputs (app/dist is covered by dist/ above). Cargo.lock and the icons are kept.
+app/build/
+app/src-tauri/target/
+app/src-tauri/gen/

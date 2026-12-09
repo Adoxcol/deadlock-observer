@@ -13,6 +13,24 @@ npm run observer -- start
 
 On Windows, double-click `observer.cmd` for the guided launcher. It checks the game and live-events, offers setup, and follows the client's spectated matches. Optional API configuration is documented in `.env.example`; copy it to `.env` if needed. Settings are saved to `observer-settings.json` in this repository. Keep API keys, settings, game logs and recordings private.
 
+## Desktop app (Windows)
+
+The same launcher in a window, for staff who'd rather not use a terminal. It needs no Node.js, Docker or repository: the app folder holds `Deadlock Observer.exe` (a small Tauri window), `observer.exe` (the observer packed with Node.js) and `live-events.exe` (a Windows build of deadlock-api's live-events). The observer starts live-events and the download-ahead proxy itself, on this PC only.
+
+To use it, unzip `deadlock-observer-<version>-windows-x64.zip`, keep its files together, and run `Deadlock Observer.exe`. Press Start and answer its questions. Once the spectator runs, the control room opens in a second window. The programs aren't signed, so SmartScreen may ask before the first start.
+
+Its data is in `%APPDATA%\com.deadlockpugs.observer`: `observer-settings.json`, `recordings/`, `live-events.log`, and `app.json` with the deadlock-api key. The key is typed in the app's API key dialog and kept in that user's own data folder; it is never part of the app's files, so a shared zip carries nobody's key. The folder button in the app opens the data folder.
+
+To build it (maintainers), with Node.js and Rust:
+
+```powershell
+git clone https://github.com/deadlock-api/deadlock-api ..\deadlock-api
+node app/live-events/build.mjs ..\deadlock-api
+node app/scripts/package.mjs
+```
+
+`build.mjs` patches that checkout for Windows (`patch.mjs`) and copies `live-events.exe` and deadlock-api's licence into `app/build/`. It also needs `protoc` (or `PROTOC` set to it), and deadlock-api asks for Rust 1.93 or newer (`--old-rust` patches the one line that needs it). `package.mjs` makes `observer.exe` (`bundle-observer.mjs`, Node's single executable applications), builds the window (`cargo build --release` in `app/src-tauri`), and puts everything, with the licences, into `app/dist/Deadlock Observer/` and a zip. `--live-events <file>` takes another `live-events.exe`; `--no-zip` skips the zip. Build outputs are not committed. See the [observer guide](docs/OBSERVER.md#desktop-app) for what the window does and how it is kept apart from the spectator.
+
 ## Commands
 
 ```powershell
