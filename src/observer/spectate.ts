@@ -73,6 +73,8 @@ export interface SpectateOptions {
   cutCfg?: string | null;
   /** How the telemetry is downloaded (the launcher's download-ahead), for the status line (`long` false) and :status. */
   feedNote?: (long: boolean) => string;
+  /** The run in brief, once a second, for a window that shows it (the desktop app's launcher). Unset: not made. */
+  onSummary?: (s: RunSummary) => void;
   /**
    * Port for the control API on 127.0.0.1 (control.ts): screens and scripts see the session and send it the terminal's
    * commands. Null or unset: off. 0 takes any free port (tests).
@@ -196,6 +198,21 @@ function p3Lines(o: SpectateOptions): string[] {
   if (o.cleanFeed) out.push(`Clean feed (--clean-feed): once the console answers, no replay HUD or glows, hero names over health bars and full frame rate in the background; put back on exit${o.restoreCfg ? ` (or with exec ${RESTORE_CFG.replace(/\.cfg$/, '')})` : ''}.`);
   if (o.cleanFeed && o.port === null) out.push('Dry run: the clean feed needs a console, so it is only printed (:cleanfeed on).');
   return out;
+}
+
+/** The run in brief (SpectateOptions.onSummary): what the desktop app's launcher shows while the spectator runs. */
+export interface RunSummary {
+  match: string | null;
+  dry: boolean;
+  picture: Picture | null;
+  /** checking: the roster check holds everything; paused: the operator has the camera (:pause). */
+  camera: 'checking' | 'driving' | 'holding' | 'paused';
+  /** Why it holds; while checking, the roster check's note. */
+  hold: { reason: string; note: string } | null;
+  onAir: { name: string | null; hero: string; team: 'Amber' | 'Sapphire' | null; slot: number | null; at: number } | null;
+  /** Telemetry ahead of where the broadcast starts a viewer, in seconds (negative: behind); null before a /sync answer. */
+  aheadSec: number | null;
+  cuts: number;
 }
 
 /** How far telemetry trails the broadcast, for :status and the status line. */
@@ -442,6 +459,23 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
     const s = agent.status();
     log(`${wall()}  [status] ${s.hold ? `holding (${s.hold.reason})` : 'driving'} · on air ${s.onAir ? label(s.onAir.controller) : 'nothing yet'} · picture delay ${s.lead ? `${secs(s.lead.sec)} (${s.lead.source})` : 'unknown'} · telemetry ${s.edge === null ? 'none yet' : gameClock(s.edge)}${s.broadcast ? ` · ${gapText(s.broadcast)}` : ''}${o.feedNote ? ` · ${o.feedNote(false)}` : ''} · ${s.sent} cuts${s.framed || s.overviews ? ` (+${s.framed} framing, ${s.overviews} overview lines)` : ''}`);
   }, 30_000);
+  const summary = (): RunSummary => {
+    const at = Date.now();
+    const s = agent.status(at);
+    const r = s.onAir ? agent.hero(s.onAir.controller) : null;
+    return {
+      match: o.stream.matchId ?? null, dry, picture: agent.picture,
+      camera: agent.gate ? 'checking' : s.paused ? 'paused' : s.hold ? 'holding' : 'driving',
+      hold: agent.gate ? { ...agent.gate } : s.hold ? { reason: s.hold.reason, note: s.hold.note } : null,
+      onAir: s.onAir ? {
+        name: r?.name ?? null, hero: r ? heroName(r.heroId) : `controller ${s.onAir.controller}`,
+        team: r?.team === 2 ? 'Amber' : r?.team === 3 ? 'Sapphire' : null, slot: r?.slot ?? null, at: s.onAir.at,
+      } : null,
+      aheadSec: s.broadcast ? Math.round(-s.broadcast.joinSec * 10) / 10 : null,
+      cuts: s.sent,
+    };
+  };
+  const summaryTimer = o.onSummary ? setInterval(() => o.onSummary!(summary()), 1000) : null;
   const broadcastLine = (g: BroadcastGap | null) => (g
     ? `${gapText(g)} (${g.samples} /sync answer${g.samples === 1 ? '' : 's'})`
     : broadcastUrl && o.stream.syncPoll ? 'no recent /sync answer' : 'not checked (no broadcast address to poll /sync)');
@@ -682,7 +716,7 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
     recording = r.path;
   } finally {
     // `link` is set in a callback, which TypeScript's narrowing doesn't see.
-    clearInterval(timer); clearInterval(statusTimer);
+    clearInterval(timer); clearInterval(statusTimer); if (summaryTimer) clearInterval(summaryTimer);
     await control?.stop(); control = null;
     // The last prompt goes, so the run's summary starts on a clean line.
     if (typing) { typing = null; clearLine(process.stdout, 0); cursorTo(process.stdout, 0); }

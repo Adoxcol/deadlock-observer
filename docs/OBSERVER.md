@@ -456,7 +456,8 @@ the match (or passes `--playcast` so the agent sends `playcast` itself), and the
 
 ### The easy way: `observer.cmd`
 
-On the observer PC you need Node.js (LTS), Docker Desktop, Steam with Deadlock, and this repo. Double-click `observer.cmd` at the repo
+On the observer PC you need Node.js (LTS), Docker Desktop, Steam with Deadlock, and this repo (the desktop app, below, needs
+only Steam with Deadlock). Double-click `observer.cmd` at the repo
 root (or run `npm run observer -- start`). It installs dependencies on the first run, then goes through three checks:
 
 1. **live-events.** If nothing answers, it starts the container: an existing live-events container that publishes the same port
@@ -554,6 +555,90 @@ Two checks:
   text or a number, are all accepted.
 
 If the PC's Steam accounts can't be found, it says that nothing checks this. Either way the rule under Safety stands.
+
+### Desktop app
+
+The launcher above in a window, for Windows (`app/`). The README says how to get it and how to build it. Three programs
+sit in one folder:
+
+- `Deadlock Observer.exe`: the window, Tauri 2 (Rust, `app/src-tauri`). Its page is `app/ui` (HTML, CSS and plain
+  JavaScript, no build step). It runs `observer.exe start --app --settings <data>\observer-settings.json
+  --live-events-exe <app folder>\live-events.exe` in its data folder (`%APPDATA%\com.deadlockpugs.observer`), with the
+  saved deadlock-api key as `DEADLOCK_API_KEY` and `OBSERVER_CONTROL_PAGES` naming the control room's page in `web\control`.
+- `observer.exe`: this repository's observer packed into one Node.js program (`app/scripts/bundle-observer.mjs`).
+- `live-events.exe`: deadlock-api's live-events built for Windows (`app/live-events`). `patch.mjs` changes two things:
+  it waits for Ctrl-C on Windows (SIGTERM is Unix only), and takes its address from `HOST` and `PORT`.
+
+With `--live-events-exe` the launcher starts that program instead of a container. With download-ahead on it listens on
+`127.0.0.1` at the port of `aheadLiveEventsUrl` and downloads through the proxy; without, at `liveEventsUrl`, where a
+live-events that already answers is used as it is. Its log is `live-events.log` in the data folder. In the app the control
+API is always on: on `controlPort`, or on a free port kept for the whole start.
+
+**The window.**
+
+- **Steps** along the top: live-events, Deadlock, Match, Spectate. The launcher's `1/3` to `3/3` lines and the answers
+  move them on. A step that fails says so; a run stopped during a step leaves it unfinished.
+- **Questions** come up as cards: a title, the text, the launch options in a box with Copy, the VAC warning apart, and the
+  choices as buttons with a description each ("Usual" marks the default). A number key picks a choice; Quit is a link
+  under them. A typed answer (a match ID or a broadcast address) has a box; Enter takes the default it shows.
+- **Activity**: the log as rows with icons, newest first. Cuts (with the numpad key a dry run prints), holds and why, the
+  operator's commands and their replies, and the stream's heartbeat and retries (one row each, updated in place).
+  Anything on the observer's error output is a problem. While running it filters to All, Camera, Feed or Problems.
+  **Full log** has every line as printed. Times are this PC's clock (the spectator stamps its own lines in UTC). The
+  control room's row shows its host only, never the token.
+- **Running**: a strip (the match or its broadcast address, broadcast or lobby slot, dry run, recording, how long), and
+  four tiles from the spectator's summary, once a second: Camera (driving, holding and why, paused, or checking the roster;
+  the hero on air), Telemetry (seconds ahead of or behind where the broadcast starts a viewer), Download-ahead (fragments
+  fetched early over the last minute, of those live-events asked for), and Cuts. Under them: Pause/Resume, Follow player…
+  (puts `:take ` in the box), Back to the director (`:release`, and `:resume` when paused, or the camera would stay the
+  operator's), and a box for any command in Keys below.
+- **Header**: Control room (opens the control room in its own window, or brings it forward), Stop, API key (a dialog; the
+  key is saved to `app.json` in the data folder and used from the next start), and the data folder.
+- **Stop** sends `:quit` (the spectator puts the game's settings back). After 4 s it closes the observer's input, which ends
+  a question still open; after 2 s more it ends the run's job. A stop asked for reads as a stop whatever the exit code.
+  Closing the window stops the run the same way first.
+
+**How it is kept apart.**
+
+- Only the launcher window may use the app's commands (`app_info`, `set_api_key`, `start`, `send`, `stop`, `open_room`,
+  `open_data_folder`). Its page may load its own files and talk to the app only (its content security policy).
+- The control room window loads only `http://127.0.0.1:<port>`, the spectator's control API (the token after `#`, as in
+  Control room below), and gets no access to the app.
+- `send` takes one line of at most 400 characters. The key must be 8 to 128 letters, digits, `-` or `_`; it goes to the
+  observer in its environment, never on its command line, and never into the app's own files, so a shared zip carries
+  nobody's key.
+- Every process of a run (the observer, and live-events, which it starts) is in a Windows job object that ends them all
+  with the run or the app. Steam is started by the app, so Steam and Deadlock stay out of it.
+
+**What the observer tells the app.** In `--app` mode a line starting `@app ` is JSON for the app (`AppMessage` in
+`start.ts`); every other line is the log. Lines sent while no question is open are dropped until the questions end.
+
+| Message | Meaning |
+|---|---|
+| `{"t":"ask","q":…}` | A question; the app sends back one line. |
+| `{"t":"choose","options":[…],"def":n}` | Choices; the app sends back the number picked (1 for the first), or an empty line for `def` (0-based). |
+| `{"t":"questions-done"}` | Lines sent from now on are spectator commands (`:status`, `:quit`, …). |
+| `{"t":"control","url":…}` | The control room is up at `url`, the token after `#`. |
+| `{"t":"status",…}` | Once a second while the spectator runs: `RunSummary` (`spectate.ts`: match, dry run, picture, camera, hold, hero on air, telemetry ahead, cuts) and `download` (`{asked, ahead}` over the last minute, or null without download-ahead). |
+| `{"t":"open","url":…}` | For the app to open. The app takes only `steam://run/1422450//` with launch options (Steam starting Deadlock) and ignores anything else. |
+
+**Memory and processor.** The windows draw in software (`--disable-gpu`): about 240 MB less private memory, and nothing
+taken from the graphics card Deadlock runs on. Drawn in software, endless animation is costly: the control room's pulse
+and transitions took 60–80% of a core (the GPU process about 64%, the page about 14.5%), and with them switched off about
+1.6% and 2.3%. `--force-prefers-reduced-motion` switches them off: the control room's own reduced-motion style applies.
+The launcher has no animation. Setting these arguments replaces the defaults of Tauri's WebView2 layer, so
+`--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection` is kept in the list (`tauri.conf.json`). The control room
+window copies the launcher's arguments: windows that share a WebView2 data folder must start with the same ones. Still to
+do: measuring the whole app's memory over a real run.
+
+**Limits.** The report line at the end of a run (`npm run observer -- analyze …`) needs this repository: the app doesn't
+include it. The programs aren't signed.
+
+Tested: `app.activity.test.ts` (the log's rows, the question cards, the choices) and `observer.control.test.ts` (the
+summary once a second, ending with the run). In the packaged app (December 2026), on a dry run of a recorded match served
+by a stand-in for live-events: the question cards, a typed broadcast address, the tiles, the filters, Pause/Resume, Follow
+player, Back to the director, Stop during a question and during a run, and the control room window. Not yet: a live
+client, a live match through deadlock-api with download-ahead, following the client, and the API key dialog.
 
 ### Run it by hand
 
@@ -1101,6 +1186,7 @@ Settled: an `-insecure` client can't use a lobby's spectator slot (the fourth ru
 | Decision log in the database | Nothing |
 | P3 framing on a real client (built, §7: `--framing`, `--overview`, `--clean-feed`, off by default) | Run live twice (fifth and sixth runs): `spec_goto` moves the free camera, `spec_player` brings it back, the clean feed's reply format is `name = value`. Still to check: the overview rules of the sixth run's fix on screen (the field of view among them), how far a dolly step goes, and the clean feed's saved values after a run that stops first (built, tested against a fake console) |
 | The control room with a live client (built, §7) | A live run with `--control`: checked on a dry run of a recording only |
+| The desktop app with a live client (built, §7) | A live run from the app: a live match through deadlock-api with download-ahead, following the client, the API key dialog. Checked on a dry run of a recording only; the whole app's memory over a real run isn't measured yet |
 | A phone remote | Pairing a phone with the control API over the local network; it listens on this PC only until then |
 | Overlays for the stream | Hero state at the picture's moment rather than telemetry's, so nothing on stream runs ahead of the match |
 | Pressing the cut key from a program | Steam's automation clause (Subscriber Agreement 4.C); the observer account owner's decision |
@@ -1119,3 +1205,9 @@ numpad fallback), `fetchtest.ts` for the broadcast download test, `relayproxy.ts
 `observer.service.test.ts`, `observer.spectator.test.ts`, `observer.framing.test.ts`, `observer.start.test.ts`, `observer.follow.test.ts`,
 `observer.keybinds.test.ts`, `observer.fetchtest.test.ts`, `observer.relayproxy.test.ts`, `observer.control.test.ts` and `observer.upcoming.test.ts`. The console is
 `apps/web/src/pages/ObserverConsole.vue`.
+
+The desktop app (§7, Desktop app) is in `app/`: the window's page in `app/ui` (`index.html`, `app.js`, `activity.js` for the
+log's rows and the question cards, `style.css`), the window in `app/src-tauri` (`src/main.rs`, `tauri.conf.json`,
+`capabilities/main.json`, `icons/`), the build in `app/scripts` (`package.mjs`, `bundle-observer.mjs`, `make-icon.mjs`) and
+`app/live-events` (`build.mjs`, `patch.mjs`). Its tests are in `test/app.activity.test.ts`; the observer's side
+(`appDeps`, `AppMessage`, `startLiveEventsExe`) is in `start.ts` and the `start --app` command in `cli.ts`.

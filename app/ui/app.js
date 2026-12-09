@@ -1,0 +1,571 @@
+// The launcher window: starts the observer (observer.exe start --app, through the Rust side) and shows it as steps, the
+// observer's questions as cards, an activity list of what it did, and while the spectator runs, its state in tiles and
+// commands at the bottom. Everything the observer prints is shown as text (textContent), never as markup.
+import { Activity, choiceIcon, choiceParts, questionCard } from './activity.js';
+
+const { invoke } = window.__TAURI__.core;
+const { listen } = window.__TAURI__.event;
+const $ = (id) => document.getElementById(id);
+const SVG = 'http://www.w3.org/2000/svg';
+
+const MAX_LINES = 4000; // the full log
+const MAX_ROWS = 500;   // the activity list
+const STEP_NAME = { 1: 'live-events', 2: 'Deadlock', 3: 'Match', 4: 'Spectate' };
+const STEP_SUB = { 1: 'Reads the match broadcast', 2: 'Console check', 3: 'Which one to follow', 4: 'Camera and control room' };
+const STEP_BUSY = { 0: 'Starting', 1: 'Starting live-events', 2: 'Checking Deadlock', 3: 'Getting the match', 4: 'Starting the spectator' };
+/** A question whose words are only the step's title. */
+const STEP_ASKS = { 3: 'Which match should it follow?' };
+const CAMERA = {
+  checking: ['Checking', 'feed', 'checking the roster'], driving: ['Driving', 'ok', 'driving the camera'],
+  holding: ['Holding', 'warn', 'holding the camera'], paused: ['Paused', 'warn', 'paused, the camera is yours'],
+};
+const HOLD = {
+  roster: 'Checking the roster', late: 'Telemetry is late', telemetry: 'No telemetry yet', link: 'Waiting for the console',
+  sync: 'No broadcast timing', stalled: 'Telemetry stalled', director: 'The director waits', operator: 'Paused', target: "Hero not found",
+};
+
+let run = null;        // the run whose lines are shown
+let roomUrl = null;    // the control room's address, once the spectator has one
+let roomOpened = null; // the address the room window was last opened at
+let asking = null;     // the question waiting for an answer
+let quitAt = -1;       // the question's "Quit" choice, shown apart
+let step = 0;          // the step the observer is on
+let activity = new Activity();
+let runningSince = null;
+let clockTimer = null;
+let camera = null;      // the camera's state in the newest status: driving, holding, paused or checking
+let stopAsked = false; // Stop was pressed: how the run ends is then no problem
+const lines = [];                // the full log's lines (for the paragraph a question follows)
+const keyed = new Map();         // rows that replace each other, by key
+const counts = { all: 0, camera: 0, feed: 0, problems: 0, other: 0 };
+
+const hhmmss = () => new Date().toTimeString().slice(0, 8);
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+function icon(name) {
+  const s = document.createElementNS(SVG, 'svg'); s.setAttribute('aria-hidden', 'true');
+  const u = document.createElementNS(SVG, 'use'); u.setAttribute('href', `#i-${name}`); s.append(u);
+  return s;
+}
+function show(card) { for (const id of ['idle', 'busy', 'ask']) $(id).hidden = id !== card; }
+function setPhase(p) { document.body.dataset.phase = p; }
+function setState(kind, text) { $('state').dataset.state = kind; $('state-text').textContent = text; }
+
+// ---------- Steps ----------
+
+const stepNode = (n) => document.querySelector(`.step[data-step="${n}"]`);
+function setStep(n, state, sub) {
+  const node = stepNode(n);
+  if (!node) return;
+  if (state) node.dataset.state = state;
+  if (sub !== undefined) node.querySelector('.sub').textContent = sub;
+}
+function resetSteps() { step = 0; for (const n of [1, 2, 3, 4]) setStep(n, 'pending', STEP_SUB[n]); }
+function toStep(n) {
+  for (let i = 1; i < n; i++) if (stepNode(i).dataset.state !== 'done') setStep(i, 'done');
+  setStep(n, 'current');
+  step = n;
+}
+const stepLabel = () => (step ? `Step ${step} of 4 · ${STEP_NAME[step]}` : 'Starting');
+
+// ---------- The full log ----------
+
+const logBox = $('log');
+function addLog(text, cls) {
+  const atEnd = logBox.scrollHeight - logBox.scrollTop - logBox.clientHeight < 40;
+  const line = el('div', cls ? `l ${cls}` : 'l', text);
+  logBox.append(line);
+  while (logBox.childElementCount > MAX_LINES) logBox.firstElementChild.remove();
+  if (atEnd) logBox.scrollTop = logBox.scrollHeight;
+  lines.push({ text, cls });
+  if (lines.length > MAX_LINES) lines.shift();
+}
+
+// ---------- Activity ----------
+
+const rowsBox = $('rows');
+function renderRow(node, r) {
+  node.className = 'row';
+  node.dataset.group = r.group;
+  node.dataset.tone = r.tone;
+  node.title = r.detail ? `${r.title}\n${r.detail}` : r.title;
+  const ico = el('span', 'ico'); ico.append(icon(r.icon));
+  const txt = el('div', 'txt'); txt.append(el('div', 't', r.title));
+  if (r.detail) txt.append(el('div', 'd', r.detail));
+  const parts = [ico, txt];
+  if (r.tag) parts.push(el('code', 'tag', r.tag));
+  parts.push(el('time', '', r.time));
+  node.replaceChildren(...parts);
+}
+function showCounts() { for (const n of document.querySelectorAll('[data-count]')) n.textContent = String(counts[n.dataset.count]); }
+function addRow(r) {
+  $('empty').hidden = true;
+  const old = r.key ? keyed.get(r.key) : null;
+  if (old?.isConnected) {
+    counts[old.dataset.group]--; counts[r.group]++;
+    renderRow(old, r);
+  } else {
+    const node = el('div');
+    renderRow(node, r);
+    rowsBox.prepend(node);
+    if (r.key) keyed.set(r.key, node);
+    counts.all++; counts[r.group]++;
+    while (rowsBox.childElementCount > MAX_ROWS) {
+      const gone = rowsBox.lastElementChild;
+      counts.all--; counts[gone.dataset.group]--;
+      gone.remove();
+    }
+  }
+  showCounts();
+  if (!$('busy').hidden) busyShows(r);
+}
+function clearRows() {
+  rowsBox.replaceChildren();
+  keyed.clear();
+  for (const k of Object.keys(counts)) counts[k] = 0;
+  showCounts();
+  $('empty').hidden = false;
+}
+const you = (title, detail) => addRow({ icon: 'you', tone: 'plain', group: 'other', title, detail, tag: '', key: '', time: hhmmss() });
+
+/** The busy card: the step at work, and the newest thing it did. */
+function busyShows(r) {
+  $('busy-step').textContent = stepLabel();
+  $('busy-title').textContent = STEP_BUSY[step] ?? 'Working';
+  $('busy-text').textContent = r ? (r.detail ? `${r.title}: ${r.detail}` : r.title) : '';
+}
+function busy() {
+  show('busy');
+  busyShows(null);
+  const newest = rowsBox.firstElementChild;
+  if (newest) $('busy-text').textContent = newest.title.replace('\n', ': ');
+}
+
+// Learn what a row says about the steps and the run.
+function learn(r) {
+  if (r.title === 'live-events running') setStep(1, null, `Running at ${r.detail}`);
+  else if (r.title === "Deadlock's console answers" && step === 2) setStep(2, null, 'Console open');
+  else if (r.title === 'Recording the match') $('m-rec').hidden = false;
+}
+
+// ---------- Questions ----------
+
+/** What the question follows: the paragraph since the last blank line, answer or step; or only the step's title. */
+function paragraph() {
+  const said = [];
+  for (let i = lines.length - 1; i >= 0 && said.length < 8; i--) {
+    const { text, cls } = lines[i];
+    const t = text.trim();
+    if (cls === 'step') { if (!said.length) return { step: t.replace(/^\d\/3\s+/, ''), text: '' }; break; }
+    if (!t || cls === 'you') { if (said.length) break; continue; }
+    if (cls === 'stream' || cls === 'err') continue;
+    said.unshift(t);
+  }
+  // A line that only names a folder or file isn't the question.
+  return { step: null, text: said.filter((t) => !/^(Deadlock|Settings): /.test(t)).join(' ') };
+}
+
+/** `text` with its "quoted" commands and options as code. */
+function rich(node, text) {
+  node.replaceChildren();
+  const parts = text.split(/"([^"]+)"/);
+  parts.forEach((p, i) => {
+    if (i % 2 === 0) { if (p) node.append(p); return; }
+    if (/^[-:!]|^exec |^playcast /.test(p)) node.append(el('code', '', p));
+    else node.append(`"${p}"`);
+  });
+}
+
+function card(title, body, warning) {
+  $('q-step').textContent = stepLabel();
+  $('q-title').textContent = title;
+  // Launch options ("-insecure -netconport 2121 …") get a block of their own, with Copy.
+  const opts = /"(-[^"]*\s-[^"]*)"/.exec(body);
+  $('q-code').hidden = !opts;
+  if (opts) {
+    $('q-code-text').textContent = opts[1];
+    body = body.replace(/\s*"-[^"]*\s-[^"]*"\s*\.?/, ':');
+  }
+  rich($('q-body'), body);
+  $('q-body').hidden = !body;
+  $('q-warn').hidden = !warning;
+  rich($('q-warn-text'), warning);
+}
+
+function hideQuestion() {
+  asking = null; quitAt = -1;
+  $('choices').replaceChildren();
+  $('answer-form').hidden = true;
+  $('quit-choice').hidden = true;
+}
+
+function answer(line, label) {
+  if (!asking) return;
+  const was = asking;
+  hideQuestion();
+  addLog(`› ${label ?? (line || '(Enter)')}`, 'you');
+  const url = /^https?:\/\/\S+$/.test(line) ? line : null;
+  if (url) you('A broadcast address', url);
+  else you(label ? (was.t === 'choose' ? choiceParts(label).title : label) : line || 'The usual', 'Your answer');
+  // What the answer says about the steps.
+  if (was.t === 'choose' && step === 2) {
+    if (/without the game/.test(label)) setStep(2, null, 'Dry run, no game');
+    else if (/^Start Deadlock/.test(label)) setStep(2, null, 'Starting it through Steam');
+  }
+  if (step === 3) {
+    const id = /^\d{6,}$/.test(line) ? line : was.t === 'ask' && !line ? /\[Enter for (\d+)\]/.exec(was.q)?.[1] : null;
+    if (id) setStep(3, null, `Match ${id}`);
+    else if (url) setStep(3, null, 'From its broadcast address');
+    else if (/^Follow this PC/.test(label ?? '')) setStep(3, null, "Follows this PC's client");
+  }
+  setState('starting', 'Working');
+  busy();
+  invoke('send', { line }).catch((e) => addLog(`Couldn't send the answer: ${e}`, 'err'));
+}
+
+function showChoose(m) {
+  asking = m;
+  setPhase('setup');
+  show('ask');
+  const p = paragraph();
+  const q = p.text ? questionCard(p.text) : { title: STEP_ASKS[step] ?? p.step ?? 'Choose one', body: '', warning: '' };
+  card(q.title, q.body, q.warning);
+  $('answer-form').hidden = true;
+  quitAt = m.options.findIndex((o) => /^quit$/i.test(o));
+  $('quit-choice').hidden = quitAt < 0;
+  $('q-hint').textContent = 'Click an answer, or press its number.';
+  const box = $('choices');
+  box.replaceChildren(...m.options.flatMap((text, i) => {
+    if (i === quitAt) return [];
+    const { title, desc } = choiceParts(text);
+    const b = el('button', `choice${i === m.def ? ' def' : ''}`);
+    b.type = 'button';
+    const ci = el('span', 'ci'); ci.append(icon(choiceIcon(text)));
+    const ct = el('span', 'ct');
+    const t = el('span', 't', title);
+    if (i === m.def) t.append(el('span', 'usual', 'Usual'));
+    ct.append(t);
+    if (desc) ct.append(el('span', 'd', desc));
+    b.append(ci, ct, el('kbd', '', String(i + 1)));
+    b.addEventListener('click', () => answer(String(i + 1), text));
+    return [b];
+  }));
+  setState('asking', 'Needs your answer');
+  (box.children[Math.min(m.def, box.children.length - 1)] ?? box.firstElementChild)?.focus();
+}
+
+function showAsk(m) {
+  asking = m;
+  setPhase('setup');
+  show('ask');
+  const p = paragraph();
+  const q = p.text ? questionCard(p.text) : null;
+  const title = m.q.replace(/\s*\[Enter for [^\]]+\]/, '').replace(/[\s:]+$/, '');
+  card(title, q && q.title !== title ? [q.title, q.body].filter(Boolean).join('. ') : '', q?.warning ?? '');
+  $('choices').replaceChildren();
+  $('quit-choice').hidden = true;
+  $('answer-form').hidden = false;
+  const input = $('answer');
+  input.value = '';
+  const def = /\[Enter for ([^\]]+)\]/.exec(m.q);
+  input.placeholder = def ? `Leave it empty for ${def[1]}` : '';
+  $('q-hint').textContent = 'Press Enter to continue.';
+  setState('asking', 'Needs your answer');
+  input.focus();
+}
+
+$('answer-form').addEventListener('submit', (e) => { e.preventDefault(); const v = $('answer').value.trim(); answer(v, v || undefined); });
+$('quit-choice').addEventListener('click', () => { if (quitAt >= 0) answer(String(quitAt + 1), 'Quit'); });
+document.addEventListener('keydown', (e) => {
+  // 1-9 pick a choice, as typing the number did on the terminal.
+  if (asking?.t !== 'choose' || e.ctrlKey || e.altKey || e.metaKey || e.target instanceof HTMLInputElement || $('key-dialog').open) return;
+  const n = Number(e.key);
+  if (Number.isInteger(n) && n >= 1 && n <= asking.options.length) { e.preventDefault(); answer(String(n), asking.options[n - 1]); }
+});
+
+async function copy(text, label) {
+  try { await navigator.clipboard.writeText(text); } catch {
+    const t = el('textarea'); t.value = text; document.body.append(t); t.select(); document.execCommand('copy'); t.remove();
+  }
+  label.textContent = 'Copied';
+  setTimeout(() => { label.textContent = 'Copy'; }, 1500);
+}
+$('q-copy').addEventListener('click', () => copy($('q-code-text').textContent, $('q-copy').querySelector('span')));
+
+// ---------- The running spectator ----------
+
+function running() {
+  hideQuestion();
+  toStep(4);
+  setStep(4, null, 'Running');
+  show(null);
+  setPhase('running');
+  setState('running', 'Live');
+  runningSince = Date.now();
+  clearInterval(clockTimer);
+  clockTimer = setInterval(tickClock, 1000);
+  tickClock();
+  $('command').focus();
+}
+
+function tickClock() {
+  if (runningSince === null) return;
+  const s = Math.floor((Date.now() - runningSince) / 1000);
+  const h = Math.floor(s / 3600); const m = Math.floor(s / 60) % 60; const ss = String(s % 60).padStart(2, '0');
+  $('m-time').textContent = `Running for ${h ? `${h}:${String(m).padStart(2, '0')}` : m}:${ss}`;
+}
+
+function tile(id, tone, value, sub, title = '') {
+  const t = $(id);
+  t.dataset.tone = tone;
+  t.querySelector('.value').textContent = value;
+  t.querySelector('.sub').textContent = sub || ' ';
+  t.title = title;
+}
+const ago = (at) => { const s = Math.max(0, Math.round((Date.now() - at) / 1000)); return s < 90 ? `${s} s` : `${Math.round(s / 60)} min`; };
+const sec = (x) => (Math.abs(x) < 10 ? Math.abs(x).toFixed(1) : String(Math.round(Math.abs(x))));
+
+const CAMERA_ICON = { driving: '#i-play', holding: '#i-hold', paused: '#i-pause', checking: '#i-shield' };
+
+/** The spectator's summary, once a second: the tiles, the strip and the status. */
+function onStatus(s) {
+  const [word, tone, pill] = CAMERA[s.camera] ?? ['–', 'plain', ''];
+  setState(s.camera === 'driving' ? 'running' : 'holding', `Live · ${pill}`);
+  const onAir = s.onAir ? `On air: ${s.onAir.hero}${s.onAir.slot !== null ? `, slot ${s.onAir.slot}` : ''}` : 'Nothing on air yet';
+  const held = s.hold ? HOLD[s.hold.reason] ?? s.hold.note : '';
+  tile('t-camera', tone, word, s.camera === 'holding' || s.camera === 'checking' ? held : onAir, s.hold?.note ?? '');
+  $('t-camera').querySelector('use').setAttribute('href', CAMERA_ICON[s.camera] ?? '#i-camera');
+  camera = s.camera;
+  if (s.aheadSec === null) tile('t-telemetry', 'plain', '–', 'No broadcast timing yet');
+  else if (s.aheadSec >= 0) tile('t-telemetry', 'feed', `${sec(s.aheadSec)} s ahead`, 'Cuts land on time', 'Telemetry ahead of where the broadcast starts a viewer');
+  else tile('t-telemetry', 'warn', `${sec(s.aheadSec)} s behind`, 'Cuts wait for it', 'Telemetry behind where the broadcast starts a viewer');
+  if (!s.download) tile('t-download', 'plain', 'Off', 'Not used this run');
+  else if (!s.download.asked) tile('t-download', 'feed', 'Waiting', "live-events hasn't asked yet");
+  else tile('t-download', 'feed', `${s.download.ahead} of ${s.download.asked}`, 'Fetched early, last minute');
+  tile('t-cuts', 'cam', String(s.cuts), s.onAir ? `Last one ${ago(s.onAir.at)} ago` : 'None yet');
+  // No match ID: the match was given as its broadcast address (following the client always has one).
+  $('m-match').textContent = s.match ? `Match ${s.match}` : 'Match from its broadcast address';
+  $('m-picture').hidden = !s.picture;
+  $('m-picture').textContent = s.picture === 'lobby' ? 'Lobby slot' : 'Broadcast';
+  $('m-dry').hidden = !s.dry;
+  const pause = $('pause-btn');
+  const paused = s.camera === 'paused';
+  pause.dataset.cmd = paused ? ':resume' : ':pause';
+  pause.querySelector('span').textContent = paused ? 'Resume' : 'Pause';
+  pause.querySelector('use').setAttribute('href', paused ? '#i-play' : '#i-pause');
+}
+
+function send(line) {
+  addLog(`› ${line}`, 'you');
+  you(line, 'You sent');
+  invoke('send', { line }).catch((err) => addLog(`Couldn't send it: ${err}`, 'err'));
+}
+$('command-bar').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const line = $('command').value.trim();
+  if (!line) return;
+  $('command').value = '';
+  send(line);
+});
+$('pause-btn').addEventListener('click', () => send($('pause-btn').dataset.cmd));
+// Back to the director: the take ends, and a pause with it, or the camera would stay yours.
+$('release-btn').addEventListener('click', () => {
+  send(':release');
+  if (camera === 'paused') send(':resume');
+});
+$('take-btn').addEventListener('click', () => {
+  const input = $('command');
+  input.value = ':take ';
+  input.focus();
+  input.setSelectionRange(input.value.length, input.value.length);
+});
+
+function openRoom() {
+  if (!roomUrl) return;
+  roomOpened = roomUrl;
+  invoke('open_room', { url: roomUrl }).catch((e) => addLog(`The control room didn't open: ${e}`, 'err'));
+}
+$('room-btn').addEventListener('click', openRoom);
+
+function onMessage(m) {
+  switch (m.t) {
+    case 'choose': showChoose(m); break;
+    case 'ask': showAsk(m); break;
+    case 'questions-done': running(); break;
+    case 'status': onStatus(m); break;
+    case 'control':
+      roomUrl = m.url;
+      $('room-btn').hidden = false;
+      // Opened by itself the first time; afterwards the room reconnects by itself (same port and token for the start).
+      if (roomOpened !== roomUrl) openRoom();
+      break;
+    case 'open':
+      addRow({ icon: 'play', tone: 'feed', group: 'other', title: 'Asking Steam to start Deadlock', detail: 'With the console options', tag: '', key: '', time: hhmmss() });
+      break;
+    default: break;
+  }
+}
+
+// ---------- Tabs and filters ----------
+
+function tab(which) {
+  $('activity').dataset.tab = which;
+  $('tab-activity').setAttribute('aria-selected', String(which === 'activity'));
+  $('tab-log').setAttribute('aria-selected', String(which === 'log'));
+  if (which === 'log') logBox.scrollTop = logBox.scrollHeight;
+}
+$('tab-activity').addEventListener('click', () => tab('activity'));
+$('tab-log').addEventListener('click', () => tab('log'));
+$('clear-btn').addEventListener('click', () => { logBox.replaceChildren(); lines.length = 0; });
+for (const b of document.querySelectorAll('[data-filter]')) {
+  if (b.id === 'rows') continue;
+  b.addEventListener('click', () => {
+    rowsBox.dataset.filter = b.dataset.filter;
+    for (const x of document.querySelectorAll('#filters [data-filter]')) x.setAttribute('aria-pressed', String(x === b));
+  });
+}
+
+// ---------- Starting and stopping ----------
+
+function started(id) {
+  run = id;
+  stopAsked = false;
+  roomUrl = null; roomOpened = null;
+  activity = new Activity();
+  clearRows();
+  resetSteps();
+  hideQuestion();
+  $('m-rec').hidden = true;
+  $('stop-btn').hidden = false;
+  $('stop-btn').disabled = false;
+  $('room-btn').hidden = true;
+  $('start-btn').disabled = true;
+  setPhase('setup');
+  setState('starting', 'Starting');
+  busy();
+}
+
+function ended(code) {
+  run = null;
+  runningSince = null;
+  clearInterval(clockTimer);
+  hideQuestion();
+  // Stop ends the observer however it can (a question left open ends it with an error): that's still a stop.
+  const ok = code === 0 || stopAsked;
+  // A run stopped mid-setup leaves its step unfinished, not done.
+  if (step === 4 || !ok) setStep(step, ok ? 'done' : 'failed', step === 4 ? (ok ? 'Stopped' : 'Ended') : undefined);
+  else if (step) setStep(step, 'pending', 'Stopped here');
+  $('stop-btn').hidden = true;
+  $('room-btn').hidden = true;
+  $('start-btn').disabled = $('missing').hidden === false;
+  $('idle-eyebrow').textContent = ok ? 'Stopped' : 'Stopped with a problem';
+  $('idle-title').textContent = 'Start again';
+  show('idle');
+  setPhase('ended');
+  setState(ok ? 'stopped' : 'failed', ok ? 'Stopped' : `Ended (${code ?? 'killed'})`);
+  addRow({
+    icon: ok ? 'stop' : 'x', tone: ok ? 'plain' : 'bad', group: ok ? 'other' : 'problems',
+    title: ok ? 'The observer stopped' : 'The observer ended', detail: ok ? '' : `Exit code ${code ?? 'none: it was ended'}. The full log says why.`,
+    tag: '', key: '', time: hhmmss(),
+  });
+  addLog(ok ? '— the observer stopped —' : `— the observer ended (exit code ${code ?? 'none: it was ended'}) —`, ok ? 'you' : 'err');
+}
+
+// What arrives between asking to start and hearing the run's number, kept for it.
+let early = null;
+
+$('start-btn').addEventListener('click', async () => {
+  $('start-btn').disabled = true;
+  early = [];
+  try {
+    const id = await invoke('start');
+    started(id);
+    for (const [kind, payload] of early.splice(0)) if (payload.run === id) (kind === 'line' ? onLine : onExit)(payload);
+  } catch (e) {
+    addLog(String(e), 'err');
+    addRow({ icon: 'x', tone: 'bad', group: 'problems', title: "The observer didn't start", detail: String(e), tag: '', key: '', time: hhmmss() });
+    setState('failed', "Didn't start");
+    $('start-btn').disabled = false;
+  } finally {
+    early = null;
+  }
+});
+
+$('stop-btn').addEventListener('click', () => {
+  stopAsked = true;
+  $('stop-btn').disabled = true;
+  hideQuestion();
+  setState('stopping', 'Stopping');
+  invoke('stop').catch((e) => addLog(String(e), 'err'));
+});
+
+$('folder-btn').addEventListener('click', () => { invoke('open_data_folder').catch((e) => addLog(String(e), 'err')); });
+
+// ---------- The API key ----------
+
+function keyState(set) {
+  $('key-state').textContent = set ? 'saved' : 'not set';
+  $('key-state').classList.toggle('on', set);
+}
+function keyMsg(text, cls = '') { $('key-msg').textContent = text; $('key-msg').className = `msg small ${cls}`; }
+$('key-btn').addEventListener('click', () => { keyMsg(''); $('key').value = ''; $('key-dialog').showModal(); $('key').focus(); });
+$('key-close').addEventListener('click', () => $('key-dialog').close());
+$('key-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const key = $('key').value.trim();
+  if (!key) { keyMsg('Paste the key first.', 'bad'); return; }
+  try {
+    keyState(await invoke('set_api_key', { key }));
+    $('key').value = '';
+    keyMsg(run ? "Saved. It's used from the next start." : 'Saved.', 'good');
+  } catch (err) { keyMsg(String(err), 'bad'); }
+});
+$('key-clear').addEventListener('click', async () => {
+  try { keyState(await invoke('set_api_key', { key: '' })); keyMsg('Removed.'); } catch (err) { keyMsg(String(err), 'bad'); }
+});
+
+// ---------- Lines from the observer ----------
+
+function onLine({ text, err }) {
+  if (!err && text.startsWith('@app ')) {
+    let m = null;
+    try { m = JSON.parse(text.slice(5)); } catch { /* not a message after all: shown below */ }
+    if (m) { onMessage(m); return; }
+  }
+  const s = /^(\d)\/3 {2}/.exec(text);
+  addLog(text, err ? 'err' : s ? 'step' : text.startsWith('[stream]') ? 'stream' : '');
+  if (s) {
+    toStep(Number(s[1]));
+    if (!asking) busy();
+    return;
+  }
+  if (err && stopAsked) return; // what it says on its way out after Stop is in the full log
+  const r = activity.line(text, err, hhmmss());
+  if (r) { addRow(r); learn(r); }
+}
+const onExit = ({ code }) => ended(code);
+
+listen('observer-line', ({ payload }) => {
+  if (early && run === null) { early.push(['line', payload]); return; }
+  if (payload.run === run) onLine(payload);
+});
+listen('observer-exit', ({ payload }) => {
+  if (early && run === null) { early.push(['exit', payload]); return; }
+  if (payload.run === run) onExit(payload);
+});
+
+(async () => {
+  const info = await invoke('app_info');
+  $('version').textContent = `Version ${info.version} · data in ${info.dataDir}`;
+  keyState(info.apiKeySet);
+  if (info.missing.length) {
+    $('missing').hidden = false;
+    $('missing').textContent = `This copy of the app is missing files it needs: ${info.missing.join(', ')}. Unpack the whole folder again.`;
+    $('start-btn').disabled = true;
+  }
+  if (info.running !== null) started(info.running);
+})().catch((e) => addLog(`The app didn't load: ${e}`, 'err'));

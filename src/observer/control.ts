@@ -32,8 +32,13 @@ export interface ControlOptions {
   portraits?: PortraitSource | null;
 }
 
-/** The control room page's files, at `web/control` in the repository (the same from `src` and from `dist`). */
-export const CONTROL_ROOM = fileURLToPath(new URL('../../web/control/', import.meta.url));
+/**
+ * The control room page's files: at `web/control` in the repository (the same from `src` and from `dist`), or where
+ * `OBSERVER_CONTROL_PAGES` says (the desktop app, whose observer.exe is one file).
+ */
+export const CONTROL_ROOM = process.env.OBSERVER_CONTROL_PAGES?.trim() || fileURLToPath(new URL('../../web/control/', import.meta.url));
+/** The control room's address, with the token after `#`, which the browser keeps to itself. */
+export const controlRoomUrl = (serverUrl: string, token: string) => `${serverUrl}/#token=${token}`;
 /** The page's files: what each path serves. Nothing else in the folder is served. */
 const PAGES: Record<string, { file: string; type: string }> = {
   '/': { file: 'index.html', type: 'text/html; charset=utf-8' },
@@ -83,7 +88,7 @@ export class ControlServer {
   get port(): number { return this.boundPort; }
   get url(): string { return `http://${CONTROL_HOST}:${this.boundPort}`; }
   /** The control room's address, with the token after `#`, which the browser keeps to itself. */
-  get roomUrl(): string { return `${this.url}/#token=${this.token}`; }
+  get roomUrl(): string { return controlRoomUrl(this.url, this.token); }
 
   async start(): Promise<string> {
     const server = createServer((req, res) => {
