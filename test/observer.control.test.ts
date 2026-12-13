@@ -1,6 +1,6 @@
 import { request } from 'node:http';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { tmpdir, networkInterfaces } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -8,6 +8,11 @@ import { CONTROL_ROOM, ControlServer } from '../src/observer/control.js';
 import { DEFAULT_PROFILE } from '../src/observer/profiles.js';
 import { type RunSummary, runSpectate } from '../src/observer/spectate.js';
 import { syntheticRecording } from './fixtures/observerSynthetic.js';
+
+vi.mock('node:os', async (original) => {
+  const os = await original<typeof import('node:os')>();
+  return { ...os, networkInterfaces: vi.fn(os.networkInterfaces) };
+});
 
 // SYNTHETIC TEST DATA only: a fake session behind the server, and the synthetic match (fixtures) for a dry run.
 
@@ -45,6 +50,70 @@ async function serve(commands: string[] = []) {
 }
 
 describe('observer control API (control.ts)', () => {
+  async function enablePhone(s: ControlServer) {
+    vi.mocked(networkInterfaces).mockReturnValueOnce({ Ethernet: [{
+      address: '192.168.1.40', family: 'IPv4', internal: false, netmask: '255.255.255.0', mac: '00:00:00:00:00:00', cidr: '192.168.1.40/24',
+    }] });
+    const response = await call(s.port, { path: '/api/remote', method: 'POST' });
+    expect(response.status).toBe(200);
+    const info = JSON.parse(response.body) as { urls: string[]; code: string; enabled: boolean };
+    const url = new URL(info.urls[0]!);
+    return { ...info, port: Number(url.port), headers: { host: url.host } };
+  }
+
+  it('pairs a phone explicitly, keeps PC credentials separate, and revokes access', async () => {
+    const commands: string[] = [];
+    const s = await serve(commands);
+    expect(JSON.parse((await call(s.port, { path: '/api/remote' })).body).enabled).toBe(false);
+    expect((await call(s.port, { path: '/api/remote', method: 'POST', auth: null })).status).toBe(401);
+    const phone = await enablePhone(s);
+    expect(phone.code).toMatch(/^\d{8}$/);
+    expect((await call(phone.port, { path: '/api/state', headers: phone.headers })).status).toBe(401);
+    expect((await call(phone.port, { path: '/api/pair', method: 'POST', auth: phone.code, headers: { ...phone.headers, origin: 'http://evil.example' } })).status).toBe(403);
+    expect((await call(phone.port, { path: '/api/pair', method: 'POST', auth: phone.code, headers: { host: `evil.example:${phone.port}` } })).status).toBe(403);
+    const paired = await call(phone.port, { path: '/api/pair', method: 'POST', auth: phone.code, headers: phone.headers });
+    expect(paired.status).toBe(200);
+    const auth = JSON.parse(paired.body).token as string;
+    expect(auth).not.toBe(TOKEN);
+    expect((await call(phone.port, { path: '/api/state', headers: phone.headers, auth })).status).toBe(200);
+    expect((await call(s.port, { path: '/api/state', auth })).status).toBe(401);
+    expect((await call(phone.port, { path: '/api/remote', method: 'DELETE', headers: phone.headers, auth })).status).toBe(403);
+    expect((await call(phone.port, { path: '/api/command', method: 'POST', headers: { ...phone.headers, 'content-type': 'application/json' }, auth, body: JSON.stringify({ line: ':take 3' }) })).status).toBe(200);
+    expect(commands).toEqual([':take 3']);
+    expect((await call(s.port, { path: '/api/remote', method: 'DELETE' })).status).toBe(200);
+    await expect(call(phone.port, { path: '/api/state', headers: phone.headers, auth })).rejects.toThrow();
+    expect((await call(s.port, { path: '/api/state' })).status).toBe(200);
+    const next = await enablePhone(s);
+    expect((await call(next.port, { path: '/api/state', headers: next.headers, auth })).status).toBe(401);
+  });
+
+  it('limits pairing guesses and expires the code without expiring an established token', async () => {
+    const s = await serve();
+    const phone = await enablePhone(s);
+    const pair = (code: string) => call(phone.port, { path: '/api/pair', method: 'POST', headers: phone.headers, auth: code });
+    for (let i = 0; i < 10; i++) expect((await pair('00000000')).status).toBe(401);
+    expect((await pair(phone.code)).status).toBe(429);
+    await call(s.port, { path: '/api/remote', method: 'DELETE' });
+    const next = await enablePhone(s);
+    const paired = await call(next.port, { path: '/api/pair', method: 'POST', headers: next.headers, auth: next.code });
+    const auth = JSON.parse(paired.body).token as string;
+    const now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now + 6 * 60_000);
+    try {
+      expect((await call(next.port, { path: '/api/pair', method: 'POST', headers: next.headers, auth: next.code })).status).toBe(429);
+      expect((await call(next.port, { path: '/api/state', headers: next.headers, auth })).status).toBe(200);
+    } finally { clock.mockRestore(); }
+    await s.stop();
+    await expect(call(next.port, { path: '/api/state', headers: next.headers, auth })).rejects.toThrow();
+  });
+
+  it('does not enable a remote without a private network address', async () => {
+    const s = await serve();
+    vi.mocked(networkInterfaces).mockReturnValueOnce({});
+    expect((await call(s.port, { path: '/api/remote', method: 'POST' })).status).toBe(500);
+    expect(JSON.parse((await call(s.port, { path: '/api/remote' })).body).enabled).toBe(false);
+  });
+
   it('answers only with the token, for this host, and not to other sites', async () => {
     const s = await serve();
     expect(s.url).toBe(`http://127.0.0.1:${s.port}`);

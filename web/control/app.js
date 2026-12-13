@@ -49,14 +49,49 @@ function askToken() {
   const d = $('token-dialog');
   if (!d.open) d.showModal();
 }
-$('token-form').addEventListener('submit', (e) => {
+$('token-form').addEventListener('submit', async (e) => {
   e.preventDefault(); // closed by hand: the page's policy allows no form submissions
-  const v = $('token-input').value.trim();
+  let v = $('token-input').value.trim();
   if (!v) return;
+  $('token-error').textContent = '';
+  if (/^\d{8}$/.test(v)) {
+    try {
+      const res = await fetch('/api/pair', { method: 'POST', headers: { Authorization: `Bearer ${v}` } });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body.error ?? 'Pairing failed.');
+      v = body.token;
+    } catch (e) { $('token-error').textContent = e.message; return; }
+  }
+  $('token-input').value = '';
   $('token-dialog').close();
   token = v; sessionStorage.setItem(TOKEN_KEY, v);
   connect();
 });
+
+// Phone access is explicitly enabled from the local control room; phones cannot manage pairing.
+const localRoom = ['127.0.0.1', 'localhost'].includes(location.hostname);
+$('phone-open').hidden = !localRoom;
+async function phoneAccess(method = 'GET') {
+  $('phone-enable').disabled = true; $('phone-disable').disabled = true;
+  try {
+    const res = await fetch('/api/remote', { method, headers: { Authorization: `Bearer ${token}` } });
+    const body = await res.json();
+    if (!res.ok) throw new Error(body.error ?? 'Could not change phone access.');
+    $('phone-addresses').replaceChildren(...body.urls.map((url) => {
+      const p = document.createElement('p'); p.textContent = url; return p;
+    }));
+    $('phone-code').textContent = body.enabled ? `Pairing code: ${body.code}` : '';
+    $('phone-note').textContent = body.enabled
+      ? `Pair before ${new Date(body.expiresAt).toLocaleTimeString()}. Paired phones stay connected until access is turned off or this match ends. Turn access off and on for a new code.`
+      : 'Phone access is off.';
+    $('phone-enable').hidden = body.enabled; $('phone-disable').hidden = !body.enabled;
+  } catch (e) { $('phone-note').textContent = e.message; }
+  finally { $('phone-enable').disabled = false; $('phone-disable').disabled = false; }
+}
+$('phone-open').addEventListener('click', () => { $('phone-dialog').showModal(); phoneAccess(); });
+$('phone-enable').addEventListener('click', () => phoneAccess('POST'));
+$('phone-disable').addEventListener('click', () => phoneAccess('DELETE'));
+$('phone-close').addEventListener('click', () => $('phone-dialog').close());
 
 // ---------- API ----------
 
