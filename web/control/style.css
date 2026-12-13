@@ -473,6 +473,9 @@ dialog .logo-lg { width: 46px; height: 46px; margin-bottom: 4px; }
 dialog h2 { margin: 0; font-size: 20px; }
 dialog p { margin: 0 0 6px; color: var(--muted); }
 dialog code { color: var(--text); font-family: var(--mono); }
+#phone-dialog > * + * { margin-top: 14px; }
+#phone-addresses, .pair-code { font-family: var(--mono); overflow-wrap: anywhere; user-select: text; }
+.pair-code { font-size: 20px; color: var(--gold, #d4a24c); }
 dialog .btn { align-self: flex-start; margin-top: 6px; }
 .label { display: flex; align-items: center; gap: 7px; font: 700 10.5px/1 var(--mono); text-transform: uppercase; letter-spacing: .2em; color: var(--muted); }
 .label::before { content: ''; width: 6px; height: 6px; transform: rotate(45deg); background: rgb(212 162 76 / .7); }
@@ -520,7 +523,7 @@ dialog .btn { align-self: flex-start; margin-top: 6px; }
   .fact dt { letter-spacing: .1em; font-size: 9.5px; }
   .fact.big dd { font-size: 18px; }
   .fights { max-height: 70vh; }
-  main { grid-template-columns: minmax(0, 1fr); grid-template-areas: "program" "center" "amber" "sapphire" "log"; padding: 10px 10px calc(78px + env(safe-area-inset-bottom)); gap: 10px; }
+  main { grid-template-columns: minmax(0, 1fr); grid-template-areas: "program" "amber" "sapphire" "center" "log"; padding: 10px 10px calc(78px + env(safe-area-inset-bottom)); gap: 10px; }
   .program { grid-template-columns: minmax(0, 1fr); padding: 12px; }
   .next { padding-left: 0; padding-top: 10px; border-left: 0; border-top: 1px solid var(--line); }
   .air-name { font-size: 21px; }

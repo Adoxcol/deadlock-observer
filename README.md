@@ -19,6 +19,8 @@ The same launcher in a window, for staff who'd rather not use a terminal. It nee
 
 To use it, unzip `deadlock-observer-<version>-windows-x64.zip`, keep its files together, and run `Deadlock Observer.exe`. Press Start and answer its questions. Once the spectator runs, the control room opens in a second window. The programs aren't signed, so SmartScreen may ask before the first start.
 
+For phone controls, open **Phone remote** in the PC's control room and **Enable phone access**. Connect your phone to the same trusted network, open the displayed address in its browser, and enter the eight-digit pairing code. Tap a player to follow them, or use Director, Lock, Pause and the fight controls without alt-tabbing. Pairing expires after five minutes; paired phones work until access is turned off or the match ends. Enable and pair again for the next match. If Windows prompts, allow the observer on private networks.
+
 Its data is in `%APPDATA%\com.deadlockpugs.observer`: `observer-settings.json`, `recordings/`, `live-events.log`, and `app.json` with the deadlock-api key. The key is typed in the app's API key dialog and kept in that user's own data folder; it is never part of the app's files, so a shared zip carries nobody's key. The folder button in the app opens the data folder.
 
 To build it (maintainers), with Node.js and Rust:
@@ -28,6 +30,11 @@ git clone https://github.com/deadlock-api/deadlock-api ..\deadlock-api
 node app/live-events/build.mjs ..\deadlock-api
 node app/scripts/package.mjs
 ```
+
+For a Windows setup installer, run `node app/scripts/setup.mjs` with NSIS 3 installed (or pass `--makensis <path>`).
+It creates `app/dist/Deadlock-Observer-<version>-Setup.exe`, installs for the current user, and adds desktop and Start
+menu shortcuts plus an uninstaller. Settings and recordings in AppData are retained on uninstall. The installer needs
+Microsoft Edge WebView2 already installed. `--skip-build` packages an already-built portable folder.
 
 `build.mjs` patches that checkout for Windows (`patch.mjs`) and copies `live-events.exe` and deadlock-api's licence into `app/build/`. It also needs `protoc` (or `PROTOC` set to it), and deadlock-api asks for Rust 1.93 or newer (`--old-rust` patches the one line that needs it). `package.mjs` makes `observer.exe` (`bundle-observer.mjs`, Node's single executable applications), builds the window (`cargo build --release` in `app/src-tauri`), and puts everything, with the licences, into `app/dist/Deadlock Observer/` and a zip. `--live-events <file>` takes another `live-events.exe`; `--no-zip` skips the zip. Build outputs are not committed. See the [observer guide](docs/OBSERVER.md#desktop-app) for what the window does and how it is kept apart from the spectator.
 

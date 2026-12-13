@@ -955,12 +955,12 @@ commands above, so a screen can do what the terminal does and nothing the agent 
 `"controlPort": 3131` in the launcher's settings) starts a small HTTP server in the spectator, `control.ts`, with Node's own
 `http` and no new dependency. Without it nothing listens, as before.
 
-- **This PC only.** It listens on `127.0.0.1` and answers only requests that name it (`127.0.0.1:<port>` or
+- **Local by default.** It listens on `127.0.0.1` and answers only requests that name it (`127.0.0.1:<port>` or
   `localhost:<port>`, against DNS rebinding) and carry `Authorization: Bearer <token>`. The spectator prints the token at
   the start; it is new each run, and the launcher keeps one for all the matches it follows, so a screen reconnects without
   a new one. A request from another site's page (its `Origin`) is refused, and there are no CORS headers, so a web page
   can't drive the camera through the browser. The API carries telemetry ahead of the picture (who the director wants next,
-  the run's log), which must stay with the staff: a phone remote comes later, with pairing.
+  the run's log), which must stay with the staff. The optional phone listener below uses separate credentials.
 - `GET /api/state`: JSON. While the roster is being checked, only `{ gate }`, as the terminal shows. Then: the hold and
   pause, the hero on air, the director's mode, action, reason and the hero it wants, the picture (where it comes from, the
   delay and where it came from, the game time it shows, the newest telemetry), the console's state, counts of cuts, queued
@@ -995,6 +995,30 @@ Invoke-RestMethod http://127.0.0.1:3131/api/command -Method Post -Headers $h -Co
 Tested with a fake session and a dry run of the synthetic match (`observer.control.test.ts`), not yet with a live client.
 
 ### Control room
+
+#### Phone remote
+
+In the PC's control room, press **Phone remote → Enable phone access**. On a phone connected to the same trusted
+Wi-Fi/LAN, open a displayed address and enter the eight-digit pairing code. No app install is needed. Tap a hero to
+take them until **Director**, or use **Follow**, **Lock**, **Pause/Resume**, **Overview** and **Kill on screen**.
+The phone layout puts the player lists first and keeps camera buttons at the bottom. Every command uses the existing
+spectator handler, including roster, telemetry-delay and dead-player guards.
+
+Access is off by default. Enabling it starts a second HTTP listener on a free port, accepting private IPv4 peers and
+only the PC's enumerated private IPv4 Host addresses. The original desktop listener stays on loopback. The phone uses
+a separate random bearer token obtained through `POST /api/pair` with the pairing code in the Authorization header.
+Codes expire after five minutes and allow at most ten attempts total. Turn access off and on to renew pairing.
+Pairing details are returned only by the authenticated desktop `/api/remote` endpoint (GET status, POST enable,
+DELETE disable), never the phone listener, telemetry or logs. Host and Origin checks apply before pairing, and no
+CORS access is granted. **Turn off phone access** disconnects phones and revokes their tokens. Match end or stopping
+the observer also closes the listener; enable and pair again for another match.
+
+Use a trusted private network: local HTTP is not encrypted. If Windows prompts, allow the observer on private networks.
+Guest Wi-Fi/client isolation can prevent a connection; try the normal home network and the address of its adapter.
+No router port forwarding is needed. Tests cover pairing, expiry, attempt limits, separate tokens, host/origin checks,
+command dispatch and revocation. A physical phone controlling a live game still needs verification.
+
+#### Desktop and shared controls
 
 With `--control` the spectator also prints `Control room: http://127.0.0.1:<port>/#token=…`: open it in a browser on this PC.
 The page is `web/control` (HTML, CSS and plain JavaScript: no build step, no dependency). It reads the token from the part
@@ -1187,7 +1211,7 @@ Settled: an `-insecure` client can't use a lobby's spectator slot (the fourth ru
 | P3 framing on a real client (built, §7: `--framing`, `--overview`, `--clean-feed`, off by default) | Run live twice (fifth and sixth runs): `spec_goto` moves the free camera, `spec_player` brings it back, the clean feed's reply format is `name = value`. Still to check: the overview rules of the sixth run's fix on screen (the field of view among them), how far a dolly step goes, and the clean feed's saved values after a run that stops first (built, tested against a fake console) |
 | The control room with a live client (built, §7) | A live run with `--control`: checked on a dry run of a recording only |
 | The desktop app with a live client (built, §7) | A live run from the app: a live match through deadlock-api with download-ahead, following the client, the API key dialog. Checked on a dry run of a recording only; the whole app's memory over a real run isn't measured yet |
-| A phone remote | Pairing a phone with the control API over the local network; it listens on this PC only until then |
+| Phone remote on a live client (built) | Optional LAN listener and pairing from the control room; tested with synthetic sessions. Still needs a physical phone through Windows Firewall during a live match |
 | Overlays for the stream | Hero state at the picture's moment rather than telemetry's, so nothing on stream runs ahead of the match |
 | Pressing the cut key from a program | Steam's automation clause (Subscriber Agreement 4.C); the observer account owner's decision |
 | Joining a match automatically with a bot account | Steam and game coordinator automation; not planned |

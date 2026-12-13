@@ -1,8 +1,9 @@
 // The spectator's control API: a small HTTP server on this PC that screens (the control room, a phone remote, later
 // overlays) and scripts use to see the session and send it the same commands the terminal takes. Node's own http, no
-// framework. It never listens beyond this PC: a phone remote comes later, with pairing (docs/OBSERVER.md §7).
+// framework. Phone access is an opt-in second listener with separate credentials and short-lived pairing.
 
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
+import { networkInterfaces } from 'node:os';
 import { readFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -50,7 +51,7 @@ const PAGE_POLICY = "default-src 'none'; script-src 'self'; style-src 'self'; co
 /** A hero's portrait: `/hero/<hero id>/icon` or `/hero/<hero id>/card`. */
 const PORTRAIT_PATH = /^\/hero\/(\d{1,4})\/(icon|card)$/;
 
-/** It listens here only: the API carries telemetry ahead of the picture, which must not reach the players. */
+/** The desktop API stays local even when the separate phone listener is enabled. */
 export const CONTROL_HOST = '127.0.0.1';
 /** Command bodies are a line of text; anything longer is refused. */
 const MAX_BODY = 4096;
@@ -59,6 +60,16 @@ const MAX_LINE = 200;
 const MAX_STREAMS = 8;
 /** A stream that stops reading falls this far behind (bytes) before it's dropped. */
 const MAX_BACKLOG = 1 << 20;
+
+/** Only private IPv4 LANs are offered; no public interfaces or DNS names. */
+export function privateAddress(address: string): boolean {
+  return /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(address);
+}
+
+function lanAddresses(): string[] {
+  return [...new Set(Object.values(networkInterfaces()).flatMap((rows) =>
+    (rows ?? []).filter((r) => r.family === 'IPv4' && !r.internal && privateAddress(r.address)).map((r) => r.address)))];
+}
 
 /**
  * The control API. Every request needs `Authorization: Bearer <token>`; requests naming another host (DNS rebinding) or
@@ -79,6 +90,64 @@ export class ControlServer {
   private streams = new Set<ServerResponse>();
   private timer: ReturnType<typeof setInterval> | null = null;
   private boundPort = 0;
+  private remote: Server | null = null;
+  private remoteStreams = new Set<ServerResponse>();
+  private remoteHosts: string[] = [];
+  private remoteToken = '';
+  private pairCode = '';
+  private pairUntil = 0;
+  private pairAttempts = 0;
+  private remoteBusy = false;
+  private stopping = false;
+
+  private remoteInfo() {
+    return { enabled: this.remote !== null, urls: this.remoteHosts.map((h) => `http://${h}`),
+      code: this.pairCode, expiresAt: this.pairUntil };
+  }
+
+  private async enableRemote() {
+    if (this.remote) return;
+    const addresses = lanAddresses();
+    if (!addresses.length) throw new Error('Connect this PC to a private Wi-Fi or Ethernet network first.');
+    const server = createServer((req, res) => {
+      try { this.handle(req, res, true); } catch { this.json(res, 500, { error: 'phone remote error' }); }
+    });
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(0, '0.0.0.0', () => { server.off('error', reject); resolve(); });
+    });
+    this.remote = server;
+    if (this.stopping) { await this.disableRemote(); return; }
+    const port = (server.address() as AddressInfo).port;
+    this.remoteHosts = addresses.map((a) => `${a}:${port}`);
+    this.remoteToken = randomBytes(24).toString('base64url');
+    this.pairCode = String(randomInt(10000000, 100000000));
+    this.pairUntil = Date.now() + 5 * 60_000;
+    this.pairAttempts = 0;
+  }
+
+  private async disableRemote() {
+    const server = this.remote; this.remote = null;
+    this.remoteHosts = []; this.remoteToken = ''; this.pairCode = ''; this.pairUntil = 0;
+    for (const s of this.remoteStreams) { this.streams.delete(s); s.end(); }
+    this.remoteStreams.clear();
+    if (server) {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  }
+
+  private async manageRemote(req: IncomingMessage, res: ServerResponse) {
+    if (req.method === 'GET') return this.json(res, 200, this.remoteInfo());
+    if (req.method !== 'POST' && req.method !== 'DELETE') return this.json(res, 405, { error: 'use GET, POST or DELETE' });
+    if (this.remoteBusy || this.stopping) return this.json(res, 409, { error: 'Phone remote is changing; try again.' });
+    this.remoteBusy = true;
+    try {
+      if (req.method === 'POST') await this.enableRemote(); else await this.disableRemote();
+      this.json(res, 200, this.remoteInfo());
+    } catch (e) { this.json(res, 500, { error: (e as Error).message }); }
+    finally { this.remoteBusy = false; }
+  }
 
   constructor(private o: ControlOptions) {
     this.token = o.token ?? randomBytes(24).toString('base64url');
@@ -108,6 +177,8 @@ export class ControlServer {
   log(line: string) { if (this.streams.size) this.push('log', { at: Date.now(), line }); }
 
   async stop() {
+    this.stopping = true;
+    await this.disableRemote();
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
     for (const s of this.streams) s.end();
@@ -118,33 +189,43 @@ export class ControlServer {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 
-  private handle(req: IncomingMessage, res: ServerResponse) {
+  private handle(req: IncomingMessage, res: ServerResponse, remote = false) {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    const local = [`${CONTROL_HOST}:${this.boundPort}`, `localhost:${this.boundPort}`];
+    const local = remote ? this.remoteHosts : [`${CONTROL_HOST}:${this.boundPort}`, `localhost:${this.boundPort}`];
+    const peer = req.socket.remoteAddress ?? '';
+    if (remote && peer !== CONTROL_HOST && !privateAddress(peer)) return this.json(res, 403, { error: 'private network only' });
     if (!local.includes(req.headers.host ?? '')) return this.json(res, 403, { error: 'wrong host' });
     const origin = req.headers.origin;
     if (origin !== undefined && !local.some((h) => origin === `http://${h}`)) return this.json(res, 403, { error: 'requests from other sites are refused' });
     const path = (req.url ?? '/').split('?')[0] ?? '/';
+    if (remote && path === '/api/remote') return this.json(res, 403, { error: 'Manage phone access from the PC.' });
+    if (remote && path === '/api/pair' && req.method === 'POST') {
+      if (Date.now() > this.pairUntil || this.pairAttempts >= 10) return this.json(res, 429, { error: 'Pairing expired or locked. Turn phone access off and on from the PC.' });
+      this.pairAttempts++;
+      if (req.headers.authorization !== `Bearer ${this.pairCode}`) return this.json(res, 401, { error: 'Incorrect pairing code.' });
+      return this.json(res, 200, { token: this.remoteToken });
+    }
     const page = PAGES[path];
     if (page && this.o.pages && req.method === 'GET') return this.page(res, this.o.pages, page);
     const hero = PORTRAIT_PATH.exec(path);
     if (hero && req.method === 'GET') return this.portrait(res, Number(hero[1]), hero[2] as PortraitSize);
-    if (!this.authorized(req.headers.authorization)) {
+    if (!this.authorized(req.headers.authorization, remote ? this.remoteToken : this.token)) {
       res.setHeader('WWW-Authenticate', 'Bearer');
       return this.json(res, 401, { error: 'send the token the spectator printed: Authorization: Bearer <token>' });
     }
+    if (!remote && path === '/api/remote') { void this.manageRemote(req, res); return; }
     if (path === '/api/state' && req.method === 'GET') return this.json(res, 200, this.safeState());
-    if (path === '/api/events' && req.method === 'GET') return this.openStream(res);
+    if (path === '/api/events' && req.method === 'GET') return this.openStream(res, remote);
     if (path === '/api/command' && req.method === 'POST') return this.command(req, res);
     if (path === '/api/state' || path === '/api/events' || path === '/api/command') return this.json(res, 405, { error: `not with ${req.method}` });
     return this.json(res, 404, { error: 'not found' });
   }
 
-  private authorized(header: string | undefined): boolean {
+  private authorized(header: string | undefined, token: string): boolean {
     const m = /^Bearer (\S+)$/.exec(header ?? '');
     if (!m) return false;
-    const got = Buffer.from(m[1]!); const want = Buffer.from(this.token);
+    const got = Buffer.from(m[1]!); const want = Buffer.from(token);
     return got.length === want.length && timingSafeEqual(got, want);
   }
 
@@ -166,12 +247,13 @@ export class ControlServer {
     });
   }
 
-  private openStream(res: ServerResponse) {
+  private openStream(res: ServerResponse, remote = false) {
     if (this.streams.size >= MAX_STREAMS) return this.json(res, 503, { error: `at most ${MAX_STREAMS} event streams at once` });
     res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', Connection: 'keep-alive' });
     res.write('retry: 2000\n\n');
     this.streams.add(res);
-    res.on('close', () => this.streams.delete(res));
+    if (remote) this.remoteStreams.add(res);
+    res.on('close', () => { this.streams.delete(res); this.remoteStreams.delete(res); });
     this.write(res, 'state', this.safeState());
   }
 
