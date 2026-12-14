@@ -2,6 +2,7 @@
 // observer's questions as cards, an activity list of what it did, and while the spectator runs, its state in tiles and
 // commands at the bottom. Everything the observer prints is shown as text (textContent), never as markup.
 import { Activity, choiceIcon, choiceParts, questionCard } from './activity.js';
+import { mountUpdater } from './updater.js';
 
 const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
@@ -478,9 +479,16 @@ function ended(code) {
 // What arrives between asking to start and hearing the run's number, kept for it.
 let early = null;
 
+const updates = mountUpdater({ invoke, listen, document,
+  isRunning: () => run !== null || early !== null,
+  setBusy: (busy) => { $('start-btn').disabled = busy || run !== null || !$('missing').hidden; },
+});
+setInterval(() => updates.check(), 6 * 60 * 60 * 1000);
+
 $('start-btn').addEventListener('click', async () => {
   $('start-btn').disabled = true;
   early = [];
+  updates.refresh();
   try {
     const id = await invoke('start');
     started(id);
@@ -492,6 +500,7 @@ $('start-btn').addEventListener('click', async () => {
     $('start-btn').disabled = false;
   } finally {
     early = null;
+    updates.refresh();
   }
 });
 
@@ -547,7 +556,7 @@ function onLine({ text, err }) {
   const r = activity.line(text, err, hhmmss());
   if (r) { addRow(r); learn(r); }
 }
-const onExit = ({ code }) => ended(code);
+const onExit = ({ code }) => { ended(code); updates.refresh(); };
 
 listen('observer-line', ({ payload }) => {
   if (early && run === null) { early.push(['line', payload]); return; }

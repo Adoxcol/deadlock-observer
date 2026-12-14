@@ -241,3 +241,8 @@ dialog h2 { font-size: 17px; }
 .msg:empty { display: none; }
 .msg.good { color: var(--ok-text); }
 .msg.bad { color: var(--bad); }
+#update-dialog { width: min(600px, calc(100vw - 40px)); }
+#update-dialog > * + * { margin-top: 14px; }
+#update-notes { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto; font: 12px/1.5 var(--mono); }
+#update-notes:empty { display: none; }
+#update-status { color: var(--brass-hi); }

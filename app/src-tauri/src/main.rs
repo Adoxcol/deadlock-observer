@@ -18,6 +18,7 @@ use std::time::Duration;
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder, Window, WindowEvent};
+use tauri_plugin_updater::UpdaterExt;
 
 /// The observer's lines for the app start with this, then JSON; every other line is its log.
 const APP_PREFIX: &str = "@app ";
@@ -40,6 +41,101 @@ struct Observer {
     last_id: u64,
     /// The main window was closed: leave once the run has stopped.
     quit_when_stopped: bool,
+    updating: bool,
+}
+
+#[derive(Serialize)]
+struct UpdateInfo { version: String, notes: String }
+
+#[derive(Clone, Serialize)]
+struct UpdateProgress { downloaded: u64, total: Option<u64> }
+
+/// The page cannot supply an update URL or file: the built-in signed feed is the only source.
+#[tauri::command]
+async fn check_update(window: Window, app: AppHandle) -> Result<Option<UpdateInfo>, String> {
+    from_main(&window)?;
+    let updater = app.updater_builder().timeout(Duration::from_secs(20)).build().map_err(|e| e.to_string())?;
+    updater.check().await.map(|update| update.map(|u| UpdateInfo {
+        version: u.version, notes: u.body.unwrap_or_default(),
+    })).map_err(|e| format!("Could not check for updates: {e}"))
+}
+
+#[tauri::command]
+async fn install_update(window: Window, app: AppHandle) -> Result<(), String> {
+    from_main(&window)?;
+    {
+        let state = app.state::<AppState>();
+        let mut obs = state.observer.lock().map_err(|e| e.to_string())?;
+        begin_update(&mut obs)?;
+    }
+    let result = async {
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let dir = exe.parent().ok_or("Cannot find the application folder")?;
+        let updater = app.updater_builder()
+            .timeout(Duration::from_secs(20))
+            .installer_arg(format!("/OBSERVERPID={}", std::process::id()))
+            // NSIS requires /D last, without quotes, including when the path contains spaces.
+            .installer_arg(format!("/D={}", dir.display()))
+            .build().map_err(|e| e.to_string())?;
+        let mut update = updater.check().await.map_err(|e| e.to_string())?.ok_or("Already up to date")?;
+        update.timeout = Some(Duration::from_secs(600));
+        let mut downloaded = 0u64;
+        let mut last_event = std::time::Instant::now();
+        let bytes = update.download(|chunk, total| {
+            downloaded += chunk as u64;
+            if last_event.elapsed() >= Duration::from_millis(200) || total == Some(downloaded) {
+                let _ = app.emit_to("main", "update-progress", UpdateProgress { downloaded, total });
+                last_event = std::time::Instant::now();
+            }
+        }, || {}).await.map_err(|e| format!("Update download or signature verification failed: {e}"))?;
+        // The updater verifies the signature before returning bytes. No active match can start while updating.
+        update.install(bytes).map_err(|e| format!("Could not start the update installer: {e}"))
+    }.await;
+    if let Ok(mut obs) = app.state::<AppState>().observer.lock() { obs.updating = false; }
+    result
+}
+
+fn begin_update(obs: &mut Observer) -> Result<(), String> {
+    update_allowed(obs.run.is_some(), obs.updating)?;
+    obs.updating = true;
+    Ok(())
+}
+
+fn update_allowed(running: bool, updating: bool) -> Result<(), String> {
+    if running { return Err("Stop the observer before installing an update.".into()); }
+    if updating { return Err("An update is already in progress.".into()); }
+    Ok(())
+}
+
+#[cfg(test)]
+mod update_tests {
+    use super::*;
+
+    #[test]
+    fn cannot_update_during_a_match_or_another_update() {
+        assert!(update_allowed(true, false).is_err());
+        assert!(update_allowed(true, true).is_err());
+        assert!(update_allowed(false, true).is_err());
+        assert!(update_allowed(false, false).is_ok());
+        let mut observer = Observer::default();
+        assert!(begin_update(&mut observer).is_ok());
+        assert!(begin_update(&mut observer).is_err());
+    }
+
+    #[test]
+    #[ignore = "requires OBSERVER_TEST_INSTALLER pointing to a signed release executable"]
+    fn release_signature_accepts_original_and_rejects_tampering() {
+        use base64::Engine;
+        let decode = |value: &str| String::from_utf8(base64::engine::general_purpose::STANDARD.decode(value.trim()).unwrap()).unwrap();
+        let config: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let key = minisign_verify::PublicKey::decode(&decode(config["plugins"]["updater"]["pubkey"].as_str().unwrap())).unwrap();
+        let file = std::env::var("OBSERVER_TEST_INSTALLER").expect("Set OBSERVER_TEST_INSTALLER");
+        let signature = minisign_verify::Signature::decode(&decode(&std::fs::read_to_string(format!("{file}.sig")).unwrap())).unwrap();
+        let mut bytes = std::fs::read(file).unwrap();
+        key.verify(&bytes, &signature, false).unwrap();
+        bytes[100] ^= 1;
+        assert!(key.verify(&bytes, &signature, false).is_err());
+    }
 }
 
 struct Paths {
@@ -141,6 +237,7 @@ fn set_api_key(window: Window, state: State<'_, AppState>, key: String) -> Resul
 fn start(window: Window, app: AppHandle, state: State<'_, AppState>) -> Result<u64, String> {
     from_main(&window)?;
     let mut obs = state.observer.lock().map_err(|e| e.to_string())?;
+    if obs.updating { return Err("Wait for the update to finish before starting the observer.".into()); }
     if let Some(run) = &obs.run { return Ok(run.id); }
     let p = &state.paths;
     let gone = missing(p);
@@ -333,6 +430,7 @@ fn bin_dir() -> PathBuf {
 
 fn main() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let data = app.path().app_data_dir()?;
             app.manage(AppState { observer: Mutex::new(Observer::default()), paths: Paths { bin: bin_dir(), data } });
@@ -355,7 +453,7 @@ fn main() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![app_info, set_api_key, start, send, stop, open_room, open_data_folder])
+        .invoke_handler(tauri::generate_handler![app_info, set_api_key, start, send, stop, open_room, open_data_folder, check_update, install_update])
         .run(tauri::generate_context!())
         .expect("the app didn't start");
 }
