@@ -1005,27 +1005,46 @@ Tested with a fake session and a dry run of the synthetic match (`observer.contr
 
 ### Control room
 
-#### Phone remote
+#### Remote room (phone and internet)
 
-In the PC's control room, press **Phone remote → Enable phone access**. On a phone connected to the same trusted
-Wi-Fi/LAN, open a displayed address and enter the eight-digit pairing code. No app install is needed. Tap a hero to
-take them until **Director**, or use **Follow**, **Lock**, **Pause/Resume**, **Overview** and **Kill on screen**.
-The phone layout puts the player lists first and keeps camera buttons at the bottom. Every command uses the existing
-spectator handler, including roster, telemetry-delay and dead-player guards.
+Open **Remote room** on the PC and press **Create invite link** (or use your Wi-Fi only, for trusted networks).
+A guest scans the QR code or opens the link from **Copy invite link**. It carries the join code after `#`, which
+browsers don't send to servers, so guests only enter their name and wait. Their request appears at the top:
+**Let them control** hands over the camera, **Watch only** lets them in as a viewer, **Decline** turns them away.
+**More options** has the address and eight-digit code to type by hand, a new invite, and adding Wi-Fi or internet access.
+Names are self-reported, not verified identities. Approve only people you expect. Up to 16 guests can join.
+Approved guests see the match, logs and participant list. **Give control** lets one guest use **Show now**, **Follow**,
+**Director**, **Lock**, **Pause/Resume**, **Overview** and **Kill on screen**. Other guests can request control.
+The host can remove guests or take control back; a host camera command also takes control back automatically.
+Existing roster, telemetry-delay and dead-player guards still apply. Overview is experimental and may clip through buildings.
 
-Access is off by default. Enabling it starts a second HTTP listener on a free port, accepting private IPv4 peers and
-only the PC's enumerated private IPv4 Host addresses. The original desktop listener stays on loopback. The phone uses
-a separate random bearer token obtained through `POST /api/pair` with the pairing code in the Authorization header.
-Codes expire after five minutes and allow at most ten attempts total. Turn access off and on to renew pairing.
-Pairing details are returned only by the authenticated desktop `/api/remote` endpoint (GET status, POST enable,
-DELETE disable), never the phone listener, telemetry or logs. Host and Origin checks apply before pairing, and no
-CORS access is granted. **Turn off phone access** disconnects phones and revokes their tokens. Match end or stopping
-the observer also closes the listener; enable and pair again for another match.
+Access is off by default and resets when the match or observer ends. The join code and its invite expire after 30 minutes and
+locks after ten incorrect guesses; **Replace this invite** renews it without disconnecting approved guests.
+Turning on the second kind of access keeps a code that is still valid. Each browser
+has its own token, scoped to LAN or internet. Pending guests cannot read telemetry, logs or other people's names.
+No token appears in the participant list. Remote guests cannot run host-only commands or manage access.
+After 15 seconds without a heartbeat a controller loses control; inactive sessions expire after five minutes.
+Pending requests expire after five minutes even if still polling. Handover invalidates commands from the old controller,
+including requests still uploading. Commands are never queued for reconnection.
 
-Use a trusted private network: local HTTP is not encrypted. If Windows prompts, allow the observer on private networks.
-Guest Wi-Fi/client isolation can prevent a connection; try the normal home network and the address of its adapter.
-No router port forwarding is needed. Tests cover pairing, expiry, attempt limits, separate tokens, host/origin checks,
-command dispatch and revocation. A physical phone controlling a live game still needs verification.
+LAN uses a separate private-IPv4 HTTP listener. Use a trusted network because local HTTP is not encrypted;
+allow private-network access if Windows asks. Guest Wi-Fi isolation can prevent connections.
+Internet sharing uses the bundled, version-pinned cloudflared helper, launched only when requested, forwarding to a
+separate loopback-only guest listener. The desktop administration endpoint is never forwarded. Host and Origin checks
+apply before authentication; no CORS access is granted. The helper stops when sharing or the observer stops.
+The link is shown only once the helper reports a connected tunnel, which needs outbound TCP port 7844.
+DNS filters (Pi-hole, AdGuard) often block `trycloudflare.com`; allow it and its subdomains for the PC and guests.
+**Stop the internet link only** revokes internet guests while LAN access remains; **Stop sharing** stops both.
+
+Cloudflare Quick Tunnels are experimental: the HTTPS address changes each session and has no uptime guarantee.
+No account, domain, router forwarding or guest software is required. Approved guest traffic passes through Cloudflare.
+Quick Tunnels do not support SSE, so remote screens poll once a second; the PC retains its local SSE connection.
+See [Cloudflare's documented limitations](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/).
+The packager downloads cloudflared 2026.12.0 from the official release and verifies its pinned SHA-256 before bundling it.
+Source developers can run `node app/scripts/fetch-cloudflared.mjs` on Windows or set `OBSERVER_CLOUDFLARED` to their helper.
+
+Tests cover approval, scoped tokens, expiry, controller handover, host takeover, revocation and tunnel teardown using
+synthetic sessions. A physical phone controlling a live game still needs verification.
 
 #### Desktop and shared controls
 

@@ -61,7 +61,7 @@
       <div class="fact"><dt>Console</dt><dd id="f-console">–</dd></div>
       <div class="fact"><dt>Cuts</dt><dd id="f-cuts">–</dd></div>
     </dl>
-    <button id="phone-open" type="button" class="btn" hidden>Phone remote</button>
+    <button id="phone-open" type="button" class="btn btn-ghost" hidden>Remote room</button>
     <div id="status" class="status" role="status" data-kind="wait"><span class="lamp" aria-hidden="true"></span><span id="status-text">Connecting…</span></div>
   </header>
 
@@ -70,6 +70,12 @@
     <div><h2>Roster check</h2><p id="gate-text"></p><p class="muted">The room opens once the check that this PC doesn't play in the match passes.</p></div>
   </div>
 
+  <section id="remote-banner" class="card remote-banner" data-kind="wait" hidden>
+    <p id="remote-state" role="status">Join the room to connect.</p>
+    <button id="remote-request" class="btn btn-go" type="button" hidden>Ask for control</button>
+    <details><summary>People</summary><div id="remote-people" class="people"></div></details>
+    <button id="remote-leave" class="btn btn-ghost btn-sm" type="button" hidden>Leave</button>
+  </section>
   <main id="room">
     <section class="program card ornate" aria-label="On air">
       <div class="air">
@@ -178,24 +184,68 @@
         <circle class="logo-pupil" cx="16" cy="16.5" r="2.4"/>
       </svg>
       <span class="eyebrow">Control room</span>
-      <h2>Connect to the spectator</h2>
-      <p>On your phone, enter the pairing code shown in the PC's Phone remote panel. On the PC, paste the spectator's token.</p>
-      <label for="token-input" class="label">Pairing code or token</label>
+      <h2 id="token-title">Connect to the spectator</h2>
+      <p id="token-help">Enter your name and the host's join code, then wait for approval.</p>
+      <label id="guest-name-label" for="guest-name" class="label">Your name</label>
+      <input id="guest-name" class="input" maxlength="32" autocomplete="nickname" placeholder="So the host knows it's you">
+      <label id="token-label" for="token-input" class="label">Join code or token</label>
       <input id="token-input" class="input" spellcheck="false" autocomplete="off">
       <p id="token-error" role="alert"></p>
-      <button type="submit" class="btn btn-primary">Connect</button>
+      <button id="token-submit" type="submit" class="btn btn-primary">Connect</button>
     </form>
   </dialog>
   <dialog id="phone-dialog" class="card ornate">
-    <h2>Phone remote</h2>
-    <p>Connect your phone to the same trusted network as this PC. Enable access, then open one of these addresses in your phone's browser.</p>
-    <div id="phone-addresses"></div>
-    <p id="phone-code" class="pair-code"></p>
-    <p id="phone-note" role="status">Phone access is off.</p>
-    <p>If Windows asks, allow the observer on private networks. Guest Wi-Fi may block connections between devices. Keep this staff screen away from players: it shows upcoming action.</p>
-    <button id="phone-enable" type="button" class="btn btn-primary">Enable phone access</button>
-    <button id="phone-disable" type="button" class="btn" hidden>Turn off phone access</button>
-    <button id="phone-close" type="button" class="btn">Close</button>
+    <header class="rr-head">
+      <h2>Remote room</h2>
+      <button id="phone-close" type="button" class="btn btn-ghost btn-sm">Close</button>
+    </header>
+    <p id="phone-note" class="rr-note" role="status" hidden></p>
+
+    <section id="rr-start" class="rr-start">
+      <p>Let someone else watch the match or run the camera from their phone or browser. They install nothing, and nobody gets in until you say yes.</p>
+      <button id="internet-enable" type="button" class="btn btn-primary rr-big">Create invite link</button>
+      <button id="phone-enable" type="button" class="rr-link">Everyone is on my Wi-Fi: use that instead</button>
+    </section>
+
+    <section id="rr-people" hidden>
+      <h3 class="rr-title">People</h3>
+      <div id="phone-people" class="people" aria-live="polite"></div>
+    </section>
+
+    <section id="rr-invite" hidden>
+      <h3 class="rr-title">Invite someone</h3>
+      <div id="rr-kinds" class="rr-kinds" hidden></div>
+      <div id="rr-share" class="rr-share">
+        <canvas id="phone-qr" role="img" aria-label="QR code of the invite link"></canvas>
+        <div class="rr-how">
+          <p><b>On a phone:</b> scan this code.</p>
+          <p><b>Anyone else:</b> send them the link.</p>
+          <button id="rr-copy" type="button" class="btn btn-primary">Copy invite link</button>
+          <p class="rr-fine">Works until <span id="rr-until"></span>. Don't show this screen to players: it's ahead of the game.</p>
+        </div>
+      </div>
+      <div id="rr-expired" hidden>
+        <p>This invite has expired. People already in the room stay connected.</p>
+        <button id="rr-renew-big" type="button" class="btn btn-primary">Make a new invite</button>
+      </div>
+    </section>
+
+    <details id="rr-more" class="rr-more" hidden>
+      <summary>More options</summary>
+      <p class="rr-fine">To type it by hand: <span id="phone-addresses"></span>, join code <span id="phone-code"></span>.</p>
+      <div class="rr-buttons">
+        <button id="phone-renew" type="button" class="btn btn-ghost btn-sm">Replace this invite</button>
+        <button id="phone-add" type="button" class="btn btn-ghost btn-sm">Also allow my Wi-Fi</button>
+        <button id="internet-add" type="button" class="btn btn-ghost btn-sm">Also allow the internet</button>
+        <button id="internet-disable" type="button" class="btn btn-ghost btn-sm">Stop the internet link only</button>
+      </div>
+      <p class="rr-fine">Internet links go through Cloudflare. They're free and experimental, and can drop.</p>
+    </details>
+
+    <footer id="rr-foot" class="rr-foot" hidden>
+      <button id="phone-disable" type="button" class="btn btn-danger">Stop sharing</button>
+      <span class="rr-fine">Disconnects everyone.</span>
+    </footer>
   </dialog>
 </body>
 </html>

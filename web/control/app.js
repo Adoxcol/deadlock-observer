@@ -1,6 +1,8 @@
 // The control room: the spectator's control API (src/observer/control.ts) in a browser. Plain JavaScript, no build step.
 // Every name on screen comes from telemetry, so text goes in with textContent, never as HTML.
 
+import { qrMatrix } from './qr.js';
+
 const TOKEN_KEY = 'observer-control-token';
 const QUIET = /^:(status|roster|help)$/; // answered to the asker only, so their replies are shown here
 const MAX_LOG = 400;
@@ -22,6 +24,12 @@ const $ = (id) => document.getElementById(id);
 let token = takeToken();
 let state = null;
 let streamOk = false;
+let remoteSession = null;
+let remoteConnected = false;
+let remotePollRunning = false;
+let remotePollTimer;
+let remoteCursor = 0;
+const localRoom = ['127.0.0.1', 'localhost'].includes(location.hostname);
 
 // ---------- Token ----------
 
@@ -36,8 +44,28 @@ function takeToken() {
   return sessionStorage.getItem(TOKEN_KEY);
 }
 
+/** An invite (`#join=12345678`) fills in the join code, so a guest only types a name. The browser never sends this part. */
+function takeInvite() {
+  const code = /(?:^#|&)join=(\d{8})(?:&|$)/.exec(location.hash)?.[1];
+  if (!code || localRoom) return false;
+  history.replaceState(null, '', location.pathname + location.search);
+  $('token-input').value = code;
+  showJoinCode(false);
+  return true;
+}
+/** The code stays out of the way while an invite's code works; a refused one brings the field back. */
+function showJoinCode(shown) {
+  $('token-label').hidden = !shown; $('token-input').hidden = !shown;
+  $('token-help').textContent = localRoom ? "Paste the spectator's token."
+    : shown ? "Enter your name and the host's join code, then wait for approval."
+    : 'Type your name. The host then lets you in.';
+}
+showJoinCode(true);
+takeInvite();
+
 // A new run's address pasted into this tab changes only the part after `#`, which doesn't reload the page: take it here.
 addEventListener('hashchange', () => {
+  if (takeInvite()) { $('token-error').textContent = ''; if (!token) askToken(); return; }
   const t = takeToken();
   if (!t || t === token) return;
   token = t;
@@ -55,63 +83,264 @@ $('token-form').addEventListener('submit', async (e) => {
   if (!v) return;
   $('token-error').textContent = '';
   if (/^\d{8}$/.test(v)) {
+    const submit = $('token-form').querySelector('button[type="submit"]');
+    if (submit.disabled) return;
+    submit.disabled = true;
     try {
-      const res = await fetch('/api/pair', { method: 'POST', headers: { Authorization: `Bearer ${v}` } });
+      const res = await fetch('/api/pair', { method: 'POST', headers: { Authorization: `Bearer ${v}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: $('guest-name').value.trim() }), signal: AbortSignal.timeout(8000) });
       const body = await res.json();
       if (!res.ok) throw new Error(body.error ?? 'Pairing failed.');
       v = body.token;
-    } catch (e) { $('token-error').textContent = e.message; return; }
+    } catch (e) { $('token-error').textContent = e.message; showJoinCode(true); return; }
+    finally { submit.disabled = false; }
   }
-  $('token-input').value = '';
+  $('token-input').value = ''; showJoinCode(true);
   $('token-dialog').close();
   token = v; sessionStorage.setItem(TOKEN_KEY, v);
   connect();
 });
 
 // Phone access is explicitly enabled from the local control room; phones cannot manage pairing.
-const localRoom = ['127.0.0.1', 'localhost'].includes(location.hostname);
 $('phone-open').hidden = !localRoom;
-async function phoneAccess(method = 'GET') {
-  $('phone-enable').disabled = true; $('phone-disable').disabled = true;
+$('guest-name-label').hidden = localRoom; $('guest-name').hidden = localRoom;
+$('remote-banner').hidden = localRoom;
+if (!localRoom) {
+  $('token-title').textContent = 'Join the control room'; $('token-submit').textContent = 'Ask to join';
+  $('room').hidden = true; $('token-input').inputMode = 'numeric'; }
+let hostBusy = false;
+let hostPolling = false;
+let hostError = ''; // a failed action's reason, kept through the refreshes until the next action
+async function phoneAccess(method = 'GET', path = '/api/remote', data) {
+  if (hostBusy || (method === 'GET' && hostPolling)) return;
+  if (method === 'GET') hostPolling = true;
+  else {
+    hostBusy = true; hostError = '';
+    if (method === 'POST' && path === '/api/internet') showNote('Creating the link. This takes a few seconds…');
+    for (const b of $('phone-dialog').querySelectorAll('button')) b.disabled = true;
+  }
   try {
-    const res = await fetch('/api/remote', { method, headers: { Authorization: `Bearer ${token}` } });
+    const res = await fetch(path, { method, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      ...(data ? { body: JSON.stringify(data) } : {}), signal: AbortSignal.timeout(55_000) });
     const body = await res.json();
-    if (!res.ok) throw new Error(body.error ?? 'Could not change phone access.');
-    $('phone-addresses').replaceChildren(...body.urls.map((url) => {
-      const p = document.createElement('p'); p.textContent = url; return p;
-    }));
-    $('phone-code').textContent = body.enabled ? `Pairing code: ${body.code}` : '';
-    $('phone-note').textContent = body.enabled
-      ? `Pair before ${new Date(body.expiresAt).toLocaleTimeString()}. Paired phones stay connected until access is turned off or this match ends. Turn access off and on for a new code.`
-      : 'Phone access is off.';
-    $('phone-enable').hidden = body.enabled; $('phone-disable').hidden = !body.enabled;
-  } catch (e) { $('phone-note').textContent = e.message; }
-  finally { $('phone-enable').disabled = false; $('phone-disable').disabled = false; }
+    if (!res.ok) throw new Error(body.error ?? 'Could not change remote access.');
+    if (method !== 'GET' || !hostBusy) renderHostRoom(body);
+  } catch (e) {
+    if (method !== 'GET') hostError = e.message;
+    if (method !== 'GET' || !hostBusy) showNote(hostError || e.message, 'bad');
+  } finally {
+    if (method === 'GET') hostPolling = false; else hostBusy = false;
+    if (!hostBusy) for (const b of $('phone-dialog').querySelectorAll('button')) b.disabled = false;
+  }
+}
+function showNote(text, kind = '') {
+  const note = $('phone-note');
+  note.hidden = !text; note.dataset.kind = kind;
+  if (note.textContent !== text) note.textContent = text;
+}
+/** Off: one button. On: who's here (requests first), the invite, then everything rarely needed. */
+function renderHostRoom(body) {
+  const on = body.enabled || body.internetEnabled;
+  showNote(hostError || body.internetError, 'bad');
+  $('rr-start').hidden = on;
+  for (const id of ['rr-people', 'rr-invite', 'rr-more', 'rr-foot']) $(id).hidden = !on;
+  $('phone-add').hidden = body.enabled; $('internet-add').hidden = body.internetEnabled;
+  $('internet-disable').hidden = !(body.internetEnabled && body.enabled);
+  renderInvite(body);
+  renderPeople($('phone-people'), body, true);
+  const waiting = body.participants.filter((p) => p.connected && (!p.approved || p.wantsControl)).length;
+  const open = $('phone-open');
+  open.textContent = waiting ? `Remote room · ${waiting} waiting` : 'Remote room';
+  open.classList.toggle('btn-alert', waiting > 0); open.classList.toggle('btn-ghost', waiting === 0);
 }
 $('phone-open').addEventListener('click', () => { $('phone-dialog').showModal(); phoneAccess(); });
-$('phone-enable').addEventListener('click', () => phoneAccess('POST'));
+for (const id of ['phone-enable', 'phone-add']) $(id).addEventListener('click', () => phoneAccess('POST'));
+for (const id of ['internet-enable', 'internet-add']) $(id).addEventListener('click', () => phoneAccess('POST', '/api/internet'));
+for (const id of ['phone-renew', 'rr-renew-big']) $(id).addEventListener('click', () => phoneAccess('POST', '/api/remote/renew'));
 $('phone-disable').addEventListener('click', () => phoneAccess('DELETE'));
+$('internet-disable').addEventListener('click', () => phoneAccess('DELETE', '/api/internet'));
 $('phone-close').addEventListener('click', () => $('phone-dialog').close());
+if (localRoom) setInterval(() => { if (token) phoneAccess(); }, 2000);
+
+let inviteUrl = null; // the address being shared, when there is more than one
+let inviteText = '';
+function renderInvite(body) {
+  const addresses = [...(body.internetUrl ? [['Anywhere', body.internetUrl]] : []),
+    ...body.urls.map((url, i) => [i ? `My network (${new URL(url).hostname})` : 'My Wi-Fi', url])];
+  if (!addresses.length) { inviteUrl = null; inviteText = ''; return; }
+  if (!addresses.some(([, url]) => url === inviteUrl)) inviteUrl = addresses[0][1];
+  const expired = Date.now() > body.expiresAt;
+  $('rr-share').hidden = expired; $('rr-expired').hidden = !expired;
+  $('rr-until').textContent = new Date(body.expiresAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  $('phone-addresses').textContent = inviteUrl; $('phone-code').textContent = expired ? '(expired)' : body.code;
+
+  // Rebuilt only when the addresses change, so a refresh can't replace a button under the pointer.
+  const kinds = $('rr-kinds'); const key = JSON.stringify(addresses);
+  if (kinds.dataset.key !== key) {
+    kinds.dataset.key = key;
+    kinds.replaceChildren(...addresses.map(([name, url]) => {
+      const b = document.createElement('button'); b.type = 'button'; b.textContent = name; b.dataset.url = url;
+      b.addEventListener('click', () => { inviteUrl = url; phoneAccess(); });
+      return b;
+    }));
+  }
+  kinds.hidden = expired || addresses.length < 2;
+  for (const b of kinds.children) b.setAttribute('aria-pressed', String(b.dataset.url === inviteUrl));
+
+  const text = `${inviteUrl}/#join=${body.code}`;
+  if (text !== inviteText) { inviteText = text; drawQr(text); }
+}
+$('rr-copy').addEventListener('click', async () => {
+  const done = await copyText(inviteText);
+  $('rr-copy').textContent = done ? 'Copied. Now paste it' : "Couldn't copy: see More options";
+  setTimeout(() => { $('rr-copy').textContent = 'Copy invite link'; }, 2500);
+});
+function drawQr(text) {
+  const canvas = $('phone-qr');
+  const grid = qrMatrix(text);
+  canvas.hidden = !grid; // too long to fit: the link still works
+  if (!grid) return;
+  const scale = 6; const quiet = 4; // the standard's empty border, in modules
+  canvas.width = canvas.height = (grid.length + 2 * quiet) * scale;
+  const g = canvas.getContext('2d');
+  g.fillStyle = '#fff'; g.fillRect(0, 0, canvas.width, canvas.height);
+  g.fillStyle = '#000';
+  grid.forEach((row, y) => row.forEach((dark, x) => { if (dark) g.fillRect((x + quiet) * scale, (y + quiet) * scale, scale, scale); }));
+}
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch { /* refused or missing: the older way below */ }
+  // Inside the dialog: the rest of the page can't take focus while it's open.
+  const area = document.createElement('textarea'); area.value = text; area.className = 'sr';
+  $('phone-dialog').append(area); area.select();
+  const done = document.execCommand('copy'); area.remove();
+  return done;
+}
+
+/** What a host can do with someone: [action, label, look]. At most one green button per person: the likely next step. */
+function personActions(person, session) {
+  if (person.host) return session.controller ? [['takeback', 'Take back control', 'btn-primary']] : [];
+  if (!person.approved) return [...(person.connected ? [['approve-control', 'Let them control', 'btn-go']] : []), ['approve', 'Watch only', 'btn-ghost'], ['remove', 'Decline', 'btn-danger']];
+  const give = person.id !== session.controller && person.connected;
+  return [...(give ? [['control', 'Give control', person.wantsControl ? 'btn-go' : 'btn-ghost']] : []), ['remove', 'Remove', 'btn-danger']];
+}
+function personStatus(person, session) {
+  if (!person.host && !person.connected) return ['off', 'Lost connection'];
+  if (!person.approved) return ['ask', 'Wants to join. Only let in people you know'];
+  if (person.host ? !session.controller : person.id === session.controller) return ['control', 'Controls the camera'];
+  return person.wantsControl ? ['ask', 'Asks for camera control'] : ['watch', 'Watching'];
+}
+function renderPeople(container, session, host) {
+  // Rows and buttons are kept while they mean the same, so a refresh can't replace one under a finger.
+  const existing = new Map([...container.children].map((row) => [row.dataset.id, row]));
+  const people = [{ id: 'host', host: true, approved: true, connected: true, name: host ? 'You (this PC)' : 'Host' }, ...session.participants];
+  for (const person of people) {
+    let row = existing.get(person.id);
+    if (!row) {
+      row = document.createElement('div'); row.className = 'person'; row.dataset.id = person.id;
+      const text = document.createElement('div'); text.className = 'person-text';
+      text.append(document.createElement('b'), document.createElement('span'));
+      row.append(text); container.append(row);
+    }
+    const [kind, status] = personStatus(person, session);
+    row.dataset.kind = kind;
+    row.querySelector('b').textContent = `${person.name}${person.id === session.self ? ' (you)' : ''}`;
+    row.querySelector('span').textContent = status;
+    const actions = host ? personActions(person, session) : []; const key = JSON.stringify(actions);
+    if (row.dataset.actions !== key) {
+      row.dataset.actions = key;
+      for (const b of row.querySelectorAll('button')) b.remove();
+      row.append(...actions.map(([action, label, look]) => {
+        const b = document.createElement('button'); b.type = 'button'; b.className = `btn btn-sm ${look}`; b.dataset.action = action; b.textContent = label;
+        b.addEventListener('click', () => phoneAccess('POST', '/api/participants', { id: person.id, action }));
+        return b;
+      }));
+    }
+    existing.delete(person.id);
+  }
+  for (const row of existing.values()) row.remove();
+}
+
+function remoteBanner(text, kind) { $('remote-state').textContent = text; $('remote-banner').dataset.kind = kind; $('remote-leave').hidden = !token; }
+function renderRemoteSession(session) {
+  remoteSession = session;
+  const self = session.participants.find((p) => p.id === session.self);
+  const mine = session.approved && session.controller === session.self;
+  if (!session.approved) remoteBanner('Waiting for the host to let you in…', 'wait');
+  else if (mine) remoteBanner('You control the camera. Tap a player to show them.', 'control');
+  else remoteBanner(`You're watching. ${session.participants.find((p) => p.id === session.controller)?.name ?? 'The host'} controls the camera.`, 'watch');
+  $('remote-request').hidden = !session.approved || mine;
+  $('remote-request').disabled = !!self?.wantsControl;
+  $('remote-request').textContent = self?.wantsControl ? 'Asked. Waiting for the host' : 'Ask for control';
+  renderPeople($('remote-people'), session, false);
+  syncRemoteControls();
+}
+function syncRemoteControls() {
+  if (localRoom) return;
+  const enabled = remoteConnected && remoteSession?.approved && remoteSession.controller === remoteSession.self;
+  for (const b of document.querySelectorAll('button[data-cmd], #cmd button, #cmd-line')) b.disabled = !enabled;
+}
+async function remoteAction(path) {
+  const response = await fetch(path, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(8000) });
+  if (!response.ok) throw new Error('Remote access changed. Reconnect or ask the host.');
+  return response.json();
+}
+$('remote-request').addEventListener('click', () => remoteAction('/api/control/request').then(renderRemoteSession).catch((e) => { $('remote-state').textContent = e.message; }));
+$('remote-leave').addEventListener('click', async () => {
+  try { await remoteAction('/api/leave'); } catch { /* forgetting the token still disconnects this browser */ }
+  token = null; sessionStorage.removeItem(TOKEN_KEY); remoteSession = null; remoteConnected = false;
+  $('room').hidden = true; $('remote-people').replaceChildren(); remoteBanner('You left the room.', 'watch'); syncRemoteControls(); askToken();
+});
+async function pollRemote() {
+  if (remotePollRunning || !token) return;
+  remotePollRunning = true;
+  const auth = token;
+  try {
+    const path = remoteSession?.approved ? `/api/poll?after=${remoteCursor}` : '/api/session';
+    const response = await fetch(path, { headers: { Authorization: `Bearer ${auth}` }, signal: AbortSignal.timeout(8000) });
+    if (token !== auth) return;
+    if (response.status === 401 || response.status === 403) {
+      token = null; sessionStorage.removeItem(TOKEN_KEY); remoteSession = null;
+      $('room').hidden = true; $('remote-people').replaceChildren(); remoteBanner('You were disconnected. Ask the host for a new invite.', 'bad');
+      askToken(); return;
+    }
+    if (!response.ok) throw new Error('Connection interrupted');
+    const body = await response.json();
+    remoteConnected = true;
+    renderRemoteSession(body.session ?? body);
+    if (body.state) {
+      $('room').classList.remove('stale'); render(body.state); syncRemoteControls();
+      for (const item of body.logs) addLog(item.line);
+      remoteCursor = body.cursor;
+    } else if (!body.approved) { $('room').hidden = true; setStatus('Waiting for approval', 'warn'); }
+  } catch {
+    remoteConnected = false; remoteBanner('Connection lost. Trying again… If the host stopped sharing, ask for a new invite.', 'bad'); $('remote-request').hidden = true; stale();
+  } finally {
+    remotePollRunning = false; syncRemoteControls();
+    if (token) remotePollTimer = setTimeout(pollRemote, 1000);
+  }
+}
 
 // ---------- API ----------
 
 async function command(line) {
   if (!token) { askToken(); return; }
+  if (!localRoom && (!remoteConnected || remoteSession?.controller !== remoteSession?.self)) { addLog('Ask the host for camera control first.', 'bad'); return; }
   try {
     const res = await fetch('/api/command', {
-      method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ line }),
+      method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ line, epoch: remoteSession?.epoch }), signal: AbortSignal.timeout(8000),
     });
     if (res.status === 401) { askToken(); return; }
     const body = await res.json();
     if (!res.ok) { addLog(`not sent (${res.status}): ${body.error ?? 'error'}`, 'bad'); return; }
     // Other commands' replies come back through the log stream; questions are answered here only.
-    if (QUIET.test(line) || !streamOk) for (const r of body.replies) addLog(r, 'reply');
+    if (QUIET.test(line) || (localRoom && !streamOk)) for (const r of body.replies) addLog(r, 'reply');
   } catch (e) { addLog(`not sent: ${e.message}`, 'bad'); }
 }
 
 /** Reads the server-sent events with fetch, which can send the token (EventSource can't). Reconnects on its own. */
 async function connect() {
-  if (!token) { setStatus('No token', 'bad'); askToken(); return; }
+  if (!token) { setStatus(localRoom ? 'No token' : 'Not joined', 'bad'); askToken(); return; }
+  if (!localRoom) { clearTimeout(remotePollTimer); remoteSession = null; remoteCursor = 0; return pollRemote(); }
   if (connect.running) return;
   connect.running = true;
   try {
