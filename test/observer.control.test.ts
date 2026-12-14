@@ -50,6 +50,65 @@ async function serve(commands: string[] = []) {
 }
 
 describe('observer control API (control.ts)', () => {
+  it('protects internet guests with approval, controller epochs and host takeover', async () => {
+    let port = 0; let exit = () => {}; const stop = vi.fn(async () => {}); const commands: string[] = [];
+    const s = new ControlServer({ port: 0, token: TOKEN,
+      tunnelFactory: async (p, onExit) => { port = p; exit = onExit; return {url:'https://test.trycloudflare.com',stop}; },
+      handlers: {state: () => ({match: 'synthetic'}),command: (line) => { commands.push(line); return []; }},
+    });
+    servers.push(s); await s.start();
+    const info = JSON.parse((await call(s.port, {path:'/api/internet',method:'POST'})).body);
+    const headers = {host:'observer-remote.local',origin:info.internetUrl,'content-type':'application/json'};
+    const api = (path: string, auth: string, data?: unknown) => call(port, {path,auth,headers,method:data ? 'POST':'GET',body:data ? JSON.stringify(data):undefined});
+    const manage = async (id: string, action: string) => JSON.parse((await call(s.port,{path:'/api/participants',method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({id,action})})).body);
+    expect((await api('/api/state', TOKEN)).status).toBe(401);
+    const a = JSON.parse((await api('/api/pair',info.code,{name:'Alice'})).body);
+    const b = JSON.parse((await api('/api/pair',info.code,{name:'Bob'})).body);
+    expect((await api('/api/poll',a.token)).status).toBe(403);
+    expect(JSON.parse((await api('/api/session',a.token)).body).participants).toHaveLength(1);
+    for (const path of ['/api/remote','/api/internet','/api/participants']) expect((await api(path,a.token,{})).status).toBe(403);
+    await manage(a.id,'approve'); await manage(b.id,'approve');
+    expect((await api('/api/poll',a.token)).status).toBe(200);
+    expect((await api('/api/command',a.token,{line:':take 3'})).status).toBe(403);
+    let epoch = (await manage(a.id,'control')).epoch;
+    expect((await api('/api/command',a.token,{line:':quit',epoch})).status).toBe(403);
+    expect((await api('/api/command',a.token,{line:':take 3',epoch})).status).toBe(200);
+    await manage(b.id,'control');
+    expect((await api('/api/command',a.token,{line:':pause',epoch})).status).toBe(403);
+    epoch = (await manage(a.id,'control')).epoch;
+    await call(s.port,{path:'/api/command',method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({line:':release'})});
+    expect((await api('/api/command',a.token,{line:':pause',epoch})).status).toBe(403);
+    await manage(a.id,'remove');
+    expect((await api('/api/session',a.token)).status).toBe(401);
+    expect(commands).toEqual([':take 3',':release']);
+    exit(); await vi.waitFor(() => expect(stop).toHaveBeenCalled());
+    const ended = JSON.parse((await call(s.port,{path:'/api/remote'})).body);
+    expect(ended.internetEnabled).toBe(false); expect(ended.participants).toEqual([]);
+  });
+
+  it('cleans up when the tunnel exits before creation resolves', async () => {
+    const stop = vi.fn(async () => {});
+    const s = new ControlServer({port:0,token:TOKEN,handlers:{state:()=>null,command:()=>[]},
+      tunnelFactory:async (_p,onExit)=>{ onExit(); return {url:'https://test.trycloudflare.com',stop}; }});
+    servers.push(s); await s.start();
+    const info = JSON.parse((await call(s.port,{path:'/api/internet',method:'POST'})).body);
+    expect(info.internetEnabled).toBe(false); expect(stop).toHaveBeenCalledOnce();
+  });
+
+  it('keeps a shared join code when the other kind of access is turned on, and drops it with the last one', async () => {
+    const s = new ControlServer({port:0,token:TOKEN,handlers:{state:()=>null,command:()=>[]},
+      tunnelFactory:async()=>({url:'https://test.trycloudflare.com',stop:async()=>{}})});
+    servers.push(s); await s.start();
+    const internet = async (method: string) => JSON.parse((await call(s.port,{path:'/api/internet',method})).body);
+    const { code } = await internet('POST');
+    expect(code).toMatch(/^\d{8}$/);
+    expect((await enablePhone(s)).code).toBe(code);
+    expect((await internet('DELETE')).code).toBe(code);
+    expect(JSON.parse((await call(s.port,{path:'/api/remote',method:'DELETE'})).body).code).toBe('');
+    await internet('POST');
+    expect((await internet('DELETE')).code).toBe('');
+  });
+
   async function enablePhone(s: ControlServer) {
     vi.mocked(networkInterfaces).mockReturnValueOnce({ Ethernet: [{
       address: '192.168.1.40', family: 'IPv4', internal: false, netmask: '255.255.255.0', mac: '00:00:00:00:00:00', cidr: '192.168.1.40/24',
@@ -71,14 +130,19 @@ describe('observer control API (control.ts)', () => {
     expect((await call(phone.port, { path: '/api/state', headers: phone.headers })).status).toBe(401);
     expect((await call(phone.port, { path: '/api/pair', method: 'POST', auth: phone.code, headers: { ...phone.headers, origin: 'http://evil.example' } })).status).toBe(403);
     expect((await call(phone.port, { path: '/api/pair', method: 'POST', auth: phone.code, headers: { host: `evil.example:${phone.port}` } })).status).toBe(403);
-    const paired = await call(phone.port, { path: '/api/pair', method: 'POST', auth: phone.code, headers: phone.headers });
-    expect(paired.status).toBe(200);
+    const paired = await call(phone.port, { path: '/api/pair', method: 'POST', auth: phone.code, headers: { ...phone.headers, "content-type": "application/json" }, body: JSON.stringify({name: "Phone"}) });
+    expect(paired.status).toBe(202);
     const auth = JSON.parse(paired.body).token as string;
     expect(auth).not.toBe(TOKEN);
+    expect((await call(phone.port, { path: '/api/state', headers: phone.headers, auth })).status).toBe(403);
+    const id = JSON.parse(paired.body).id;
+    const manage = (action: string) => call(s.port, { path: '/api/participants', method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({id, action}) });
+    await manage('approve');
+    const epoch = JSON.parse((await manage('control')).body).epoch;
     expect((await call(phone.port, { path: '/api/state', headers: phone.headers, auth })).status).toBe(200);
     expect((await call(s.port, { path: '/api/state', auth })).status).toBe(401);
     expect((await call(phone.port, { path: '/api/remote', method: 'DELETE', headers: phone.headers, auth })).status).toBe(403);
-    expect((await call(phone.port, { path: '/api/command', method: 'POST', headers: { ...phone.headers, 'content-type': 'application/json' }, auth, body: JSON.stringify({ line: ':take 3' }) })).status).toBe(200);
+    expect((await call(phone.port, { path: '/api/command', method: 'POST', headers: { ...phone.headers, 'content-type': 'application/json' }, auth, body: JSON.stringify({ line: ':take 3', epoch }) })).status).toBe(200);
     expect(commands).toEqual([':take 3']);
     expect((await call(s.port, { path: '/api/remote', method: 'DELETE' })).status).toBe(200);
     await expect(call(phone.port, { path: '/api/state', headers: phone.headers, auth })).rejects.toThrow();
@@ -95,10 +159,16 @@ describe('observer control API (control.ts)', () => {
     expect((await pair(phone.code)).status).toBe(429);
     await call(s.port, { path: '/api/remote', method: 'DELETE' });
     const next = await enablePhone(s);
-    const paired = await call(next.port, { path: '/api/pair', method: 'POST', headers: next.headers, auth: next.code });
+    const paired = await call(next.port, { path: '/api/pair', method: 'POST', headers: { ...next.headers, 'content-type': 'application/json' }, auth: next.code, body: JSON.stringify({name: 'Phone'}) });
     const auth = JSON.parse(paired.body).token as string;
+    await call(s.port, {path:'/api/participants',method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({id:JSON.parse(paired.body).id,action:'approve'})});
     const now = Date.now();
-    const clock = vi.spyOn(Date, 'now').mockReturnValue(now + 6 * 60_000);
+    const clock = vi.spyOn(Date, 'now');
+    for (let minute = 4; minute <= 28; minute += 4) {
+      clock.mockReturnValue(now + minute * 60_000);
+      await call(next.port, {path:'/api/session',headers:next.headers,auth});
+    }
+    clock.mockReturnValue(now + 31 * 60_000);
     try {
       expect((await call(next.port, { path: '/api/pair', method: 'POST', headers: next.headers, auth: next.code })).status).toBe(429);
       expect((await call(next.port, { path: '/api/state', headers: next.headers, auth })).status).toBe(200);
@@ -207,7 +277,7 @@ describe('observer control API (control.ts)', () => {
     const bare = await serve();
     expect((await call(bare.port, { path: '/', auth: null })).status).toBe(401);
     // The repository's own page is there to serve.
-    for (const f of ['index.html', 'app.js', 'style.css']) expect(existsSync(join(CONTROL_ROOM, f))).toBe(true);
+    for (const f of ['index.html', 'app.js', 'qr.js', 'style.css']) expect(existsSync(join(CONTROL_ROOM, f))).toBe(true);
   });
 
   it('serves hero portraits without the token, for this host only, and nothing else under /hero', async () => {

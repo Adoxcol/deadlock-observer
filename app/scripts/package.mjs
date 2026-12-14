@@ -30,6 +30,7 @@ if (!leLicense) {
 }
 
 const run = (file, args, cwd = root) => execFileSync(file, args, { cwd, stdio: 'inherit' });
+run(process.execPath, [join(appDir, 'scripts', 'fetch-cloudflared.mjs')]);
 run(process.execPath, [join(appDir, 'scripts', 'bundle-observer.mjs')]);
 run('cargo', ['build', '--release'], join(appDir, 'src-tauri'));
 
@@ -38,6 +39,7 @@ mkdirSync(join(out, 'web'), { recursive: true });
 copyFileSync(join(appDir, 'src-tauri', 'target', 'release', 'deadlock-observer.exe'), join(out, `${name}.exe`));
 copyFileSync(join(build, 'observer.exe'), join(out, 'observer.exe'));
 copyFileSync(liveEvents, join(out, 'live-events.exe'));
+copyFileSync(join(build, 'cloudflared.exe'), join(out, 'cloudflared.exe'));
 cpSync(join(root, 'web', 'control'), join(out, 'web', 'control'), { recursive: true });
 copyFileSync(join(root, 'LICENSE'), join(out, 'LICENSE.txt'));
 
@@ -56,6 +58,11 @@ const notices = [
   `The Deadlock Observer code, packed into Node.js ${process.version} (https://nodejs.org) as a single executable. Node.js is`,
   'MIT licensed: Copyright Node.js contributors. All rights reserved. It includes third-party code under the licences',
   `listed in https://github.com/nodejs/node/blob/${process.version}/LICENSE.`,
+  '',
+  '== cloudflared.exe ==',
+  'Unmodified Cloudflare cloudflared 2026.12.0 (https://github.com/cloudflare/cloudflared).',
+  'Runs only when you create an experimental internet sharing link. Copyright Cloudflare, Inc.',
+  readFileSync(join(build, 'cloudflared.LICENSE.txt'), 'utf8').trim(),
   '',
   `== ${name}.exe ==`,
   'Built with Tauri (https://tauri.app) and the Rust crates it uses, under the MIT and/or Apache-2.0 licences',
@@ -77,8 +84,9 @@ const readme = [
   `  Double-click "${name}.exe" and press Start. It starts live-events on this PC (no Docker needed), checks`,
   '  Deadlock\'s console, and asks which match to follow: each question is a card, answered with a click or its',
   '  number. Once it runs, the control room opens in a second window.',
-  '  For phone controls: Phone remote > Enable phone access. Open the displayed address on a phone on the same',
-  '  trusted Wi-Fi/LAN and enter the pairing code. Pair again each match. Allow private-network access if Windows asks.',
+  '  For phone controls: Remote room > Create invite link. Your crew scan the QR code or open the link in a browser',
+  '  and type a name; you press "Let them control" or "Watch only". One person controls the camera at a time.',
+  '  Internet links use Cloudflare Quick Tunnels (experimental, no uptime guarantee). No guest install is needed.',
   '  Updates are checked on startup and every six hours. Use Updates > Update and restart after stopping the observer.',
   '  Update downloads are signature-verified and preserve your settings and recordings.',
   '',
@@ -91,7 +99,7 @@ const readme = [
   'Where it keeps things',
   '  %APPDATA%\\com.deadlockpugs.observer: settings (observer-settings.json), recordings, live-events.log and the',
   '  API key you saved. The folder button in the app opens it. Online services are deadlock-api (match lookups,',
-  '  hero portraits) and Valve\'s broadcast relay. Optional phone access shares control and telemetry on your LAN.',
+  '  hero portraits) and Valve\'s broadcast relay. Optional internet sharing sends approved guests telemetry through Cloudflare.',
   '',
   'Keep these files together: the app runs observer.exe and live-events.exe from its own folder, and the control',
   'room\'s page is in web\\control. The programs aren\'t signed, so Windows SmartScreen may ask before the first start',

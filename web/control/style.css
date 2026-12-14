@@ -84,8 +84,15 @@ button:focus-visible, input:focus-visible { outline: 2px solid rgb(212 162 76 / 
 /* The slanted brass slab: one main action per area. */
 .btn-primary { background: var(--brass); color: var(--bg); border-radius: 0; clip-path: var(--ticket); padding: 0 20px; }
 .btn-primary:hover { background: var(--brass-hi); }
+.btn:disabled, .tkt:disabled, .chip-btn:disabled { opacity: .4; cursor: not-allowed; }
 .btn-ghost { background: transparent; border-color: var(--line); color: var(--text); }
 .btn-ghost:hover { background: var(--raised); border-color: rgb(212 162 76 / .4); }
+.btn-go { background: var(--accent); color: var(--bg); }
+.btn-go:hover { background: #8ac7af; }
+.btn-danger { background: transparent; border-color: var(--danger); color: #ef8275; }
+.btn-danger:hover { background: var(--danger); color: #fff; }
+.btn-alert { border-color: var(--warn); background: var(--warn); color: var(--bg); }
+.btn-alert:hover { background: var(--brass-hi); }
 .btn-sm { height: 30px; padding: 0 10px; font-size: 11.5px; }
 .btn-primary.btn-sm { padding: 0 16px; }
 
@@ -473,9 +480,58 @@ dialog .logo-lg { width: 46px; height: 46px; margin-bottom: 4px; }
 dialog h2 { margin: 0; font-size: 20px; }
 dialog p { margin: 0 0 6px; color: var(--muted); }
 dialog code { color: var(--text); font-family: var(--mono); }
-#phone-dialog > * + * { margin-top: 14px; }
-#phone-addresses, .pair-code { font-family: var(--mono); overflow-wrap: anywhere; user-select: text; }
-.pair-code { font-size: 20px; color: var(--gold, #d4a24c); }
+/* ---------- Remote room: green lets someone in, red ends something, brass is the next step ---------- */
+
+#phone-dialog { width: min(560px, calc(100vw - 24px)); max-height: calc(100vh - 40px); overflow: hidden auto; }
+#phone-dialog > * + * { margin-top: 18px; }
+#phone-dialog .btn { margin-top: 0; }
+.rr-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.rr-title { margin: 0 0 8px; font: 700 10.5px/1.2 var(--mono); text-transform: uppercase; letter-spacing: .2em; color: var(--muted); }
+.rr-note { padding: 10px 12px; border-left: 3px solid var(--brass); background: var(--raised); color: var(--text); }
+.rr-note[data-kind="bad"] { border-color: var(--danger); }
+.rr-start { display: flex; flex-direction: column; align-items: center; gap: 14px; text-align: center; padding: 8px 0 4px; }
+.rr-start p { color: var(--text); font-size: 15px; }
+#phone-dialog .rr-big { align-self: center; height: 50px; padding: 0 32px; font-size: 16px; }
+dialog.ornate::after { bottom: 0; right: 0; } /* hanging over the edge would make the dialog scroll */
+dialog .input { flex: none; height: 44px; font-size: 16px; } /* 16px: phones zoom into smaller fields */
+.rr-link { border: 0; background: none; padding: 6px; color: var(--muted); text-decoration: underline; text-underline-offset: 3px; }
+.rr-link:hover { color: var(--text); }
+.rr-link:disabled { opacity: .4; cursor: not-allowed; }
+.rr-share { display: flex; flex-wrap: wrap; align-items: center; gap: 18px; }
+#phone-qr { display: block; width: 190px; height: 190px; border-radius: var(--r); image-rendering: pixelated; }
+.rr-how { flex: 1 1 210px; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.rr-how p { margin: 0; color: var(--text); }
+.rr-fine, .rr-how .rr-fine { margin: 0; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.rr-kinds { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.rr-kinds button { padding: 6px 12px; border: 1px solid var(--line); border-radius: var(--r); background: none; color: var(--muted); }
+.rr-kinds button[aria-pressed="true"] { border-color: var(--brass); color: var(--text); background: var(--raised); }
+.rr-more summary, .remote-banner summary { cursor: pointer; color: var(--muted); }
+.rr-more > * + * { margin-top: 10px; }
+.rr-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.rr-foot { display: flex; align-items: center; gap: 12px; padding-top: 16px; border-top: 1px solid var(--line); }
+
+.people { display: flex; flex-direction: column; gap: 8px; }
+.person { order: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; border: 1px solid var(--line); border-left: 3px solid var(--line); border-radius: var(--r); }
+.person-text { flex: 1 1 150px; min-width: 0; overflow-wrap: anywhere; }
+.person-text b { display: block; font-size: 15px; }
+.person-text span { color: var(--muted); font-size: 12.5px; }
+.person[data-kind="control"] { border-left-color: var(--accent); }
+.person[data-kind="control"] .person-text span { color: var(--accent); }
+.person[data-kind="ask"] { order: 0; border-color: var(--warn); background: rgb(227 163 59 / .1); }
+.person[data-kind="ask"] .person-text { flex-basis: 100%; }
+.person[data-kind="ask"] .person-text span { color: var(--warn); }
+.person[data-kind="off"] { opacity: .6; }
+
+.remote-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 10px 16px; padding: 12px 14px; border-left: 3px solid var(--line); }
+.remote-banner p { flex: 1 1 200px; margin: 0; font-size: 15px; font-weight: 650; }
+.remote-banner details { flex: none; }
+.remote-banner details[open] { flex: 1 1 100%; order: 1; }
+.remote-banner details .people { margin-top: 10px; }
+.remote-banner[data-kind="control"] { border-left-color: var(--accent); }
+.remote-banner[data-kind="control"] p { color: var(--accent); }
+.remote-banner[data-kind="wait"] { border-left-color: var(--warn); }
+.remote-banner[data-kind="bad"] { border-left-color: var(--danger); }
+#phone-addresses, #phone-code { font-family: var(--mono); overflow-wrap: anywhere; user-select: text; }
 dialog .btn { align-self: flex-start; margin-top: 6px; }
 .label { display: flex; align-items: center; gap: 7px; font: 700 10.5px/1 var(--mono); text-transform: uppercase; letter-spacing: .2em; color: var(--muted); }
 .label::before { content: ''; width: 6px; height: 6px; transform: rotate(45deg); background: rgb(212 162 76 / .7); }

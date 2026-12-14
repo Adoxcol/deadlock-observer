@@ -10,6 +10,8 @@ import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { PortraitSize, PortraitSource } from './portraits.js';
+import { RemoteSessions, type RemoteGuest, type RemoteTransport } from './remoteSessions.js';
+import { startRemoteTunnel, TUNNEL_HOST, type RemoteTunnel, type TunnelFactory } from './tunnel.js';
 
 /** What the server asks the session for. */
 export interface ControlHandlers {
@@ -31,6 +33,7 @@ export interface ControlOptions {
   pages?: string | null;
   /** Hero portraits for the page (`portraits.ts`); null or unset serves none, and the page shows letters instead. */
   portraits?: PortraitSource | null;
+  tunnelFactory?: TunnelFactory;
 }
 
 /**
@@ -44,6 +47,7 @@ export const controlRoomUrl = (serverUrl: string, token: string) => `${serverUrl
 const PAGES: Record<string, { file: string; type: string }> = {
   '/': { file: 'index.html', type: 'text/html; charset=utf-8' },
   '/app.js': { file: 'app.js', type: 'text/javascript; charset=utf-8' },
+  '/qr.js': { file: 'qr.js', type: 'text/javascript; charset=utf-8' },
   '/style.css': { file: 'style.css', type: 'text/css; charset=utf-8' },
 };
 /** The page loads only its own files and talks only to this server. */
@@ -56,6 +60,8 @@ export const CONTROL_HOST = '127.0.0.1';
 /** Command bodies are a line of text; anything longer is refused. */
 const MAX_BODY = 4096;
 const MAX_LINE = 200;
+/** How long a join code (and the invite link carrying it) lets people ask to join. The host still approves each one. */
+const JOIN_CODE_MS = 30 * 60_000;
 /** Event streams open at once; more are refused (a screen that reconnects in a loop can't pile them up). */
 const MAX_STREAMS = 8;
 /** A stream that stops reading falls this far behind (bytes) before it's dropped. */
@@ -67,7 +73,9 @@ export function privateAddress(address: string): boolean {
 }
 
 function lanAddresses(): string[] {
-  return [...new Set(Object.values(networkInterfaces()).flatMap((rows) =>
+  // Virtual adapters (WSL, Hyper-V, VMs) go last: a phone on the Wi-Fi usually can't reach them.
+  const virtual = (name: string) => Number(/vEthernet|WSL|Hyper-V|VirtualBox|VMware|docker/i.test(name));
+  return [...new Set(Object.entries(networkInterfaces()).sort(([a], [b]) => virtual(a) - virtual(b)).flatMap(([, rows]) =>
     (rows ?? []).filter((r) => r.family === 'IPv4' && !r.internal && privateAddress(r.address)).map((r) => r.address)))];
 }
 
@@ -91,9 +99,13 @@ export class ControlServer {
   private timer: ReturnType<typeof setInterval> | null = null;
   private boundPort = 0;
   private remote: Server | null = null;
-  private remoteStreams = new Set<ServerResponse>();
   private remoteHosts: string[] = [];
-  private remoteToken = '';
+  private internet: Server | null = null;
+  private tunnel: RemoteTunnel | null = null;
+  private internetError = '';
+  private guests = new RemoteSessions();
+  private logSequence = 0;
+  private logs: Array<{ seq: number; at: number; line: string }> = [];
   private pairCode = '';
   private pairUntil = 0;
   private pairAttempts = 0;
@@ -102,7 +114,53 @@ export class ControlServer {
 
   private remoteInfo() {
     return { enabled: this.remote !== null, urls: this.remoteHosts.map((h) => `http://${h}`),
-      code: this.pairCode, expiresAt: this.pairUntil };
+      internetEnabled: this.tunnel !== null, internetUrl: this.tunnel?.url ?? null, internetError: this.internetError,
+      code: this.pairCode, expiresAt: this.pairUntil, ...this.guests.view() };
+  }
+
+  private renewPairing() {
+    this.pairCode = String(randomInt(10000000, 100000000));
+    this.pairUntil = Date.now() + JOIN_CODE_MS; this.pairAttempts = 0;
+  }
+
+  /** Turning on the second kind of access keeps a join code the host may already have shared. */
+  private ensurePairing() {
+    if (!this.pairCode || Date.now() > this.pairUntil || this.pairAttempts >= 10) this.renewPairing();
+  }
+
+  private async enableInternet() {
+    if (this.tunnel) return;
+    this.internetError = '';
+    const server = createServer((req, res) => {
+      try { this.handle(req, res, 'internet'); } catch { this.json(res, 500, { error: 'remote error' }); }
+    });
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(0, CONTROL_HOST, () => { server.off('error', reject); resolve(); });
+    });
+    this.internet = server;
+    let exited = false;
+    try {
+      this.tunnel = await (this.o.tunnelFactory ?? startRemoteTunnel)((server.address() as AddressInfo).port, () => {
+        exited = true;
+        this.internetError = 'Internet link disconnected. Create a new link and invite people again.';
+        void this.disableInternet();
+      });
+      if (this.stopping || exited) { await this.disableInternet(); return; }
+      this.ensurePairing();
+    } catch (e) { await this.disableInternet(); throw e; }
+  }
+
+  private async disableInternet() {
+    const tunnel = this.tunnel; this.tunnel = null;
+    const server = this.internet; this.internet = null;
+    this.guests.clear('internet');
+    if (!this.remote) { this.pairCode = ''; this.pairUntil = 0; }
+    if (server) {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+    await tunnel?.stop();
   }
 
   private async enableRemote() {
@@ -110,7 +168,7 @@ export class ControlServer {
     const addresses = lanAddresses();
     if (!addresses.length) throw new Error('Connect this PC to a private Wi-Fi or Ethernet network first.');
     const server = createServer((req, res) => {
-      try { this.handle(req, res, true); } catch { this.json(res, 500, { error: 'phone remote error' }); }
+      try { this.handle(req, res, 'lan'); } catch { this.json(res, 500, { error: 'remote error' }); }
     });
     await new Promise<void>((resolve, reject) => {
       server.once('error', reject);
@@ -120,30 +178,28 @@ export class ControlServer {
     if (this.stopping) { await this.disableRemote(); return; }
     const port = (server.address() as AddressInfo).port;
     this.remoteHosts = addresses.map((a) => `${a}:${port}`);
-    this.remoteToken = randomBytes(24).toString('base64url');
-    this.pairCode = String(randomInt(10000000, 100000000));
-    this.pairUntil = Date.now() + 5 * 60_000;
-    this.pairAttempts = 0;
+    this.ensurePairing();
   }
 
   private async disableRemote() {
     const server = this.remote; this.remote = null;
-    this.remoteHosts = []; this.remoteToken = ''; this.pairCode = ''; this.pairUntil = 0;
-    for (const s of this.remoteStreams) { this.streams.delete(s); s.end(); }
-    this.remoteStreams.clear();
+    this.remoteHosts = []; this.pairCode = ''; this.pairUntil = 0;
+    this.guests.clear();
+    await this.disableInternet();
     if (server) {
       server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   }
 
-  private async manageRemote(req: IncomingMessage, res: ServerResponse) {
+  private async manageRemote(req: IncomingMessage, res: ServerResponse, internet = false) {
     if (req.method === 'GET') return this.json(res, 200, this.remoteInfo());
     if (req.method !== 'POST' && req.method !== 'DELETE') return this.json(res, 405, { error: 'use GET, POST or DELETE' });
     if (this.remoteBusy || this.stopping) return this.json(res, 409, { error: 'Phone remote is changing; try again.' });
     this.remoteBusy = true;
     try {
-      if (req.method === 'POST') await this.enableRemote(); else await this.disableRemote();
+      if (req.method === 'POST') { if (internet) await this.enableInternet(); else await this.enableRemote(); }
+      else { if (internet) await this.disableInternet(); else await this.disableRemote(); }
       this.json(res, 200, this.remoteInfo());
     } catch (e) { this.json(res, 500, { error: (e as Error).message }); }
     finally { this.remoteBusy = false; }
@@ -174,7 +230,11 @@ export class ControlServer {
   }
 
   /** A line the run printed, to every connected screen. */
-  log(line: string) { if (this.streams.size) this.push('log', { at: Date.now(), line }); }
+  log(line: string) {
+    this.logs.push({ seq: ++this.logSequence, at: Date.now(), line });
+    if (this.logs.length > 200) this.logs.shift();
+    if (this.streams.size) this.push('log', { at: Date.now(), line });
+  }
 
   async stop() {
     this.stopping = true;
@@ -189,35 +249,66 @@ export class ControlServer {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 
-  private handle(req: IncomingMessage, res: ServerResponse, remote = false) {
+  private handle(req: IncomingMessage, res: ServerResponse, remote?: RemoteTransport) {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    const local = remote ? this.remoteHosts : [`${CONTROL_HOST}:${this.boundPort}`, `localhost:${this.boundPort}`];
+    const local = remote === 'internet' ? [TUNNEL_HOST] : remote ? this.remoteHosts : [`${CONTROL_HOST}:${this.boundPort}`, `localhost:${this.boundPort}`];
     const peer = req.socket.remoteAddress ?? '';
-    if (remote && peer !== CONTROL_HOST && !privateAddress(peer)) return this.json(res, 403, { error: 'private network only' });
+    if (remote === 'internet' && peer !== CONTROL_HOST) return this.json(res, 403, { error: 'local tunnel only' });
+    if (remote === 'lan' && peer !== CONTROL_HOST && !privateAddress(peer)) return this.json(res, 403, { error: 'private network only' });
     if (!local.includes(req.headers.host ?? '')) return this.json(res, 403, { error: 'wrong host' });
     const origin = req.headers.origin;
-    if (origin !== undefined && !local.some((h) => origin === `http://${h}`)) return this.json(res, 403, { error: 'requests from other sites are refused' });
+    const origins = remote === 'internet' ? [this.tunnel?.url] : local.map((h) => `http://${h}`);
+    if (origin !== undefined && !origins.includes(origin)) return this.json(res, 403, { error: 'requests from other sites are refused' });
     const path = (req.url ?? '/').split('?')[0] ?? '/';
-    if (remote && path === '/api/remote') return this.json(res, 403, { error: 'Manage phone access from the PC.' });
+    if (remote && (path.startsWith('/api/remote') || path === '/api/internet' || path === '/api/participants')) return this.json(res, 403, { error: 'Manage remote access from the PC.' });
     if (remote && path === '/api/pair' && req.method === 'POST') {
-      if (Date.now() > this.pairUntil || this.pairAttempts >= 10) return this.json(res, 429, { error: 'Pairing expired or locked. Turn phone access off and on from the PC.' });
-      this.pairAttempts++;
-      if (req.headers.authorization !== `Bearer ${this.pairCode}`) return this.json(res, 401, { error: 'Incorrect pairing code.' });
-      return this.json(res, 200, { token: this.remoteToken });
+      if (Date.now() > this.pairUntil || this.pairAttempts >= 10) return this.json(res, 429, { error: 'Join code expired or locked. Ask the host for a new code.' });
+      if (!this.pairCode || req.headers.authorization !== `Bearer ${this.pairCode}`) { this.pairAttempts++; return this.json(res, 401, { error: 'Incorrect pairing code.' }); }
+      return this.readJson(req, res, (body) => {
+        if (this.stopping || (remote === 'internet' ? !this.tunnel : !this.remote)) return this.json(res, 403, { error: 'Remote access is off.' });
+        if (Date.now() > this.pairUntil || this.pairAttempts >= 10 || req.headers.authorization !== `Bearer ${this.pairCode}`) return this.json(res, 403, { error: 'Join code changed or expired. Ask the host for a new code.' });
+        try {
+          const guest = this.guests.join(body.name, remote);
+          this.json(res, 202, { token: guest.token, id: guest.id, approved: false });
+        } catch (e) { this.json(res, 400, { error: (e as Error).message }); }
+      });
     }
     const page = PAGES[path];
     if (page && this.o.pages && req.method === 'GET') return this.page(res, this.o.pages, page);
     const hero = PORTRAIT_PATH.exec(path);
     if (hero && req.method === 'GET') return this.portrait(res, Number(hero[1]), hero[2] as PortraitSize);
-    if (!this.authorized(req.headers.authorization, remote ? this.remoteToken : this.token)) {
+    const guest = remote ? this.guests.authenticate(req.headers.authorization, remote) : null;
+    if (remote ? !guest : !this.authorized(req.headers.authorization, this.token)) {
       res.setHeader('WWW-Authenticate', 'Bearer');
       return this.json(res, 401, { error: 'send the token the spectator printed: Authorization: Bearer <token>' });
     }
-    if (!remote && path === '/api/remote') { void this.manageRemote(req, res); return; }
+    if (guest && path === '/api/session' && req.method === 'GET') {
+      this.guests.heartbeat(guest);
+      return this.json(res, 200, this.guests.view(guest));
+    }
+    if (guest && path === '/api/leave' && req.method === 'POST') {
+      this.guests.remove(guest.id); return this.json(res, 200, { left: true });
+    }
+    if (guest && !guest.approved) return this.json(res, 403, { error: 'Waiting for host approval.' });
+    if (!remote && (path === '/api/remote' || path === '/api/internet')) { void this.manageRemote(req, res, path === '/api/internet'); return; }
+    if (!remote && path === '/api/remote/renew' && req.method === 'POST') { this.renewPairing(); return this.json(res, 200, this.remoteInfo()); }
+    if (!remote && path === '/api/participants' && req.method === 'POST') return this.readJson(req, res, (body) => {
+      try { this.guests.manage(String(body.id ?? ''), String(body.action)); this.json(res, 200, this.remoteInfo()); }
+      catch (e) { this.json(res, 400, { error: (e as Error).message }); }
+    });
+    if (guest && path === '/api/control/request' && req.method === 'POST') {
+      this.guests.requestControl(guest); return this.json(res, 200, this.guests.view(guest));
+    }
+    if (guest && path === '/api/poll' && req.method === 'GET') {
+      this.guests.heartbeat(guest);
+      const after = Number(new URL(req.url ?? '/', 'http://localhost').searchParams.get('after') ?? 0);
+      return this.json(res, 200, { session: this.guests.view(guest), state: this.safeState(),
+        logs: this.logs.filter((l) => l.seq > after), cursor: this.logSequence });
+    }
     if (path === '/api/state' && req.method === 'GET') return this.json(res, 200, this.safeState());
-    if (path === '/api/events' && req.method === 'GET') return this.openStream(res, remote);
-    if (path === '/api/command' && req.method === 'POST') return this.command(req, res);
+    if (path === '/api/events' && req.method === 'GET') return remote ? this.json(res, 405, { error: 'Remote screens use /api/poll.' }) : this.openStream(res);
+    if (path === '/api/command' && req.method === 'POST') return this.command(req, res, guest);
     if (path === '/api/state' || path === '/api/events' || path === '/api/command') return this.json(res, 405, { error: `not with ${req.method}` });
     return this.json(res, 404, { error: 'not found' });
   }
@@ -229,7 +320,7 @@ export class ControlServer {
     return got.length === want.length && timingSafeEqual(got, want);
   }
 
-  private command(req: IncomingMessage, res: ServerResponse) {
+  private readJson(req: IncomingMessage, res: ServerResponse, action: (body: Record<string, unknown>) => void) {
     if (!/^application\/json\b/i.test(req.headers['content-type'] ?? '')) return this.json(res, 415, { error: 'send JSON: {"line": ":take 3"}' });
     let body = ''; let size = 0; let over = false;
     req.setEncoding('utf8');
@@ -240,20 +331,33 @@ export class ControlServer {
     });
     req.on('end', () => {
       if (over) return this.json(res, 413, { error: `at most ${MAX_BODY} bytes` });
-      let line: unknown;
-      try { line = (JSON.parse(body) as { line?: unknown } | null)?.line; } catch { return this.json(res, 400, { error: 'not JSON' }); }
+      let parsed: unknown;
+      try { parsed = JSON.parse(body); } catch { return this.json(res, 400, { error: 'not JSON' }); }
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return this.json(res, 400, { error: 'send a JSON object' });
+      action(parsed as Record<string, unknown>);
+    });
+  }
+
+  private command(req: IncomingMessage, res: ServerResponse, guest: RemoteGuest | null) {
+    this.readJson(req, res, (body) => {
+      const line = body.line;
       if (typeof line !== 'string' || line.length > MAX_LINE || /[\r\n]/.test(line)) return this.json(res, 400, { error: `"line": one line of text, at most ${MAX_LINE} characters` });
+      const quiet = /^:(status|roster|help)$/.test(line.trim());
+      if (guest) {
+        if (this.guests.authenticate(req.headers.authorization, guest.transport) !== guest || !guest.approved) return this.json(res, 403, { error: 'Access was revoked.' });
+        if (!/^:(take|cue|pause|resume|lock|unlock|release|overview|frame|mark|status|roster|help)(\s|$)/.test(line.trim())) return this.json(res, 403, { error: 'This command is host-only.' });
+        if (!quiet && !this.guests.canControl(guest, body.epoch)) return this.json(res, 403, { error: 'Ask the host for camera control.' });
+      } else if (!quiet) this.guests.takeBack();
       try { this.json(res, 200, { replies: this.o.handlers.command(line.trim()) }); } catch (e) { this.json(res, 500, { error: (e as Error).message }); }
     });
   }
 
-  private openStream(res: ServerResponse, remote = false) {
+  private openStream(res: ServerResponse) {
     if (this.streams.size >= MAX_STREAMS) return this.json(res, 503, { error: `at most ${MAX_STREAMS} event streams at once` });
     res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', Connection: 'keep-alive' });
     res.write('retry: 2000\n\n');
     this.streams.add(res);
-    if (remote) this.remoteStreams.add(res);
-    res.on('close', () => { this.streams.delete(res); this.remoteStreams.delete(res); });
+    res.on('close', () => { this.streams.delete(res); });
     this.write(res, 'state', this.safeState());
   }
 
