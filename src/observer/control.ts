@@ -345,7 +345,7 @@ export class ControlServer {
       const quiet = /^:(status|roster|help)$/.test(line.trim());
       if (guest) {
         if (this.guests.authenticate(req.headers.authorization, guest.transport) !== guest || !guest.approved) return this.json(res, 403, { error: 'Access was revoked.' });
-        if (!/^:(take|cue|pause|resume|lock|unlock|release|overview|frame|mark|status|roster|help)(\s|$)/.test(line.trim())) return this.json(res, 403, { error: 'This command is host-only.' });
+        if (!/^:(take|cue|pause|resume|lock|unlock|release|overview|frame|mark|cuts|stay|status|roster|help)(\s|$)/.test(line.trim())) return this.json(res, 403, { error: 'This command is host-only.' });
         if (!quiet && !this.guests.canControl(guest, body.epoch)) return this.json(res, 403, { error: 'Ask the host for camera control.' });
       } else if (!quiet) this.guests.takeBack();
       try { this.json(res, 200, { replies: this.o.handlers.command(line.trim()) }); } catch (e) { this.json(res, 500, { error: (e as Error).message }); }

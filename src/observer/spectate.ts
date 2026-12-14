@@ -15,7 +15,8 @@ import { ProbeLog } from './probe.js';
 import type { DirectorConfig } from './profiles.js';
 import { runRecord, type RecordOptions } from './record.js';
 import { sameAccount, type PcAccounts } from './steam.js';
-import { PlaybackClock, type BroadcastGap } from './sync.js';
+import { PlaybackClock, type BroadcastGap, type SyncSource } from './sync.js';
+import { broadcastMatchId, PlaybackLog } from './gamelog.js';
 
 /**
  * `observer spectate`: the Smart Observer as a standalone spectator. Run it on the observer PC next to a Deadlock
@@ -69,6 +70,11 @@ export interface SpectateOptions {
    * stops for good if one of them is a player in the match: it never gives a player live information about their own match.
    */
   thisPc?: PcAccounts;
+  /**
+   * Deadlock's console log on this PC (`game/citadel/console.log`), read for the client's playback lines from before the
+   * console connected (gamelog.ts `PlaybackLog`). Null or unset, a dry run, or a console on another PC: not read.
+   */
+  gameLog?: string | null;
   /** Dry runs only: observer_cut.cfg in Deadlock's cfg folder, rewritten with each cut for the numpad + key (keybinds.ts). */
   cutCfg?: string | null;
   /** How the telemetry is downloaded (the launcher's download-ahead), for the status line (`long` false) and :status. */
@@ -168,6 +174,8 @@ export const SPECTATE_KEYS = `Keys (type, then Enter):
   :pause / :resume     take the camera yourself / hand it back
   :take <slot|name>    show this hero until :release      :lock / :unlock   keep the current hero
   :release             back to the director                :lead <sec>       set the picture delay by hand
+  :cuts late|early     the cuts land late or early on screen: moves them 1 s (or :cuts late 2); :cuts reset undoes it
+  :stay on|off         keep a taken or locked hero on camera while dead too (off: the director steps in until the respawn)
   :offset <n>          the camera shows the wrong player? shift the number (e.g. :offset 1 or :offset -1)
   :target entity|topbar|name how a hero is named: spec_player <entity index>, top bar place, or spec_player "name"
   :watch broadcast|lobby     where the picture comes from: the broadcast (playcast, Watch tab) or a lobby spectator slot
@@ -186,6 +194,9 @@ const targetingText = (t: Targeting) => {
   const n = (what: string) => `<${what}${t.offset ? ` ${t.offset > 0 ? '+' : '−'} ${Math.abs(t.offset)}` : ''}>`;
   return t.by === 'topbar' ? `${TOPBAR_COMMAND} ${n('player_slot')} (the Nth hero on the top bar)` : `spec_player ${n('entity index')} (the hero's player controller)`;
 };
+const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '::1']);
+/** Where the picture delay comes from, in a word. */
+const DELAY_WORD: Record<SyncSource, string> = { console: 'measured', playback: 'measured', marks: 'your mark', fixed: 'set by you', assumed: 'assumed', estimated: 'ESTIMATED' };
 const wall = (ms = Date.now()) => new Date(ms).toISOString().slice(11, 21);
 const secs = (s: number | null | undefined) => (s === null || s === undefined ? '?' : `${s.toFixed(1)} s`);
 
@@ -322,6 +333,8 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
     } else if (n.kind === 'measured') {
       clog.write('info', `picture delay measured from the client's playback lines: ${n.sec.toFixed(1)} s`);
       log(`${wall(n.at)}  The picture delay is MEASURED from the client's playback lines: ${secs(n.sec)} behind telemetry. Cuts are timed on it (Enter or :lead overrides it until the client's next line).`);
+    } else if (n.kind === 'pin') {
+      log(`${wall(n.at)}  ${n.away ? `${label(n.controller)} is dead: the director has the camera until they respawn (:stay on keeps it on them)` : `back to ${label(n.controller)}`}`);
     } else { clog.write('info', `${n.problem}: ${n.line}`); log(`${wall(n.at)}  console: ${n.problem}: ${n.line}`); }
   };
 
@@ -455,9 +468,16 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
     log(`${wall(now)}  CUE  fight ${c.fight} ${step.why === 'ended' ? 'is over' : 'has left the picture'}: back to the director`);
   };
   const timer = setInterval(() => { agent.tick(); feedTick(Date.now()); cueTick(Date.now()); }, 100);
+  const playbackLog = !dry && o.gameLog && LOCAL_HOSTS.has(o.host)
+    ? new PlaybackLog(o.gameLog, () => o.stream.matchId ?? (broadcastUrl ? broadcastMatchId(broadcastUrl) : null)) : null;
+  const pollLog = () => {
+    if (!playbackLog || agent.gate) return;
+    void playbackLog.poll().then((lines) => { for (const l of lines) agent.logLine(l.line, l.at); });
+  };
+  const logTimer = playbackLog ? setInterval(pollLog, 1000) : null;
   const statusTimer = setInterval(() => {
     const s = agent.status();
-    log(`${wall()}  [status] ${s.hold ? `holding (${s.hold.reason})` : 'driving'} · on air ${s.onAir ? label(s.onAir.controller) : 'nothing yet'} · picture delay ${s.lead ? `${secs(s.lead.sec)} (${s.lead.source})` : 'unknown'} · telemetry ${s.edge === null ? 'none yet' : gameClock(s.edge)}${s.broadcast ? ` · ${gapText(s.broadcast)}` : ''}${o.feedNote ? ` · ${o.feedNote(false)}` : ''} · ${s.sent} cuts${s.framed || s.overviews ? ` (+${s.framed} framing, ${s.overviews} overview lines)` : ''}`);
+    log(`${wall()}  [status] ${s.hold ? `holding (${s.hold.reason})` : 'driving'} · on air ${s.onAir ? label(s.onAir.controller) : 'nothing yet'} · picture delay ${s.lead ? `${secs(s.lead.sec)} (${DELAY_WORD[s.lead.source]})` : 'unknown'} · telemetry ${s.edge === null ? 'none yet' : gameClock(s.edge)}${s.broadcast ? ` · ${gapText(s.broadcast)}` : ''}${o.feedNote ? ` · ${o.feedNote(false)}` : ''} · ${s.sent} cuts${s.framed || s.overviews ? ` (+${s.framed} framing, ${s.overviews} overview lines)` : ''}`);
   }, 30_000);
   const summary = (): RunSummary => {
     const at = Date.now();
@@ -564,6 +584,20 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
           if (!arg || !Number.isFinite(v)) { out('usage: :lead <seconds> (or :lead auto)'); break; }
           agent.setLead(v); out(`Picture delay set to ${v} s.`); break;
         }
+        case 'cuts': {
+          const m = /^(?:(late|early)(?:\s+(\d+(?:\.\d+)?))?|reset)$/.exec(arg);
+          if (!m) { out('usage: :cuts late  or  :cuts early  (add the seconds, e.g. :cuts late 2)  or  :cuts reset'); break; }
+          if (!agent.clock.lead(Date.now())) { out('The picture delay is unknown, so there is nothing to correct: :mark or :lead <sec> sets it.'); break; }
+          // Late cuts: the picture is closer to the telemetry than the clock thinks.
+          const r = agent.nudge(m[1] ? (m[1] === 'late' ? -1 : 1) * Number(m[2] ?? 1) : null);
+          out(`${wall()}  cuts ${r === null || r === 0 ? 'back on the clock\'s own timing' : `now come ${secs(Math.abs(r))} ${r < 0 ? 'earlier' : 'later'} than the clock's own timing`}`);
+          break;
+        }
+        case 'stay': {
+          if (arg !== 'on' && arg !== 'off') { out('usage: :stay on  or  :stay off  (with a take or the lock: keep the camera on the hero while they are dead)'); break; }
+          out(agent.setStay(arg === 'on') ? `${wall()}  stay ${arg}: ${arg === 'on' ? 'the camera stays on your hero if they die' : 'if your hero dies, the director has the camera until they respawn'}` : 'Take or lock a hero first.');
+          break;
+        }
         case 'offset': case 'target': {
           const cur = agent.targeting;
           const offset = cur.by === 'name' ? 0 : cur.offset;
@@ -642,10 +676,12 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
       at, gate: null, hold: s.hold, paused: s.paused,
       // The operator's overrides: a take (:take, until :release) and the lock (:lock).
       manual: agent.run.state.manual?.target ?? null, locked: agent.run.state.locked,
+      // That hero on camera: `away` while they're dead and the director has the camera, `stay` with :stay on.
+      pin: agent.pin,
       onAir: s.onAir ? { controller: s.onAir.controller, command: s.onAir.command, at: s.onAir.at, view: s.onAir.view } : null,
       director: d ? { mode: d.mode, action: d.action, why: d.why, wants: d.shot?.target ?? null } : null,
       picture: {
-        source: s.picture, delaySec: s.lead?.sec ?? null, delayFrom: s.lead?.source ?? null,
+        source: s.picture, delaySec: s.lead?.sec ?? null, delayFrom: s.lead?.source ?? null, delayTrim: agent.clock.trimmed(at),
         showing: s.clientTime, telemetry: s.edge,
         // Who is dead in the picture: `heroes` below is telemetry, which can be a death or a respawn ahead of it.
         dead: deadInPicture(agent.run.slots, s.clientTime),
@@ -716,7 +752,7 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
     recording = r.path;
   } finally {
     // `link` is set in a callback, which TypeScript's narrowing doesn't see.
-    clearInterval(timer); clearInterval(statusTimer); if (summaryTimer) clearInterval(summaryTimer);
+    clearInterval(timer); clearInterval(statusTimer); if (logTimer) clearInterval(logTimer); if (summaryTimer) clearInterval(summaryTimer);
     await control?.stop(); control = null;
     // The last prompt goes, so the run's summary starts on a clean line.
     if (typing) { typing = null; clearLine(process.stdout, 0); cursorTo(process.stdout, 0); }

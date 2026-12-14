@@ -42,6 +42,8 @@ export interface DirectorState {
   manual: { target: number } | null;
   /** Operator lock: keep the current target, no automatic switches. */
   locked: boolean;
+  /** The hero the lock keeps (the one on camera when it was set); null when not locked, or locked before any shot. */
+  lockTarget: number | null;
   tracker: TrackerState;
   lastFightEndedAt: number | null;
   /** Screen time per team, decayed with `teamHalfLifeSec`. */
@@ -53,7 +55,7 @@ export interface DirectorState {
 /** The team balance in force for a decision: each team's share of the decayed screen time and its score factor. */
 export interface Balance { share: Record<number, number>; factor: Record<number, number> }
 
-export type DirectorCommand = { kind: 'take'; target: number } | { kind: 'release' } | { kind: 'lock' } | { kind: 'unlock' };
+export type DirectorCommand = { kind: 'take'; target: number } | { kind: 'release' } | { kind: 'lock'; target?: number } | { kind: 'unlock' };
 
 export interface Candidate {
   /** `e:<engagement id>:<team>` (one side of a fight) or `a:<controller>` (ambient). */
@@ -86,7 +88,7 @@ export interface Decision {
 
 export const initialState = (): DirectorState => ({
   time: null, mode: 'degraded', shot: null, lastSwitchAt: null, challenger: null, recent: [], deathHold: null,
-  manual: null, locked: false, tracker: emptyTracker(), lastFightEndedAt: null, teamTime: {}, teamRun: null,
+  manual: null, locked: false, lockTarget: null, tracker: emptyTracker(), lastFightEndedAt: null, teamTime: {}, teamRun: null,
 });
 
 /**
@@ -116,12 +118,18 @@ export function teamBalance(teamTime: Record<number, number>, alive: (team: numb
   return { share, factor };
 }
 
+/**
+ * The hero the operator keeps on camera: a take, else the lock's hero. While that hero is dead the director steps aside
+ * after the death hold and shows the rest of the match; it goes back when they respawn.
+ */
+export const pinnedHero = (s: DirectorState): number | null => s.manual?.target ?? (s.locked ? s.lockTarget : null);
+
 export function applyCommand(s: DirectorState, c: DirectorCommand): DirectorState {
   switch (c.kind) {
-    case 'take': return { ...s, manual: { target: c.target }, challenger: null };
+    case 'take': return { ...s, manual: { target: c.target }, lockTarget: s.locked ? c.target : null, challenger: null };
     case 'release': return { ...s, manual: null };
-    case 'lock': return { ...s, locked: true, challenger: null };
-    case 'unlock': return { ...s, locked: false };
+    case 'lock': return { ...s, locked: true, lockTarget: s.manual?.target ?? c.target ?? s.shot?.target ?? null, challenger: null };
+    case 'unlock': return { ...s, locked: false, lockTarget: null };
   }
 }
 
@@ -159,6 +167,9 @@ export function step(prev: DirectorState, frame: WorldFrame, cfg: DirectorConfig
   if (!active(frame.heroes).length) return out('suspend', 'no-heroes', 'degraded');
 
   const heroes = new Map<number, HeroFrame>(frame.heroes.map((h) => [h.controller, h]));
+  if (s.locked && s.lockTarget === null) s.lockTarget = s.shot?.target ?? null;
+  const pin = pinnedHero(s);
+  const pinDead = pin !== null && heroes.get(pin)?.alive === false;
   const usable = (c: number) => { const h = heroes.get(c); return !!h && h.alive && h.position !== null; };
   const aliveOn = (team: number) => frame.heroes.filter((h) => h.team === team && usable(h.controller)).length;
   balance = teamBalance(s.teamTime, aliveOn, sw);
@@ -213,7 +224,7 @@ export function step(prev: DirectorState, frame: WorldFrame, cfg: DirectorConfig
     return out('switch', why, modeFor());
   };
   const modeFor = (): Mode => {
-    if (s.manual) return 'manual';
+    if (s.manual && !pinDead) return 'manual';
     if (s.deathHold) return 'aftermath';
     const e = s.shot?.engagementId != null ? engagements.find((x) => x.id === s.shot!.engagementId) : undefined;
     if (e) {
@@ -246,8 +257,12 @@ export function step(prev: DirectorState, frame: WorldFrame, cfg: DirectorConfig
     return options.reduce<{ target: number; why: Why; value: number } | null>((best, o) => (!best || o.value > best.value ? o : best), null);
   };
 
-  // Operator override always wins.
-  if (s.manual) return switchTo(s.manual.target, 'manual');
+  // Operator override always wins, while its hero is alive: a take, then the lock. A dead one gets the death hold below,
+  // then the director carries on until the respawn.
+  if (pin !== null && !pinDead) {
+    s.deathHold = null;
+    return s.shot?.target === pin && !s.manual ? out('hold', 'locked', modeFor()) : switchTo(pin, s.manual ? 'manual' : 'locked');
+  }
 
   if (s.deathHold) {
     if (t < s.deathHold.until) return out('hold', 'death-hold', 'aftermath');
@@ -255,10 +270,9 @@ export function step(prev: DirectorState, frame: WorldFrame, cfg: DirectorConfig
     const victim = s.deathHold.victim;
     const killer = heroes.get(victim)?.killedBy ?? s.deathHold.killer;
     s.deathHold = null; s.lastFightEndedAt = t;
-    const next = s.locked ? null : followup(victim, killer);
+    const next = followup(victim, killer);
     if (next) return switchTo(next.target, next.why);
   }
-  if (s.locked && s.shot) return out('hold', 'locked', modeFor());
   if (frame.paused && s.shot) return out('hold', 'paused', modeFor());
 
   const cur = s.shot;

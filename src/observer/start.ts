@@ -603,6 +603,7 @@ async function launch(o: StartOptions, s: ObserverSettings, feed: Feed): Promise
     restoreCfg: s.cleanFeed && deadlockDir ? join(cfgDir(deadlockDir), RESTORE_CFG) : null,
     controlPort, controlToken, onControl,
     playcast, picture, tvDebug: true, signal, thisPc, cutCfg,
+    gameLog: dry || !deadlockDir ? null : consoleLogPath(deadlockDir),
     feedNote: proxy ? (long: boolean) => aheadNote(proxy.stats(), long) : undefined,
     onSummary: o.onRunSummary ? (r: RunSummary) => o.onRunSummary!({ ...r, download: proxy ? { ...proxy.stats().recent } : null }) : undefined,
     onTargeting: (t: Targeting) => {

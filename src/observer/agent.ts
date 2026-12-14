@@ -1,6 +1,6 @@
 import { PLAYCAST_TICK_RE } from './analyze.js';
 import { targetCommand, type Targeting } from './camera.js';
-import type { Decision, DirectorCommand } from './director.js';
+import { pinnedHero, type Decision, type DirectorCommand } from './director.js';
 import { StreamStartFix } from './frames.js';
 import { fightOf, framingCommand, overviewEnds, planOverview, reframeTo, viewFor, wantsOverview, type AirView, type FightAhead, type FightShape, type OverviewPose, type View } from './framing.js';
 import { Planner, type PlanSlot, type PlanStep } from './planner.js';
@@ -23,6 +23,10 @@ import { CLIENT_DELAY_RE, PlaybackClock, type SyncSource } from './sync.js';
  * telemetry arrives after the picture (measured, or shown by the broadcast's `/sync`: see `trailingHold`), the client's
  * playback has stalled, or the director has suspended itself.
  * An operator take (`:take`) only needs the first two: it names a hero, so the picture delay doesn't matter.
+ *
+ * A take or a lock (`:lock`) pins one hero: neither the planner nor the director cuts away while that hero is alive in
+ * the picture. After the death (and `switching.deathHoldSec`) they have the camera until the respawn, then it goes back,
+ * unless the operator said to stay (`setStay`). Without a usable picture time it stays too.
  *
  * With `plan` on, the lookahead planner (planner.ts) cuts instead whenever telemetry is at least `plan.minLeadSec`
  * ahead of the picture: it already knows the next seconds, so it plans the shots over them rather than reacting to
@@ -66,6 +70,8 @@ export type AgentNote =
   | { kind: 'estimate'; at: number; sec: number; basis: string }
   /** The picture delay is measured from the client's playback lines (sync.ts). Sent once each time that starts. */
   | { kind: 'measured'; at: number; sec: number }
+  /** The taken or locked hero died (`away`: the director has the camera until the respawn) or is back. */
+  | { kind: 'pin'; at: number; controller: number; away: boolean }
   | { kind: 'console'; at: number; line: string; problem: string };
 
 export interface AgentOptions {
@@ -99,6 +105,10 @@ const REFUSED_RE = /unknown command\W+(spec_player|citadel_spectate_topbar_playe
 /** A cut waits while its hero is dead within this long of the picture's moment (measured delay / estimated delay). */
 export const DEAD_MARGIN_SEC = 1;
 export const DEAD_MARGIN_ESTIMATED_SEC = 3;
+/** The margin while the picture is placed by the client's log file, whose stamps are whole seconds. */
+export const DEAD_MARGIN_LOG_SEC = 1.5;
+/** The camera stays on a taken or locked hero who is back within this long: leaving would show the next hero for a moment. */
+const PIN_RETURN_SOON_SEC = 3;
 
 export class SpectatorAgent {
   readonly run: ShadowRun;
@@ -140,6 +150,12 @@ export class SpectatorAgent {
   private nextPlanAt = -Infinity;
   /** A director reframe the picture has reached, waiting to be sent. */
   private reframe: Decision | null = null;
+  /** The hero the operator keeps on camera (a take or the lock). `away`: dead in the picture, so the director has the camera. */
+  pin: { target: number; stay: boolean; away: boolean } | null = null;
+  /** The director's newest cut the picture reached while the pinned hero was on camera, for when they die. */
+  private aside: Decision | null = null;
+  /** When the console last passed on a playback line (ms): the log file's copy of it is then skipped. */
+  private consolePlaybackAt = -Infinity;
   /** A framing line due after the cut (`camera.afterCutMs`). */
   private followUp: { command: string; due: number; controller: number; view: 'close' | 'far' } | null = null;
   /** Fights a cut has gone into: an overview only opens the first cut into a fight. */
@@ -178,12 +194,22 @@ export class SpectatorAgent {
     if (d) this.decided(d);
   }
 
-  /** One line from the client's console. */
-  consoleLine(line: string, at = this.now()) {
+  /**
+   * One of the client's playback lines read from its log file (gamelog.ts `PlaybackLog`), or null: it stopped playing the
+   * broadcast. The console's own lines are better timed, so one the console already passed on is skipped.
+   */
+  logLine(line: string | null, at: number) {
+    if (at <= this.consolePlaybackAt + 1000) return;
+    if (line === null) this.clock.forgetPlayback(); else this.consoleLine(line, at, true);
+  }
+
+  /** One line from the client's console (`fromLog`: from its log file, by `logLine`). */
+  consoleLine(line: string, at = this.now(), fromLog = false) {
     const tick = PLAYCAST_TICK_RE.exec(line);
     if (tick) { this.clock.consoleTick(Number(tick[1]), at); this.broke = null; return; }
     // The client's buffer and stream-state lines place its picture (sync.ts), so they also show it moving again.
-    const playback = this.clock.playbackLine(line, at);
+    const playback = this.clock.playbackLine(line, at, fromLog);
+    if (playback !== null && !fromLog) this.consolePlaybackAt = at;
     if (playback === 'moving') { this.broke = null; return; }
     if (playback === 'stopped') { this.broke = line; this.note({ kind: 'console', at, line, problem: "the client's broadcast playback stopped" }); return; }
     const delay = CLIENT_DELAY_RE.exec(line);
@@ -212,7 +238,8 @@ export class SpectatorAgent {
     const take = this.run.state.manual;
     const ahead = this.clock.lead(now);
     const plan = this.o.profile.plan;
-    this.planning = !!this.planner && ct !== null && take === null && ahead !== null && ahead.sec >= plan.minLeadSec;
+    const pinned = this.updatePin(ct, now);
+    this.planning = !!this.planner && ct !== null && pinned === null && ahead !== null && ahead.sec >= plan.minLeadSec;
     if (ct !== null) {
       const due = ct + (this.o.anticipationSec ?? 1.5);
       let i = 0;
@@ -224,7 +251,8 @@ export class SpectatorAgent {
           // The newest cut the picture has reached, then the newest reframe after it (only queued with `framing` on).
           const k = released.map((d) => d.action).lastIndexOf('switch');
           const d = released[k];
-          if (d) { this.wanted = { controller: d.shot!.target, decision: d, fight: fightOf(d) }; this.reframe = null; this.planner?.sync(d.shot!.target, ct); }
+          if (d && pinned !== null) this.aside = d;
+          else if (d) { this.wanted = { controller: d.shot!.target, decision: d, fight: fightOf(d) }; this.reframe = null; this.planner?.sync(d.shot!.target, ct); }
           const r = released.slice(k + 1).reverse().find((x) => x.action === 'reframe');
           if (r) this.reframe = r;
         }
@@ -288,6 +316,56 @@ export class SpectatorAgent {
     if (view) this.roaming = false;
     if (view && framing && !together) this.followUp = { command: framing, due: now + cam.afterCutMs, controller: w.controller, view };
     this.note({ kind: 'sent', at: now, command: line, controller: w.controller, decision: w.decision, lateSec: ct === null ? null : ct - w.decision.time, ...(view ? { view } : {}) });
+  }
+
+  /**
+   * The hero the operator keeps on camera now, or null: no take or lock, or that hero is dead in the picture and the
+   * director has the camera meanwhile.
+   */
+  private updatePin(ct: number | null, now: number): number | null {
+    const s = this.run.state; const target = pinnedHero(s);
+    if (target === null) { this.pin = null; this.aside = null; return null; }
+    if (this.pin?.target !== target) { this.pin = { target, stay: this.pin?.stay ?? false, away: false }; this.aside = null; }
+    const pin = this.pin!;
+    const away = this.pinAway(pin, ct, now);
+    if (away !== pin.away) {
+      pin.away = away;
+      this.planner?.sync(away ? this.onAir?.controller ?? target : target, ct ?? s.time ?? 0); this.nextPlanAt = -Infinity;
+      const d = this.aside;
+      if (away && d && d.shot!.target !== target) this.wanted = { controller: d.shot!.target, decision: d, fight: fightOf(d) };
+      this.aside = null;
+      this.note({ kind: 'pin', at: now, controller: target, away });
+    }
+    if (away) return null;
+    if (this.wanted?.controller !== target) this.wanted = this.pinWanted(target, ct);
+    return target;
+  }
+
+  private pinAway(pin: { target: number; stay: boolean; away: boolean }, ct: number | null, now: number): boolean {
+    if (pin.stay || ct === null || this.timingHold(now)) return false;
+    const deadAt = (t: number) => this.run.world.deadBetween(pin.target, t, t);
+    if (pin.away) return this.deadInPicture(pin.target, ct, now);
+    if (!deadAt(ct)) return false;
+    // Already on them: the death is shown first, and a respawn a moment away is waited for.
+    return this.onAir?.controller !== pin.target || (deadAt(ct - this.o.profile.switching.deathHoldSec) && deadAt(ct + PIN_RETURN_SOON_SEC));
+  }
+
+  private pinWanted(target: number, ct: number | null): NonNullable<SpectatorAgent['wanted']> {
+    const last = this.run.last!; const why = this.run.state.manual ? 'manual' : 'locked';
+    const slot = ct === null ? undefined : this.run.slots.filter((x) => x.t <= ct).pop();
+    const fight = last.shot?.target === target ? fightOf(last) : slot?.fights.find((f) => f.members.includes(target)) ?? null;
+    const t = ct ?? last.time;
+    return {
+      controller: target, fight,
+      decision: { ...last, time: t, mode: 'manual', action: 'switch', why, shot: { target, engagementId: fight?.id ?? null, kind: last.shot?.target === target ? last.shot.kind : 'pov', since: t, kindSince: t, why } },
+    };
+  }
+
+  /** The operator keeps the camera on the taken or locked hero through a death too, or (false) lets the director step in. */
+  setStay(stay: boolean, now = this.now()): boolean {
+    if (!this.pin) return false;
+    this.pin.stay = stay; this.tick(now);
+    return true;
   }
 
   /** With the hero on air: the framing line due after the cut, or a director reframe. */
@@ -383,7 +461,10 @@ export class SpectatorAgent {
 
   private deadInPicture(c: number, ct: number | null, now: number): boolean {
     const w = this.run.world;
-    const margin = this.clock.lead(now)?.source === 'estimated' || this.clock.pictureUnsure(now) ? DEAD_MARGIN_ESTIMATED_SEC : DEAD_MARGIN_SEC;
+    const source = this.clock.lead(now)?.source;
+    // An operator's correction means the clock was wrong, and is itself rounded to a second.
+    const margin = source === 'estimated' || this.clock.pictureUnsure(now) || this.clock.trimmed(now) !== 0 ? DEAD_MARGIN_ESTIMATED_SEC
+      : source === 'playback' && this.clock.pictureCoarse ? DEAD_MARGIN_LOG_SEC : DEAD_MARGIN_SEC;
     return ct === null ? w.deadBetween(c, w.time ?? -Infinity, Infinity) : w.deadBetween(c, ct - margin, ct + margin);
   }
 
@@ -481,11 +562,18 @@ export class SpectatorAgent {
   /** An operator command. A take goes out at once, not after the picture delay. */
   command(c: DirectorCommand, now = this.now()): Decision | null {
     if (c.kind === 'take' && !this.hero(c.target)) throw new Error('That hero is not in this match.');
+    // The lock keeps the hero on air, which the planner may have chosen: the director's own shot can be another.
+    if (c.kind === 'lock') c = { ...c, target: c.target ?? this.onAir?.controller ?? this.wanted?.controller };
     this.run.command(c);
     const d = this.run.step(now);
     if (!d) return null;
     // A take replaces whatever was waiting, even when the director already had that hero (it then holds, not switches).
-    if (c.kind === 'take') { this.queue = []; this.reframe = null; this.wanted = { controller: c.target, decision: d, fight: fightOf(d) }; this.planner?.sync(c.target, this.clock.clientTime(now) ?? d.time); }
+    if (c.kind === 'take') {
+      this.queue = []; this.reframe = null; this.pin = null;
+      const ct = this.clock.clientTime(now);
+      this.updatePin(ct, now);
+      if (!this.pin!.away) { this.wanted = this.pinWanted(c.target, ct); this.planner?.sync(c.target, ct ?? d.time); }
+    }
     else this.decided(d);
     this.tick(now);
     return d;
@@ -500,6 +588,8 @@ export class SpectatorAgent {
     if (problem) return { refused: problem };
     const r = this.clock.mark(now); this.tick(now); return r;
   }
+  /** The operator saw the cuts land early (positive seconds) or late (negative); null clears it. Returns the correction now in force. */
+  nudge(sec: number | null, now = this.now()): number | null { const r = this.clock.nudge(sec, now); this.tick(now); return r; }
   setLead(sec: number | null, now = this.now()) { this.clock.setFixed(sec, now); this.tick(now); }
 
   /**

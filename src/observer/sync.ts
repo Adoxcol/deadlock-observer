@@ -66,6 +66,9 @@ export const PLAYBACK_RATE_HOLD_SEC = 0.5;
 export const PLAYBACK_STALL_RATE = 0.33;
 export const PLAYBACK_STALL_SEC = 3.5;
 
+/** The operator's correction (`nudge`) goes no further than this either way. */
+export const NUDGE_MAX_SEC = 15;
+
 /** What one console line said about the client's playback (`PlaybackClock.playbackLine`). */
 export type PlaybackLineKind = 'moving' | 'stopped';
 
@@ -121,6 +124,10 @@ export class PlaybackClock {
   private unplaced: { fragment: number; buffered: number; rate: number; at: number } | null = null;
   /** The picture's tick as the client's playback lines last placed it, received at `at` (ms), playing at `rate`. */
   private picture: { tick: number; at: number; rate: number } | null = null;
+  /** The newest placing line was read from the client's log file, stamped to the second (`playbackLine`'s `coarse`). */
+  private coarse = false;
+  /** The operator's correction (`nudge`), in seconds added to the lead while it comes from `source`. */
+  private trim: { sec: number; source: SyncSource } | null = null;
   private playbackLines = 0;
   /** When the operator last gave a mark or a fixed lead (ms): given after the newest playback line, it counts instead. */
   private manualAt = -Infinity;
@@ -174,15 +181,17 @@ export class PlaybackClock {
    * One line from the client's console, if it is one of its playback lines (`PLAYBACK_BUFFER_RE`, `STREAM_STATE_RE`):
    * 'moving' when it placed the picture, 'stopped' when the stream stopped (the picture is then forgotten). Null for any
    * other line. The `CSVCMsg_UserCommands_t: command N` lines are not used: N is each player's own command count,
-   * which restarts at 1 when they reconnect (OBSERVER.md §7).
+   * which restarts at 1 when they reconnect (OBSERVER.md §7). `coarse`: read from the client's log file, whose stamps
+   * are whole seconds, so `at` is up to half a second off.
    */
-  playbackLine(line: string, at: number): PlaybackLineKind | null {
+  playbackLine(line: string, at: number, coarse = false): PlaybackLineKind | null {
     const b = PLAYBACK_BUFFER_RE.exec(line);
-    if (b) { this.bufferLine(Number(b[1]), Number(b[3]), Number(b[2]), at); return 'moving'; }
+    if (b) { this.coarse = coarse; this.bufferLine(Number(b[1]), Number(b[3]), Number(b[2]), at); return 'moving'; }
     const s = STREAM_STATE_RE.exec(line);
     if (!s) return null;
     if (s[3] === 'Stop') { this.forgetPlayback(); return 'stopped'; }
     if (s[3] !== 'Delta Frames' && s[3] !== 'Before Delta Frames') return null;
+    this.coarse = coarse; this.unplaced = null;
     this.picture = { tick: Number(s[1]), at, rate: 1 };
     this.playbackLines++;
     return 'moving';
@@ -220,6 +229,9 @@ export class PlaybackClock {
     const p = this.picture;
     return !!p && p.rate <= PLAYBACK_STALL_RATE && now - p.at <= (PLAYBACK_STALL_SEC + 2) * 1000;
   }
+
+  /** True while the picture is placed by a line from the client's log file: up to about half a second off. */
+  get pictureCoarse(): boolean { return this.picture !== null && this.coarse; }
 
   /** The lead by the client's playback lines, or null without one (or without telemetry to compare it with). */
   private playbackLead(now: number): number | null {
@@ -299,7 +311,7 @@ export class PlaybackClock {
     const leadSec = edge - k.time;
     this.markLeads.push(leadSec);
     if (this.markLeads.length > (this.o.samples ?? 5)) this.markLeads.shift();
-    this.manual = 'marks'; this.manualAt = at;
+    this.manual = 'marks'; this.manualAt = at; this.trim = null;
     return { leadSec, killTime: k.time };
   }
 
@@ -308,8 +320,25 @@ export class PlaybackClock {
     this.fixed = sec;
     this.markLeads = [];
     this.manual = sec === null ? null : 'fixed';
-    this.manualAt = at;
+    this.manualAt = at; this.trim = null;
   }
+
+  /**
+   * The operator saw the cuts land `sec` seconds early (positive: the picture is further behind than the clock thinks)
+   * or late (negative), and corrects the lead by that; null clears it. Corrections add up. One holds only while the lead
+   * comes from the same source: an estimate's correction says nothing about a measurement. A mark or a fixed lead clears it.
+   */
+  nudge(sec: number | null, now: number): number | null {
+    const lead = this.rawLead(now);
+    if (sec === null || !lead) { this.trim = null; return null; }
+    const total = Math.max(-NUDGE_MAX_SEC, Math.min(NUDGE_MAX_SEC, this.trimFor(lead.source) + sec));
+    this.trim = total === 0 ? null : { sec: total, source: lead.source };
+    return total;
+  }
+
+  private trimFor(source: SyncSource): number { return this.trim?.source === source ? this.trim.sec : 0; }
+  /** The operator's correction in force now, in seconds (0: none). */
+  trimmed(now: number): number { const l = this.rawLead(now); return l ? this.trimFor(l.source) : 0; }
 
   /** Drops the console's playback ticks (the operator resumed after a stall); fresh ones count again as they come. */
   forgetConsole() { this.consoleLeads = []; this.lastConsoleAt = null; this.lastConsoleTick = null; }
@@ -319,8 +348,13 @@ export class PlaybackClock {
   /** Console tick lines were coming and have stopped: the client's playback has probably stalled. */
   consoleStalled(now: number) { return this.lastConsoleAt !== null && !this.consoleFresh(now); }
 
-  /** The current lead and where it came from, or null when unknown. */
+  /** The current lead, with the operator's correction, and where it came from; null when unknown. */
   lead(now: number): { sec: number; source: SyncSource; samples: number } | null {
+    const l = this.rawLead(now);
+    return l && { ...l, sec: l.sec + this.trimFor(l.source) };
+  }
+
+  private rawLead(now: number): { sec: number; source: SyncSource; samples: number } | null {
     if (this.consoleFresh(now) && this.consoleLeads.length) return { sec: median(this.consoleLeads), source: 'console', samples: this.consoleLeads.length };
     const playback = this.playbackLead(now);
     const manualNewer = this.manual !== null && this.picture !== null && this.manualAt > this.picture.at;

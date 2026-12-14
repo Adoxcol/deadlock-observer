@@ -223,6 +223,7 @@ main.stale .program, main.stale .team, main.stale .center { opacity: .4; filter:
 .air-name[data-team="3"] { color: var(--sapphire); }
 .air-hero { font: 600 11px/1.4 var(--mono); text-transform: uppercase; letter-spacing: .16em; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .air-drive { grid-area: drive; display: flex; align-items: center; gap: 10px; min-width: 0; }
+.air-drive .chip { display: block; min-width: 0; flex: 0 1 auto; line-height: 20px; overflow: hidden; text-overflow: ellipsis; }
 .air-drive .chip[data-drive="you"], .air-drive .chip[data-drive="cue"] { background: var(--brass); border-color: var(--brass); color: var(--bg); }
 .air-drive .chip[data-drive="locked"] { border-color: var(--brass); color: var(--brass); }
 .air-drive .chip[data-drive="paused"] { border-color: var(--warn); color: var(--warn); }
@@ -238,6 +239,11 @@ main.stale .program, main.stale .team, main.stale .center { opacity: .4; filter:
 .next-why { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .controls { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+
+/* Small corrections under the camera buttons: the cut timing, and what a take or lock does on a death. */
+.tune { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; }
+.tune .chip-btn[aria-pressed="true"] { background: var(--brass); border-color: var(--brass); color: var(--bg); }
+#f-picture-from[data-from="estimated"] { color: var(--warn); }
 
 /* ---------- Hero badges: the portrait, or the hero's letters without one ---------- */
 
@@ -547,6 +553,7 @@ dialog .btn { align-self: flex-start; margin-top: 6px; }
 @media (max-width: 1499px) {
   .program { grid-template-columns: minmax(0, 1fr) minmax(0, .8fr); }
   .controls { grid-column: 1 / -1; justify-content: flex-start; }
+  .tune { justify-content: flex-start; }
 }
 
 @media (min-width: 1280px) and (min-height: 760px) {

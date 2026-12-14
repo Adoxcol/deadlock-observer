@@ -1,5 +1,6 @@
 import { open, stat } from 'node:fs/promises';
 import { StringDecoder } from 'node:string_decoder';
+import { CLIENT_DELAY_RE, PLAYBACK_BUFFER_RE, STREAM_STATE_RE } from './sync.js';
 
 /**
  * Deadlock's own console log (`game/citadel/console.log`, written when the game is started with `-condebug`). Reading it
@@ -41,6 +42,8 @@ export type GameLogEvent =
   | { kind: 'netcon'; line: string }
   | { kind: 'shutdown' };
 
+/** The channel the client's log puts before its broadcast lines. */
+const HLTV_RE = /^\[HLTV Broadcast\] /;
 const STAMP_RE = /^\uFEFF?\d\d\/\d\d \d\d:\d\d:\d\d /;
 
 /** The match ID in a broadcast URL (`…/tv/<match id>_<n>`), or null. */
@@ -231,6 +234,64 @@ export class LogTail {
     this.partial = parts.pop() ?? '';
     for (const p of parts) this.onLine(p.replace(/\r$/, ''));
     return parts.length;
+  }
+}
+
+/** When a log line was written (ms), from its `MM/DD HH:MM:SS` stamp in this PC's local time, taken to the middle of that second. */
+export function logLineTime(raw: string, now: number): number | null {
+  const m = /^\uFEFF?(\d\d)\/(\d\d) (\d\d):(\d\d):(\d\d) /.exec(raw);
+  if (!m) return null;
+  const [mo, d, h, mi, s] = m.slice(1).map(Number) as [number, number, number, number, number];
+  const year = new Date(now).getFullYear();
+  const at = (y: number) => new Date(y, mo - 1, d, h, mi, s, 500).getTime();
+  // The stamp has no year: one from before New Year would otherwise land almost a year ahead.
+  return Math.min(now, at(year) > now + 86_400_000 ? at(year - 1) : at(year));
+}
+
+/** One of the client's playback lines from its log, or `line` null: the client stopped playing the match's broadcast. */
+export interface PlaybackLogLine { line: string | null; at: number }
+
+/**
+ * The client's playback lines (sync.ts) for one match, read from its log. The console only passes on what the client
+ * prints after the spectator connects, so a client already watching would leave the picture delay an estimate: the line
+ * that says where its stream started is in the log. Lines from another match's broadcast, or from before the client last
+ * loaded one, are left out.
+ */
+export class PlaybackLog {
+  readonly tail: LogTail;
+  private mine = false;
+  private out: PlaybackLogLine[] = [];
+  private polling = false;
+
+  constructor(path: string, private matchId: () => string | null, private now: () => number = Date.now) {
+    this.tail = new LogTail(path, (l) => this.line(l));
+  }
+
+  private line(raw: string) {
+    const at = logLineTime(raw, this.now());
+    if (at === null) return;
+    const text = raw.replace(STAMP_RE, '');
+    if (this.mine && (PLAYBACK_BUFFER_RE.test(text) || CLIENT_DELAY_RE.test(text) || STREAM_STATE_RE.test(text.replace(HLTV_RE, '')))) {
+      this.out.push({ line: text.replace(HLTV_RE, ''), at });
+      return;
+    }
+    const e = parseGameLogLine(raw);
+    if (!e) return;
+    const left = e.kind === 'launch' || e.kind === 'shutdown' || e.kind === 'ticket' || e.kind === 'connect' || e.kind === 'host'
+      || e.kind === 'broadcast' || (e.kind === 'map' && OUT_OF_MATCH.has(e.map));
+    if (!left) return;
+    // What came before no longer says where the picture is.
+    this.out = this.mine ? [{ line: null, at }] : this.out.filter((x) => x.line === null);
+    this.mine = e.kind === 'broadcast' && e.matchId !== null && e.matchId === this.matchId();
+  }
+
+  /** The lines since the last poll, oldest first. Empty while another poll runs. */
+  async poll(): Promise<PlaybackLogLine[]> {
+    if (this.polling) return [];
+    this.polling = true;
+    try { await this.tail.poll(); } finally { this.polling = false; }
+    const out = this.out; this.out = [];
+    return out;
   }
 }
 

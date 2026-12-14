@@ -20,6 +20,9 @@ const WHY = {
   locked: 'locked', paused: 'paused', reframe: 'reframing', 'telemetry-stale': 'telemetry stopped', 'no-heroes': 'no heroes to show',
 };
 
+/** Where the picture delay comes from (sync.ts `SyncSource`). */
+const DELAY_FROM = { console: 'measured', playback: 'measured', marks: 'your mark', fixed: 'set by you', assumed: 'assumed', estimated: 'estimated' };
+
 const $ = (id) => document.getElementById(id);
 let token = takeToken();
 let state = null;
@@ -492,7 +495,10 @@ function renderFacts(s) {
   const p = s.picture;
   $('f-clock').textContent = clock(p.showing);
   $('f-picture').textContent = p.delaySec === null ? 'unknown' : secs(p.delaySec);
-  $('f-picture-from').textContent = p.delaySec === null ? '' : p.delayFrom ?? '';
+  const from = $('f-picture-from');
+  from.textContent = p.delaySec === null ? '' : DELAY_FROM[p.delayFrom] ?? '';
+  from.dataset.from = p.delayFrom ?? '';
+  from.title = p.delayFrom === 'estimated' ? 'A guess: cuts can land a few seconds off. Press Kill on screen when a kill appears to measure it.' : '';
   $('f-ahead').textContent = p.showing === null || p.telemetry === null ? '–' : `+${secs(p.telemetry - p.showing)}`;
   $('f-console').textContent = s.console.state;
   $('f-console').title = s.console.note ?? '';
@@ -524,6 +530,7 @@ function renderProgram(s) {
   const d = s.director;
   if (s.paused) { drive.textContent = 'You have the camera'; drive.dataset.drive = 'paused'; }
   else if (s.cue) { drive.textContent = s.cue.taken === null ? `Cue #${s.cue.fight} · waiting` : `Cue #${s.cue.fight}`; drive.dataset.drive = 'cue'; }
+  else if (s.pin?.away) { drive.textContent = `${nameOf(s, s.pin.target)} dead · director`; drive.dataset.drive = 'director'; }
   else if (s.manual !== null) { drive.textContent = 'Your take'; drive.dataset.drive = 'you'; }
   else { drive.textContent = d ? `Director · ${d.mode}` : 'Director'; drive.dataset.drive = 'director'; }
   if (s.locked) { drive.textContent += ' · locked'; if (drive.dataset.drive === 'director') drive.dataset.drive = 'locked'; }
@@ -554,6 +561,10 @@ function renderControls(s) {
   setButton('b-director', 'Director', null, null, s.manual === null && !s.cue && !s.locked && !s.paused);
   setButton('b-lock', s.locked ? 'Unlock' : 'Lock', s.locked ? 'unlock' : 'lock', s.locked ? ':unlock' : ':lock', s.locked);
   setButton('b-pause', s.paused ? 'Resume' : 'Pause', s.paused ? 'play' : 'pause', s.paused ? ':resume' : ':pause', s.paused);
+  const trim = s.picture.delayTrim; const t = $('b-trim');
+  t.hidden = !trim; if (trim) t.textContent = `${Math.abs(trim)} s ${trim < 0 ? 'earlier' : 'later'} · reset`;
+  const stay = $('b-stay');
+  stay.hidden = !s.pin; stay.setAttribute('aria-pressed', String(!!s.pin?.stay)); stay.dataset.cmd = s.pin?.stay ? ':stay off' : ':stay on';
 }
 
 /** Two clocks: telemetry (the tile) runs ahead of the picture, so a death may still be to come on screen, or a hero
