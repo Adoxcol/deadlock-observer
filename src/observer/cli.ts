@@ -14,7 +14,7 @@ import { aheadNote, startRelayProxy } from './relayproxy.js';
 import { formatReplay, replayRecording } from './replay.js';
 import { runSpectate } from './spectate.js';
 import { aheadContainer, appDeps, appLine, LIVE_EVENTS_IMAGE, proxyAddress, runStart, systemDeps, systemSteamReader } from './start.js';
-import { findDeadlock, pcAccounts } from './steam.js';
+import { consoleLogPath, findDeadlock, pcAccounts } from './steam.js';
 
 /**
  * Smart Observer tools. Run from the repo root (or double-click observer.cmd for `start`):
@@ -260,6 +260,7 @@ async function spectate(args: string[]) {
     controlPort: control,
     playcast: !!values.playcast, picture: watch, tvDebug: !values['no-tv-debug'], signal: stopSignal(),
     thisPc: pcAccounts(systemSteamReader()),
+    gameLog: port === null ? null : gameLogPath(),
     cutCfg: port === null ? dryRunCut() : null,
   });
   process.exit(sent >= 0 ? 0 : 1);
@@ -353,6 +354,11 @@ async function fetchtest(args: string[]) {
 
 /** observer_cut.cfg for a dry run, when the numpad binds are in Deadlock's cfg folder. */
 /** observer_restore.cfg in Deadlock's cfg folder (found through Steam), or null without the game. */
+function gameLogPath(): string | null {
+  const dir = findDeadlock(systemSteamReader());
+  return dir && consoleLogPath(dir);
+}
+
 function restoreCfgPath(): string | null {
   const dir = findDeadlock(systemSteamReader());
   return dir && existsSync(cfgDir(dir)) ? resolve(cfgDir(dir), RESTORE_CFG) : null;

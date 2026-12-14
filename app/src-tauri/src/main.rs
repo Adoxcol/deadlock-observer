@@ -168,6 +168,8 @@ struct Exit {
 struct Info {
     version: String,
     running: Option<u64>,
+    /// The installer started the app after an update (setup.nsi): it opens on what changed.
+    updated: bool,
     api_key_set: bool,
     data_dir: String,
     missing: Vec<String>,
@@ -205,6 +207,7 @@ fn app_info(window: Window, state: State<'_, AppState>) -> Result<Info, String> 
     Ok(Info {
         version: env!("CARGO_PKG_VERSION").into(),
         running,
+        updated: std::env::args().any(|a| a == "--updated"),
         api_key_set: read_key(&state.paths).is_some(),
         data_dir: state.paths.data.display().to_string(),
         missing: missing(&state.paths),

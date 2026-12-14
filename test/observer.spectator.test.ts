@@ -147,6 +147,23 @@ describe('observer playback clock (synthetic telemetry)', () => {
     expect(c.lead(16_000)).toMatchObject({ source: 'estimated' });
   });
 
+  it('moves the cuts by the operator\'s correction, for the source it was given on', () => {
+    const c = new PlaybackClock({ estimate: true });
+    expect(c.nudge(-1, 0)).toBe(-1);
+    expect(c.nudge(-1, 0)).toBe(-2); // cuts still late: the picture is closer to the telemetry
+    expect(c.lead(0)).toMatchObject({ source: 'estimated', sec: DEFAULT_LEAD_SEC - 2 });
+    c.telemetry(64 * 100, 100, 10_000);
+    c.playbackLine('5760. Stream State Before Delta Frames -> Delta Frames, fragment 30', 10_000);
+    expect(c.lead(10_000)).toMatchObject({ source: 'playback', sec: 10 }); // measured now: the estimate's correction is out
+    expect(c.nudge(1, 10_000)).toBe(1);
+    expect(c.lead(10_000)!.sec).toBe(11);
+    expect(c.nudge(100, 10_000)).toBe(15);
+    expect(c.nudge(null, 10_000)).toBeNull();
+    expect(c.lead(10_000)!.sec).toBe(10);
+    c.nudge(2, 10_000); c.setFixed(8, 11_000);
+    expect(c.lead(11_000)).toMatchObject({ source: 'fixed', sec: 8 });
+  });
+
   it('stands still after a slow buffer line, and a lead the operator gives later counts until the next line', () => {
     const c = new PlaybackClock({ fixedLeadSec: 20 });
     c.telemetry(64 * 100, 100, 10_000);
@@ -356,6 +373,59 @@ describe('observer spectator agent (synthetic match, fake console)', () => {
     expect(() => agent.command({ kind: 'take', target: 99 }, 5200)).toThrow(/not in this match/);
   });
 
+  // SYNTHETIC: four heroes far apart; hero 2 dies at 40 s and respawns at 70 s. The picture is 15 s behind.
+  for (const plan of [true, false]) for (const kind of ['lock', 'take'] as const) {
+    it(`keeps a ${kind === 'lock' ? 'locked' : 'taken'} hero on camera, steps aside while they are dead and goes back (planner ${plan ? 'on' : 'off'})`, () => {
+      const run = (stay: boolean) => {
+        const link = new FakeLink(); const notes: AgentNote[] = []; const shown: Array<{ ct: number; hero: number }> = [];
+        const agent = new SpectatorAgent({ profile: DEFAULT_PROFILE, link, targeting: { by: 'entity', offset: 0 }, clock: new PlaybackClock({ fixedLeadSec: 15 }), onNote: (n) => notes.push(n), now: () => fakeNow, plan });
+        const at = (t: number) => 1000 + t * 1000;
+        const ev = (name: string, t: number, d: Record<string, unknown>) => agent.event(name, { tick: Math.round(t * 64), game_time: t, ...d }, at(t));
+        for (const c of [1, 2, 3, 4]) ev('player_controller_entity_create', 0, { entity_index: c, team: c % 2 ? 2 : 3, player_slot: c, pawn: 100 + c });
+        for (let i = 0; i <= 220; i++) {
+          const t = i / 2; const dead = t >= 40 && t < 70;
+          if (t === 40) { ev('player_pawn_entity_update', t, { entity_index: 102, controller: 2, health: 0 }); ev('hero_killed', t, { entindex_victim: 102, entindex_attacker: 101 }); }
+          if (t === 44) ev('player_controller_entity_update', t, { entity_index: 2, pawn: 3900 });
+          if (t === 70) ev('player_controller_entity_update', t, { entity_index: 2, pawn: 102 });
+          for (const c of [1, 2, 3, 4]) if (c !== 2 || !dead) ev('player_pawn_entity_update', t, { entity_index: 100 + c, controller: c, team: c % 2 ? 2 : 3, position: [c * 20_000, 0, 0], health: 1000, max_health: 1000 });
+          fakeNow = at(t); agent.tick(fakeNow);
+          if (t === 20) {
+            agent.command({ kind: 'take', target: 2 }, fakeNow);
+            // The lock keeps the hero on air, whatever the director itself would show.
+            if (kind === 'lock') { agent.command({ kind: 'release' }, fakeNow); agent.command({ kind: 'lock' }, fakeNow); }
+            if (stay) agent.setStay(true, fakeNow);
+          }
+          if (t > 20) shown.push({ ct: t - 15, hero: agent.onAir!.controller });
+        }
+        return { agent, link, notes, shown };
+      };
+      const r = run(false);
+      const heroes = (from: number, to: number) => [...new Set(r.shown.filter((x) => x.ct >= from && x.ct <= to).map((x) => x.hero))];
+      expect(heroes(5.5, 41.5)).toEqual([2]); // held, well past the longest shot either would give
+      expect(heroes(45, 69.5)).not.toContain(2); // the death shown, then away
+      expect(heroes(72, 95)).toEqual([2]); // back after the respawn
+      expect(r.notes.filter((n) => n.kind === 'pin')).toMatchObject([{ controller: 2, away: true }, { controller: 2, away: false }]);
+      r.agent.command({ kind: kind === 'lock' ? 'unlock' : 'release' }, fakeNow);
+      expect(r.agent.pin).toBeNull();
+      expect(new Set(run(true).shown.map((x) => x.hero))).toEqual(new Set([2]));
+    });
+  }
+
+  it("takes the picture from the client's log when the console missed it, and the console's own lines over the log's", () => {
+    const agent = new SpectatorAgent({ profile: DEFAULT_PROFILE, link: new FakeLink(), targeting: { by: 'entity', offset: 0 }, clock: new PlaybackClock({ estimate: true }), now: () => fakeNow });
+    agent.clock.telemetry(64 * 100, 100, 100_000);
+    agent.logLine('4800. Stream State Before Delta Frames -> Delta Frames, fragment 25', 90_000); // 75 s, 10 s ago
+    expect(agent.clock.lead(100_000)).toMatchObject({ source: 'playback', sec: 15 });
+    expect(agent.clock.pictureCoarse).toBe(true);
+    agent.consoleLine('5504. Stream State Before Delta Frames -> Delta Frames, fragment 28', 100_000); // 86 s
+    expect(agent.clock.pictureCoarse).toBe(false);
+    agent.logLine('5440. Stream State Before Delta Frames -> Delta Frames, fragment 28', 100_500); // the same moment, from the log
+    agent.logLine(null, 100_500);
+    expect(agent.clock.lead(100_000)).toMatchObject({ source: 'playback', sec: 14 });
+    agent.logLine(null, 102_000); // the client left the broadcast
+    expect(agent.clock.lead(102_000)).toMatchObject({ source: 'estimated' });
+  });
+
   it("times its cuts on the picture the client's playback lines measure, over the estimate and the broadcast check", () => {
     const link = new FakeLink(); const notes: AgentNote[] = [];
     const clock = new PlaybackClock({ estimate: true });
@@ -431,7 +501,13 @@ describe('observer spectator agent (synthetic match, fake console)', () => {
     const before = link.sent.length;
     agent.command({ kind: 'take', target: 2 }, fakeNow);
     expect(link.sent).toHaveLength(before);
+    // The director keeps the camera meanwhile, rather than holding it until the respawn.
+    expect(agent.hold).toBeNull();
+    expect(agent.pin).toEqual({ target: 2, stay: false, away: true });
+    // Told to stay, it waits for the respawn as before: still no cut to a dead hero.
+    expect(agent.setStay(true, fakeNow)).toBe(true);
     expect(agent.hold).toMatchObject({ reason: 'target', note: expect.stringMatching(/dead in the picture/) });
+    expect(link.sent).toHaveLength(before);
     feed(25.5, 32); // the picture reaches 22 s: alive since 20 s, past the 1 s margin
     expect(link.sent.at(-1)).toBe('spec_player 2');
   });

@@ -3,6 +3,7 @@ import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { homedir } from 'node:os';
+import { feedNotes } from '../ui/changelog.js';
 
 export function updateManifest(version, signature, notes) {
   if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error('Publish only stable x.y.z versions to the update feed.');
@@ -27,7 +28,7 @@ export function signInstaller(root, installer, version) {
     env: { ...process.env, TAURI_SIGNING_PRIVATE_KEY_PASSWORD: process.env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD ?? '' },
   });
   const manifest = updateManifest(version, readFileSync(`${installer}.sig`, 'utf8'),
-    `Deadlock Observer ${version}. Release notes: https://github.com/Adoxcol/deadlock-observer/releases/tag/v${version}`);
+    feedNotes(version));
   writeFileSync(join(dirname(installer), 'latest.json'), JSON.stringify(manifest, null, 2) + '\n');
   return manifest;
 }

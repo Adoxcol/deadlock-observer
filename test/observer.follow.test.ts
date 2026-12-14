@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SpectatorAgent, type AgentLink } from '../src/observer/agent.js';
-import { ClientTracker, consoleTrouble, LogTail, parseGameLogLine, situation } from '../src/observer/gamelog.js';
+import { ClientTracker, consoleTrouble, LogTail, logLineTime, parseGameLogLine, PlaybackLog, situation } from '../src/observer/gamelog.js';
 import { DEFAULT_PROFILE } from '../src/observer/profiles.js';
 import { PlayerGuard, runSpectate, type SpectateOptions, type SpectateResult } from '../src/observer/spectate.js';
 import { ensureConsole, followClient, GameWatch, runStart, type ConsoleProbe, type StartDeps } from '../src/observer/start.js';
@@ -646,4 +646,37 @@ describe('launcher: following the client', () => {
     expect(await follow).toBe(0);
     expect(runs).toEqual(['41234567', '41234567']);
   }, 10_000);
+});
+
+// SYNTHETIC log lines in the format of a real Watch-tab log (December 2026).
+describe("the client's playback lines from its log", () => {
+  const play = (id: number) => `12/14 00:02:51 [HostStateManager] Host activate: Playing Broadcast (http://example.invalid/tv/${id}_7)\n`;
+  const delta = (time: string, tick: number) => `12/14 ${time} [HLTV Broadcast] ${tick}. Stream State Before Delta Frames -> Delta Frames, fragment 3\n`;
+  const at = (h: number, m: number, s: number) => new Date(2026, 11, 14, h, m, s, 500).getTime();
+  const now = () => at(0, 10, 0);
+
+  it('reads the stamps as local time, the year before across New Year', () => {
+    expect(logLineTime(delta('00:02:53', 1), now())).toBe(at(0, 2, 53));
+    const jan = new Date(2027, 0, 1, 0, 0, 5).getTime();
+    expect(logLineTime('12/31 23:59:58 x', jan)).toBe(new Date(2026, 11, 31, 23, 59, 58, 500).getTime());
+    expect(logLineTime('no stamp', now())).toBeNull();
+  });
+
+  it("keeps this match's newest broadcast only, and says when the client leaves it", async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'playback-log-'));
+    try {
+      const path = join(dir, 'console.log');
+      writeFileSync(path, play(111) + delta('00:02:53', 100) + play(222) + '12/14 00:03:00 [HLTV Broadcast] 5.1. GetStreamStartReference: Compensating for delay of 5.632934 seconds.\n' + delta('00:03:02', 200) + '12/14 00:03:03 something else\n');
+      const log = new PlaybackLog(path, () => '222', now);
+      expect(await log.poll()).toEqual([
+        { line: '5.1. GetStreamStartReference: Compensating for delay of 5.632934 seconds.', at: at(0, 3, 0) },
+        { line: '200. Stream State Before Delta Frames -> Delta Frames, fragment 3', at: at(0, 3, 2) },
+      ]);
+      expect(await log.poll()).toEqual([]);
+      appendFileSync(path, delta('00:04:00', 300) + '12/14 00:05:00 [Client] Map: "dl_hideout"\n' + delta('00:05:01', 400));
+      expect(await log.poll()).toEqual([{ line: null, at: at(0, 5, 0) }]);
+      expect(await new PlaybackLog(path, () => '333', now).poll()).toEqual([]);
+      expect(await new PlaybackLog(join(dir, 'none.log'), () => '222', now).poll()).toEqual([]);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
 });

@@ -126,9 +126,9 @@ mostly dead isn't worth more air). A game pause stops the count. This and the ru
 | Rule | Why code | Setting |
 |---|---|---|
 | Stale telemetry or no hero to show: suspend automation, never guess | `telemetry-stale`, `no-heroes` | `world.staleSec` |
-| Operator take: show that hero until released | `manual` | command `take` / `release` |
+| Operator take: show that hero until released; while they are dead, the death hold and then the rules below, until the respawn | `manual` | command `take` / `release` |
 | The hero on camera died: stay on the death, then cut to whichever scores most: the killer, the victim's nearest live teammate within `threatRadius` (both get `followupBonus`) or the best shot elsewhere. All three carry the balance factor, so the camera follows the killer about as often as it stays with the victim's team (P1) | `death-hold`, `kill-followup`, `kill-teammate`, `kill-next` | `deathHoldSec`, `followupBonus` |
-| Operator lock: keep the target | `locked` | command `lock` / `unlock` |
+| Operator lock: keep the target, with the same exception for a death | `locked` | command `lock` / `unlock` |
 | Game paused: hold. Screen time and the one-team clock stop | `paused` | |
 | Never stay on a dead or vanished hero | `target-dead`, `target-lost` | |
 | The target walked out of the fight being shown: stay with the fight | `refocus` | |
@@ -177,11 +177,17 @@ shot 26 s. The cost is kills: 217 of 230 in the shot (223 before), the victim or
 with a kill never shown (4). A kill a few seconds after another in a second fight is out of reach now (each shot holds 5 s); the
 research's human Dota directors cut 7.9 times a minute and showed about half the kills, so this trades kills for calm on purpose.
 
+**Who it shows in a fight (December 2026).** `fightKillShare` went from 0.8 to 0.5: at 0.8 a bystander in the fight earned nearly as
+much as the two heroes who mattered, so it had little reason to move to them. On eleven recordings (136 min, 369 kills) at a 20 s
+lead the victim or the killer is on camera for 302 kills instead of 247, with 352 kills in the shot (351) and 5.6 cuts a minute
+(5.5). The cost: 33 short lead-ins instead of 25, and 52 s more on heroes who just died (4.1% of play instead of 3.5%), since more
+deaths are on camera. **Not yet watched live.** To go back: a profile with `"plan": { "fightKillShare": 0.8 }`.
+
 It plans again every slot and commits only a cut due now. It keeps its previous plan unless the new one scores `replanMargin` more,
 so the camera doesn't wobble as the window slides; the same slots always give the same plan. Anti-spoiler: a kill is worth the same
 on the victim and the killer, so which side gets the camera comes from the build-up and the team balance, not from knowing who
 dies. The spectator agent uses it (on by default since December 2026; `--no-plan` or `"plan": false` turns it off, §7) while the
-measured or estimated picture delay is at least `plan.minLeadSec` (6 s) and no operator take is on; otherwise the director's own
+measured or estimated picture delay is at least `plan.minLeadSec` (6 s) and no operator take or lock keeps a hero on camera; otherwise the director's own
 decisions cut, as before. Its cuts are labelled `planned` (or `initial`, `target-dead`, `target-lost`). It's on by default because
 with two fights at once it is the one that knows which will produce the next kill (§5, Two fights at once). It has driven a live
 client once (§7, the fourth run); everything else about it is measured on replays.
@@ -577,7 +583,9 @@ API is always on: on `controlPort`, or on a free port kept for the whole start.
 **The window.**
 
 - **Updates (v0.1.2+)** checks the public GitHub release feed on startup and every six hours, with a manual check
-  in the Updates dialog. It offers a newer stable version; installation requires an explicit **Update and restart**.
+  in the Updates dialog. The dialog shows the offered version's notes (from the feed, as plain text), else the changes of the
+  installed version and those before it, from `app/ui/changelog.js`. After an update the installer starts the app with
+  `--updated` and it opens on what changed, once. It offers a newer stable version; installation requires an explicit **Update and restart**.
   The Rust backend rejects installation during a run and rejects new runs during installation. Only the main window
   can invoke updater commands; the control room and phone cannot install software. Tauri verifies each installer's
   signature against the embedded public key before executing it. The installer waits for the old process to exit,
@@ -702,6 +710,12 @@ seconds short of it, so the camera arrives just before the action. The picture d
   This overrides the estimate, the broadcast check (`late`, below) and a `--lead` given at the start. Enter or `:lead` given after
   the client's newest line counts until its next line. The agent says once when it starts timing on these lines. Each player's
   `CSVCMsg_UserCommands_t: command N` count is not used: it is no tick (Telemetry behind the picture, Measuring the picture);
+- **the same lines from the client's log** (December 2026): the console only passes on what the client prints after the spectator
+  connects, so a client that was already watching left the delay an estimate. With Deadlock on this PC, the spectator also reads
+  `game/citadel/console.log` once a second (read only; the game writes it with `-condebug`) and takes the playback lines since the
+  client last loaded this match's broadcast. The log's stamps are whole seconds, so the dead-hero margin is 1.5 s then, and the
+  console's own line wins where both have it. Checked on one real log: the stream's start line, carried forward at 1x, was 1.0 s from
+  the client's buffer line 13 minutes later. **Not yet run live**;
 - **your marks:** press Enter when a kill appears on the observer screen. Your reaction time adds to the delay, and the default
   anticipation absorbs it;
 - **`--lead` or `:lead <sec>`.** Of marks and a fixed lead, the one given last counts;
@@ -711,6 +725,11 @@ seconds short of it, so the camera arrives just before the action. The picture d
   8.54 and 9.19 s). With no `/sync` answer yet it takes 28 s (`DEFAULT_LEAD_SEC`: the smallest gap measured, 19.8 s, plus 8.5 s).
   The agent cuts on it rather than holding, warns once that the delay is an ESTIMATE, and `:status` marks it. Press Enter on a
   kill or type `:lead` to replace it. **Unverified:** that the client's picture stays that far behind for a whole match.
+
+**When the cuts still land late or early**, `:cuts late` or `:cuts early` (the control room's **Too late** and **Too early**) moves
+every cut 1 s, up to 15 s in all; `:cuts reset` undoes it. The correction belongs to the source it was given on: one made on an
+estimate goes when a measurement takes over, and a mark or `:lead` clears it. While one is on, the dead-hero margin is 3 s. The
+status line and the control room say *measured*, *estimated*, *your mark* or *set by you*.
 
 A dry run assumes 0 s (each cut is printed as its telemetry arrives) until one of these replaces it.
 
@@ -911,11 +930,18 @@ The agent sends nothing, and whoever is at the keyboard keeps the camera, while 
 | `stalled` | The client printed a playback error or stopped its stream (`Stream State … -> Stop`), or its playback ticks stopped (`:resume`, or the client's next playback line, once the picture moves again) |
 | `sync` | The picture delay is unknown. With the estimate above there always is one, so a normal run no longer holds for this |
 | `late` | Telemetry is behind the picture: the measured delay says it arrives more than 3 s after the picture, the broadcast's `/sync` shows it behind where viewers start, or the client watches from a lobby spectator slot (above) |
-| `target` | Telemetry hasn't sent the hero's slot (or name) yet, or the slot plus the offset has no place on the top bar (1–12). Or the hero is dead in the picture: within 1 s of the picture's moment (3 s while the delay is an estimate, or while the client may be standing still after a slow buffer line), or dead in the newest telemetry when there's no picture time yet. Deadlock crashed all three times a camera command named a hero dead in the picture (Tested so far), so this holds an operator `:take` too, until the respawn, and the hero sent again when another hold ends |
+| `target` | Telemetry hasn't sent the hero's slot (or name) yet, or the slot plus the offset has no place on the top bar (1–12). Or the hero is dead in the picture: within 1 s of the picture's moment (3 s while the delay is an estimate, or while the client may be standing still after a slow buffer line), or dead in the newest telemetry when there's no picture time yet. Deadlock crashed all three times a camera command named a hero dead in the picture (Tested so far), so this holds an operator `:take` with `:stay on` too, until the respawn (without it the director carries on meanwhile, below), and the hero sent again when another hold ends |
 | `roster` | The opening roster is still being checked for this PC's Steam accounts (above). Blocks `:take` and the keyboard too |
 
 An operator `:take` only needs the console (and the roster check), and its hero alive (`target` above): it names a hero, so it
 goes out at once even before the delay is known.
+
+**A take or a lock, and deaths** (December 2026). `:take` and `:lock` keep one hero on camera: the planner and the director leave them
+alone. (Before this, the planner ignored the lock: 66 cuts after it in a 12-minute test on a recording.) When that hero dies in the
+picture, the camera shows the death for `switching.deathHoldSec` (2 s), then the director has it until they respawn, and it goes
+back by itself. In the same test that left 11.5 s of 741 on a dead hero instead of 62 to 67 s. `:stay on` (the control room's **Stay when
+dead**) keeps the camera on them throughout, until the take or lock ends. It stays too while the cuts are held, since
+there is nothing to time a cut on. The camera is never sent to a hero dead in the picture either way.
 
 ### Without a console: the numpad
 
@@ -949,6 +975,7 @@ spectator tool is fine. That's for the observer account's owner to decide.
 ### Keys
 
 Type, then Enter: Enter alone or `:mark` (kill on screen), `:pause`, `:resume`, `:take <slot|name|hero|#entity>`, `:release`, `:lock`, `:unlock`,
+`:stay on|off` (a taken or locked hero who dies: stay on them, or let the director step in), `:cuts late|early|reset` (How it times the cuts),
 `:cue <fight>|off` (follow a coming fight; the control room below lists them),
 `:lead <sec|auto>`, `:offset <n>` and `:target entity|topbar|name` (when the camera shows a different player than the one named ON AIR),
 `:watch broadcast|lobby` (where the picture comes from), `:frame close|far` (zoom on the hero on air now; works without
@@ -1056,7 +1083,8 @@ files and talk only to this server, and every name on it goes in as text.
 
 - **Header**: what the camera is doing (driving, holding and why, paused), the picture delay with where it came from and
   the game time on screen, how far telemetry runs ahead, the console, the cuts. Buttons: **Director** (the director drives
-  again: ends a take, a cue and the lock), **Lock**/Unlock, **Pause**/Resume, **Overview**, **Kill on screen** (`:mark`).
+  again: ends a take, a cue and the lock), **Lock**/Unlock, **Pause**/Resume, **Overview**, **Kill on screen** (`:mark`);
+  under them **Too late** / **Too early** (`:cuts`) and, with a take or lock, **Stay when dead** (`:stay`).
 - **Heroes** by team, from the newest telemetry: health, net worth, ultimate ready, ON AIR, NEXT (the hero the director
   wants), YOURS (a take). Telemetry runs ahead of the picture, so a death still to come there reads "dies on screen in
   N s", and a hero dead in the picture but back in telemetry reads "dead on screen" (from the planner's slot at the

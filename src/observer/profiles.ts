@@ -253,7 +253,7 @@ export const DEFAULT_PROFILE: DirectorConfig = {
   plan: {
     slotSec: 0.5, marginSec: 2.5, minLeadSec: 6, horizonSec: 30, minShotSec: 5, shortShotCost: 4,
     medianShotSec: 10, shotSigma: 0.7, rhythmWeight: 1, cutCost: 2, longShotSec: 25, longShotCost: 1, memberShare: 0.85,
-    killReward: 8, killSeenReward: 4, leadInSec: 3.5, fightKillShare: 0.8, aftermathSec: 2, aftermathShare: 0.25, deathValueShare: 0.25,
+    killReward: 8, killSeenReward: 4, leadInSec: 3.5, fightKillShare: 0.5, aftermathSec: 2, aftermathShare: 0.25, deathValueShare: 0.25,
     pingPongSec: 20, pingPongCost: 4, cutAwaySec: 1.5, cutAwayCost: 6, arriveDeathSec: 2, arriveDeathCost: 3, replanMargin: 1,
   },
   // 16 steps to close view is the report's start value. The overview's distance, pitch, cooldown and thresholds come from

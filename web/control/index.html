@@ -99,10 +99,17 @@
       </div>
       <div class="controls" role="group" aria-label="Camera controls">
         <button type="button" id="b-director" class="tkt" data-cmd=":release" data-key="d" title="The director drives again: ends a take, a cue or the lock (:release, :unlock) · D"><svg class="i" aria-hidden="true"><use href="#i-camera"/></svg><span class="lbl">Director</span><kbd>D</kbd></button>
-        <button type="button" id="b-lock" class="tkt" data-cmd=":lock" data-key="l" title="Keep the hero on air (:lock / :unlock) · L"><svg class="i" aria-hidden="true"><use id="b-lock-icon" href="#i-lock"/></svg><span class="lbl">Lock</span><kbd>L</kbd></button>
+        <button type="button" id="b-lock" class="tkt" data-cmd=":lock" data-key="l" title="Keep the hero on air; the director steps in while they are dead (:lock / :unlock) · L"><svg class="i" aria-hidden="true"><use id="b-lock-icon" href="#i-lock"/></svg><span class="lbl">Lock</span><kbd>L</kbd></button>
         <button type="button" id="b-pause" class="tkt" data-cmd=":pause" data-key="p" title="Stop sending camera commands (:pause / :resume) · P"><svg class="i" aria-hidden="true"><use id="b-pause-icon" href="#i-pause"/></svg><span class="lbl">Pause</span><kbd>P</kbd></button>
         <button type="button" class="tkt" data-cmd=":overview" data-key="o" title="A free camera above the director's fight (:overview) · O"><svg class="i" aria-hidden="true"><use href="#i-map"/></svg><span class="lbl">Overview</span><kbd>O</kbd></button>
         <button type="button" class="tkt tkt-danger" data-cmd=":mark" data-key="k" title="A kill just appeared on the observer screen: measures the picture delay (:mark) · K"><svg class="i" aria-hidden="true"><use href="#i-skull"/></svg><span class="lbl">Kill on screen</span><kbd>K</kbd></button>
+      </div>
+      <div class="tune">
+        <span class="eyebrow">Cuts land</span>
+        <button type="button" class="chip-btn" data-cmd=":cuts late" title="The camera arrives after the action: moves every cut 1 s earlier (:cuts late)">Too late</button>
+        <button type="button" class="chip-btn" data-cmd=":cuts early" title="The camera arrives long before the action: moves every cut 1 s later (:cuts early)">Too early</button>
+        <button type="button" id="b-trim" class="chip-btn" data-cmd=":cuts reset" title="Back to the clock's own timing (:cuts reset)" hidden></button>
+        <button type="button" id="b-stay" class="chip-btn" data-cmd=":stay on" aria-pressed="false" title="Keep the camera on your hero while they are dead, instead of letting the director step in until the respawn (:stay on / :stay off)" hidden>Stay when dead</button>
       </div>
     </section>
 
