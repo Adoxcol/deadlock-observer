@@ -283,7 +283,7 @@ $('answer-form').addEventListener('submit', (e) => { e.preventDefault(); const v
 $('quit-choice').addEventListener('click', () => { if (quitAt >= 0) answer(String(quitAt + 1), 'Quit'); });
 document.addEventListener('keydown', (e) => {
   // 1-9 pick a choice, as typing the number did on the terminal.
-  if (asking?.t !== 'choose' || e.ctrlKey || e.altKey || e.metaKey || e.target instanceof HTMLInputElement || $('key-dialog').open) return;
+  if (asking?.t !== 'choose' || e.ctrlKey || e.altKey || e.metaKey || e.target instanceof HTMLInputElement || document.querySelector('dialog[open]')) return;
   const n = Number(e.key);
   if (Number.isInteger(n) && n >= 1 && n <= asking.options.length) { e.preventDefault(); answer(String(n), asking.options[n - 1]); }
 });
@@ -513,6 +513,21 @@ $('stop-btn').addEventListener('click', () => {
 });
 
 $('folder-btn').addEventListener('click', () => { invoke('open_data_folder').catch((e) => addLog(String(e), 'err')); });
+
+// ---------- The crash report ----------
+
+$('report-btn').addEventListener('click', () => { $('report-msg').textContent = ''; $('report-dialog').showModal(); });
+$('report-close').addEventListener('click', () => $('report-dialog').close());
+$('report-save').addEventListener('click', async () => {
+  const msg = (text, cls = '') => { $('report-msg').textContent = text; $('report-msg').className = `msg small ${cls}`; };
+  $('report-save').disabled = true;
+  msg('Collecting the files…');
+  try {
+    const r = await invoke('save_report');
+    if (r.files) msg(`Saved: ${r.path}`, 'good');
+    else msg(`Saved, but no logs or crash files were found: ${r.path}`, 'bad');
+  } catch (e) { msg(String(e), 'bad'); } finally { $('report-save').disabled = false; }
+});
 
 // ---------- The API key ----------
 

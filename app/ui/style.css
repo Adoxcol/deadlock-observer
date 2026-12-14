@@ -242,7 +242,9 @@ dialog h2 { font-size: 17px; }
 .msg.good { color: var(--ok-text); }
 .msg.bad { color: var(--bad); }
 #update-dialog { width: min(600px, calc(100vw - 40px)); }
-#update-dialog > * + * { margin-top: 14px; }
+#update-dialog > * + *, #report-dialog > * + * { margin-top: 14px; }
+#report-dialog .dialog-actions { justify-content: flex-end; }
+#report-msg { overflow-wrap: anywhere; }
 .notes { max-height: min(340px, 45vh); overflow: auto; padding: 12px 14px; border: 1px solid var(--line-soft); border-radius: 8px; background: var(--panel-2); color: var(--soft); overflow-wrap: anywhere; }
 .notes .text { white-space: pre-wrap; }
 .notes section + section { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line-soft); }

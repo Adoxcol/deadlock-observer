@@ -128,3 +128,11 @@ for about 80 s. The client's rate went as low as 0.20. The estimate the agent ti
 killed at tick 82765 and the controller on its observer pawn from tick 83020 until 85266, so the cut named a hero who had been dead in the
 picture for 6.9 s. None of the run's other 41 cuts named a hero dead in the picture by this clock. So all three crashes followed a
 camera command naming a hero dead in the picture. That this causes the crashes is still **inferred** (3 of 3), not proven.
+
+**Crash dumps (checked 2026-12-15).** The minidumps of those three crashes and of seven more from another observer's PC
+(13–14 December, six matches) all have the same fault: an access violation reading address `0x193`, in the client's per-frame
+update, not inside a console command. In the current build (revision 11337474) it's `client.dll+0x13dd4b5`, a lookup by index
+on a null object. The dumps record the broadcast tick. Placed on the match clock (59.2 s plus earlier pauses, from the one death
+whose tick is known), at least one hero was dead at all ten crashes, within the metadata's one-second rounding; by chance that
+would be about 1 in 140. ⚠️ The seven came without the observer's logs, so which hero its last command named isn't known, nor
+the observer version. The cause stays **inferred**.

@@ -13,6 +13,7 @@ import { ClientTracker, consoleTrouble, describeSituation, LogTail, situation, t
 import { RESTORE_CFG } from './framing.js';
 import { cfgDir, CUT_CFG, CUT_KEY, foreignFiles, installKeybinds, KEYBINDS_CFG, keybindsReady, keybindsStatus, UNBINDS_CFG } from './keybinds.js';
 import { NetconLink } from './netcon.js';
+import { keepGameLog } from './report.js';
 import { DEFAULT_PROFILE, loadProfile } from './profiles.js';
 import { isBroadcastHost } from './record.js';
 import { aheadNote, startRelayProxy, type RelayProxy } from './relayproxy.js';
@@ -623,7 +624,7 @@ async function launch(o: StartOptions, s: ObserverSettings, feed: Feed): Promise
       // (-insecure), the client is in the hideout: the spectator loads the broadcast, once the roster check passes.
       if (kind === 'refused') return o.spectate(options({ matchId }, true, 'broadcast', signal));
       return o.spectate(options({ matchId, broadcastUrl: broadcastUrl ?? undefined }, false, kind === 'formed' ? 'lobby' : 'broadcast', signal));
-    }, thisPc.ids.length > 0 || thisPc.names.length > 0, { canPlaycast: !dry });
+    }, thisPc.ids.length > 0 || thisPc.names.length > 0, { canPlaycast: !dry, keepLog: (id) => keepGameLog(game!.path, resolve(dir, s.outDir), id) });
   }
   await o.spectate(options(m!, !dry && s.watch === 'playcast', s.watch === 'lobby' ? 'lobby' : 'broadcast', o.signal));
   return 0;
@@ -639,13 +640,14 @@ const hhmmss = () => new Date().toTimeString().slice(0, 8);
  * alone would still show the match. When the match server refuses the client for `-insecure` (gamelog.ts), it starts the
  * spectator to load the match's broadcast instead (`canPlaycast`: the console answers), behind the same roster check: the
  * spectator opens the console, and so sends `playcast`, only once the roster shows this PC doesn't play. Returns at Ctrl+C
- * or :quit. `o` sets how often the log (`logMs`) and the process list (`processMs`) are read during a run.
+ * or :quit. `o` sets how often the log (`logMs`) and the process list (`processMs`) are read during a run; `keepLog` copies the
+ * game's log when the game closes during a match, since its next start overwrites it.
  */
 export async function followClient(
   game: GameWatch, d: StartDeps, signal: AbortSignal | undefined,
   run: (matchId: string, signal: AbortSignal, kind: 'formed' | 'watching' | 'refused', broadcastUrl: string | null) => Promise<Partial<SpectateResult> | void>,
   rosterCheck: boolean,
-  o: { logMs?: number; processMs?: number; canPlaycast?: boolean } = {},
+  o: { logMs?: number; processMs?: number; canPlaycast?: boolean; keepLog?: (matchId: string) => string | null } = {},
 ): Promise<number> {
   const canPlaycast = o.canPlaycast ?? true;
   d.log('Following the client on this PC: spectate a match in Deadlock and the spectator starts; it stops when the client');
@@ -700,6 +702,7 @@ export async function followClient(
         game.tracker.gone();
         polls = 0; // the next poll asks for the process again
         d.log(`\n${hhmmss()}  Deadlock closed during match ${matchId} (if nobody closed it, it crashed), so the spectator stopped.`);
+        if (o.keepLog?.(matchId)) d.log('          Deadlock\'s log is kept. If it crashed, "Crash report" in the app (or `observer report`) saves it for whoever looks into it.');
         d.log('          Start Deadlock again and spectate the match; the spectator starts again for it.');
       } else if (left) d.log(`\n${hhmmss()}  The client left match ${matchId}, so the spectator stopped.`);
       else {
@@ -769,7 +772,9 @@ export type AppMessage =
   /** The running spectator in brief, once a second. */
   | ({ t: 'status' } & AppStatus)
   /** For the app to open: only Steam's link that starts Deadlock, which the app takes (and nothing else). */
-  | { t: 'open'; url: string };
+  | { t: 'open'; url: string }
+  /** `observer report`: where the crash report was saved, and how many files it holds. */
+  | { t: 'report'; path: string; files: number };
 export const appLine = (m: AppMessage) => `${APP_PREFIX}${JSON.stringify(m)}`;
 
 /**

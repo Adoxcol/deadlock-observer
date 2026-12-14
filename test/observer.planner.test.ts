@@ -230,6 +230,24 @@ describe('observer P2: the lookahead planner (synthetic slots)', () => {
   });
 });
 
+describe('the lookahead planner keeps clear of heroes it may not cut to now (synthetic slots)', () => {
+  const slots = (values: (k: number) => Record<number, number>): PlanSlot[] => Array.from({ length: 30 }, (_, k) => ({
+    t: k / 2, tick: k * 32, paused: false, suspended: false, values: values(k), teams: { 1: 2, 2: 3, 3: 2 }, dead: {}, fights: [], kills: [], objectiveNear: null, ultCasts: [],
+  }));
+
+  it('cuts to the best other hero, and holds when there is none', () => {
+    const w = slots(() => ({ 1: 0.2, 2: 5, 3: 1 }));
+    expect(new Planner(P).next(w)).toMatchObject({ action: 'switch', target: 2 });
+    expect(new Planner(P).next(w, new Set([2]))).toMatchObject({ action: 'switch', target: 3 });
+    expect(new Planner(P).next(w, new Set([1, 2, 3]))).toMatchObject({ action: 'hold', target: null });
+  });
+
+  it('stays on the hero on camera even when they are to be avoided', () => {
+    const pl = new Planner(P); pl.sync(2, 0);
+    expect(pl.next(slots(() => ({ 1: 0.2, 2: 5 })), new Set([1, 2]))).toMatchObject({ action: 'hold', target: 2 });
+  });
+});
+
 describe('observer P2: cut-timing metrics (synthetic segments)', () => {
   const seg = (from: number, to: number, target: number, team: number): Segment => ({ from, to, target, team, why: 'planned', suspended: false, pausedSec: 0 });
 

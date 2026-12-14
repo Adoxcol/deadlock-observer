@@ -2,6 +2,14 @@
 // Updates window, what opens after an update, and the notes in the update feed (app/scripts/setup.mjs).
 export const CHANGELOG = [
   {
+    version: '0.1.5', date: '15 December 2026', title: 'Fewer game crashes, and crash reports',
+    changes: [
+      'The camera keeps well clear of heroes who may be dead on screen. Switching to a dead hero is the likely cause of Deadlock crashing while the observer runs. When the picture delay is only estimated, you will see fewer cuts.',
+      'New "Crash report" button: saves Deadlock\'s log, its crash files and the observer\'s logs in one zip in Downloads. Nothing is sent. Share it privately.',
+      'Deadlock\'s log is kept when the game closes during a match. Before, starting the game again erased it.',
+    ],
+  },
+  {
     version: '0.1.4', date: '14 December 2026', title: 'Better timing and a Lock that holds',
     changes: [
       'Lock now keeps your hero on camera. Before, the automatic director could still cut away.',

@@ -610,7 +610,7 @@ API is always on: on `controlPort`, or on a free port kept for the whole start.
   (puts `:take ` in the box), Back to the director (`:release`, and `:resume` when paused, or the camera would stay the
   operator's), and a box for any command in Keys below.
 - **Header**: Control room (opens the control room in its own window, or brings it forward), Stop, API key (a dialog; the
-  key is saved to `app.json` in the data folder and used from the next start), and the data folder.
+  key is saved to `app.json` in the data folder and used from the next start), Crash report (Crash reports, below), and the data folder.
 - **Stop** sends `:quit` (the spectator puts the game's settings back). After 4 s it closes the observer's input, which ends
   a question still open; after 2 s more it ends the run's job. A stop asked for reads as a stop whatever the exit code.
   Closing the window stops the run the same way first.
@@ -930,7 +930,7 @@ The agent sends nothing, and whoever is at the keyboard keeps the camera, while 
 | `stalled` | The client printed a playback error or stopped its stream (`Stream State … -> Stop`), or its playback ticks stopped (`:resume`, or the client's next playback line, once the picture moves again) |
 | `sync` | The picture delay is unknown. With the estimate above there always is one, so a normal run no longer holds for this |
 | `late` | Telemetry is behind the picture: the measured delay says it arrives more than 3 s after the picture, the broadcast's `/sync` shows it behind where viewers start, or the client watches from a lobby spectator slot (above) |
-| `target` | Telemetry hasn't sent the hero's slot (or name) yet, or the slot plus the offset has no place on the top bar (1–12). Or the hero is dead in the picture: within 1 s of the picture's moment (3 s while the delay is an estimate, or while the client may be standing still after a slow buffer line), or dead in the newest telemetry when there's no picture time yet. Deadlock crashed all three times a camera command named a hero dead in the picture (Tested so far), so this holds an operator `:take` with `:stay on` too, until the respawn (without it the director carries on meanwhile, below), and the hero sent again when another hold ends |
+| `target` | Telemetry hasn't sent the hero's slot (or name) yet, or the slot plus the offset has no place on the top bar (1–12). Or the hero is dead in the picture: within 1 s of the picture's moment (3 s for an estimate you corrected, or while the client may be standing still after a slow buffer line). With only an estimated delay, dead at any moment from 30 s before the estimated picture to 20 s after it, and the planner picks among the other heroes: replaying the four recorded runs with a measured picture on the estimate alone, the old 3 s let 16 cuts through to a hero dead on screen, this lets 1 (where the picture had drifted over a minute), for about a fifth fewer cuts. On the measured delay both let none. With no picture time yet, they must have been alive for the last minute or so of telemetry. Deadlock crashed all three times a camera command named a hero dead in the picture (Tested so far), so this holds an operator `:take` with `:stay on` too, until the respawn (without it the director carries on meanwhile, below), and the hero sent again when another hold ends |
 | `roster` | The opening roster is still being checked for this PC's Steam accounts (above). Blocks `:take` and the keyboard too |
 
 An operator `:take` only needs the console (and the roster check), and its hero alive (`target` above): it names a hero, so it
@@ -1115,6 +1115,16 @@ itself.
 
 The telemetry (a recording, like `record`) and a console log in the probe's format. `npm run observer -- analyze <recording> --probe
 <console log>` reports the picture delay over the run (G5), and `replay` reruns the director on the same match for tuning.
+
+### Crash reports
+`npm run observer -- report`, or **Crash report** in the app (it saves to Downloads and shows the file), makes one zip
+(`src/observer/report.ts`): Deadlock's `console.log`, the newest crash dumps of the last two weeks, the observer's console logs, and the
+app window's last five logs (`logs/app-*.log` in its data folder; ten are kept). It only reads, so it can run during a match.
+Nothing is sent anywhere. Deadlock starts `console.log` afresh at every launch, so follow mode copies it to
+`match-<id>-deadlock-log-<stamp>.log` beside the recordings when the game closes during a match (ten are kept).
+
+`app.json` is never included. The API key, control tokens, invite links, Windows user names, Steam IDs and network addresses
+are taken out of the logs; player names stay. Dumps are the game's memory and can't be cleaned, so the zip is for sharing privately.
 
 ### Safety
 

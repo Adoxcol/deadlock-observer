@@ -512,6 +512,35 @@ describe('observer spectator agent (synthetic match, fake console)', () => {
     expect(link.sent.at(-1)).toBe('spec_player 2');
   });
 
+  // The estimate was up to 34 s ahead of the measured picture and tens of seconds behind it on recorded runs.
+  it('with only an estimated delay, keeps clear of a hero who was dead anywhere the picture may be', () => {
+    const link = new FakeLink();
+    const agent = new SpectatorAgent({ profile: DEFAULT_PROFILE, link, targeting: { by: 'entity', offset: 0 }, clock: new PlaybackClock({ estimate: true }), now: () => fakeNow });
+    const at = (t: number) => 1000 + t * 1000;
+    const ev = (name: string, t: number, d: Record<string, unknown>) => agent.event(name, { tick: Math.round(t * 64), game_time: t, ...d }, at(t));
+    for (const c of [1, 2]) ev('player_controller_entity_create', 0, { entity_index: c, team: c + 1, player_slot: c, pawn: 100 + c });
+    const feed = (from: number, to: number) => {
+      for (let t = from; t <= to; t += 0.5) {
+        if (t === 50) ev('player_pawn_entity_update', t, { entity_index: 102, controller: 2, health: 0 });
+        if (t === 54) ev('player_controller_entity_update', t, { entity_index: 2, pawn: 3900 });
+        if (t === 60) ev('player_controller_entity_update', t, { entity_index: 2, pawn: 102 });
+        for (const c of [1, 2]) if (c === 1 || t < 50 || t >= 60) ev('player_pawn_entity_update', t, { entity_index: 100 + c, controller: c, team: c + 1, position: [c * 20_000, 0, 0], health: 1000, max_health: 1000 });
+        fakeNow = at(t); agent.tick(fakeNow);
+      }
+    };
+    feed(0, 100); // no /sync: the estimate is 28 s, so the picture is taken to be at 72 s, 12 s after the respawn
+    expect(agent.clock.lead(fakeNow)).toMatchObject({ source: 'estimated', sec: 28 });
+    const n = link.sent.length;
+    agent.command({ kind: 'take', target: 2 }, fakeNow);
+    expect(agent.pin).toMatchObject({ target: 2, away: true }); // the director carries on until it's safe
+    expect(agent.hold).toBeNull();
+    agent.setStay(true, fakeNow);
+    expect(agent.hold).toMatchObject({ reason: 'target', note: expect.stringMatching(/may be dead in the picture/) });
+    expect(link.sent.slice(n)).not.toContain('spec_player 2');
+    feed(100.5, 120); // the picture at 92 s by the estimate: the death is more than 30 s back
+    expect(link.sent.at(-1)).toBe('spec_player 2');
+  });
+
   it('reads the console: playback ticks set the delay, a broken playcast or a refused spec_player holds', () => {
     const { agent, link } = play({ untilMs: 6000 });
     const edge = agent.clock.edge(6000)!;

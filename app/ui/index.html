@@ -52,6 +52,7 @@
       <button id="room-btn" class="btn primary" type="button" hidden title="The control room, in its own window"><svg><use href="#i-monitor"/></svg>Control room</button>
       <button id="stop-btn" class="btn danger" type="button" hidden><svg><use href="#i-stop"/></svg>Stop</button>
       <button id="key-btn" class="btn key-btn" type="button"><svg><use href="#i-key"/></svg>API key <span id="key-state" class="muted">not set</span></button>
+      <button id="report-btn" class="btn" type="button" title="Save the logs from a crash in one file"><svg><use href="#i-file"/></svg>Crash report</button>
       <button id="folder-btn" class="btn square" type="button" aria-label="Data folder" title="Data folder: settings, recordings and live-events.log"><svg><use href="#i-folder"/></svg></button>
     </div>
   </header>
@@ -162,6 +163,16 @@
         <button class="btn primary" type="submit">Save</button>
       </div>
     </form>
+  </dialog>
+  <dialog id="report-dialog" aria-labelledby="report-title">
+    <h2 id="report-title">Crash report</h2>
+    <p>Saves one zip file in your Downloads folder with Deadlock's log, its newest crash files and the observer's logs. Nothing is sent: you choose who gets it.</p>
+    <p class="muted small">Your API key and invite links are taken out of the logs. Crash files can still hold personal details, so share the zip privately.</p>
+    <p id="report-msg" class="msg small" role="status"></p>
+    <div class="dialog-actions">
+      <button id="report-close" class="btn" type="button">Close</button>
+      <button id="report-save" class="btn primary" type="button">Save crash report</button>
+    </div>
   </dialog>
   <dialog id="update-dialog" aria-labelledby="update-title">
     <h2 id="update-title">App updates</h2>

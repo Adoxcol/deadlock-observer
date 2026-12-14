@@ -105,6 +105,8 @@ interface Model {
   held: Array<{ time: number; reward: number }>;
   leave: number[][]; enter: number[][];
   mode: number; modeNll: number; mu: number;
+  /** By hero index: no cut to them at slot 0 (now). Later slots are planned again before they come. */
+  avoid: boolean[];
 }
 
 /** The kills in `w`, each with the heroes of its fight; `k` is the slot. */
@@ -126,7 +128,7 @@ const killWeight = (p: PlanConfig, k: PlanKill, c: number) => (k.victim === c ||
 const leadFactor = (p: PlanConfig, lead: number) => (lead >= p.leadInSec ? 1 : 0.25 + (0.75 * Math.max(0, lead)) / p.leadInSec);
 
 function model(w: PlanSlot[], p: PlanConfig, factor: (team: number) => number, shot: { target: number; since: number; paused: number } | null,
-  recent: ReadonlyArray<{ target: number; at: number }>, past: readonly PlanKill[]): Model {
+  recent: ReadonlyArray<{ target: number; at: number }>, past: readonly PlanKill[], avoid: ReadonlySet<number>): Model {
   const n = w.length; const t = w.map((s) => s.t); const end = t[n - 1]! + p.slotSec;
   const set = new Set<number>();
   for (const s of w) { for (const k of Object.keys(s.values)) set.add(Number(k)); for (const k of Object.keys(s.dead)) set.add(Number(k)); }
@@ -161,7 +163,7 @@ function model(w: PlanSlot[], p: PlanConfig, factor: (team: number) => number, s
   const mu = Math.log(p.medianShotSec); const mode = Math.exp(mu - p.shotSigma ** 2);
   const pz = [0];
   for (let k = 0; k < n; k++) pz.push(pz[k]! + (w[k]!.paused ? (t[k + 1] ?? end) - t[k]! : 0));
-  const m: Model = { p, n, t, end, heroes, show, cum, kills, cur, since: shot?.since ?? t[0]!, pausedCur: shot?.paused ?? 0, pz, held, leave, enter, mode, modeNll: 0, mu };
+  const m: Model = { p, n, t, end, heroes, show, cum, kills, cur, since: shot?.since ?? t[0]!, pausedCur: shot?.paused ?? 0, pz, held, leave, enter, mode, modeNll: 0, mu, avoid: heroes.map((c) => avoid.has(c)) };
   m.modeNll = nll(m, mode);
   return m;
 }
@@ -231,7 +233,7 @@ function solve(m: Model): { segs: Seg[]; score: number } | null {
     }
     if (b1 === NEG) continue;
     for (let h = 0; h < H; h++) {
-      if (!m.show[h]![i]) continue;
+      if (!m.show[h]![i] || (i === 0 && m.avoid[h])) continue;
       const [b, prev] = h1 !== h ? [b1, h1] : [b2, h2];
       if (b === NEG) continue;
       const g = b - m.enter[h]![i]!;
@@ -264,6 +266,7 @@ function evaluate(m: Model, segs: Seg[]): number {
     const sg = segs[x]!; const first = x === 0 && m.cur >= 0;
     if (first && sg.h !== m.cur) return NEG;
     if (x > 0 && segs[x - 1]!.h === sg.h) return NEG;
+    if (!first && sg.i === 0 && m.avoid[sg.h]) return NEG;
     for (let k = sg.i; k < sg.j; k++) if (!m.show[sg.h]![k]) return NEG;
     const s = segScore(m, sg.h, sg.i, sg.j, first ? m.since : m.t[sg.i]!);
     if (s === NEG) return NEG;
@@ -308,8 +311,11 @@ export class Planner {
     this.plan = null;
   }
 
-  /** Plans over `window` (slot 0 is now, the rest is what telemetry already says) and returns the step for now. */
-  next(window: PlanSlot[]): PlanStep {
+  /**
+   * Plans over `window` (slot 0 is now, the rest is what telemetry already says) and returns the step for now. It never
+   * cuts to a hero in `avoid` now: they may be dead on screen (agent.ts `deadWindow`). With nobody else to show it holds.
+   */
+  next(window: PlanSlot[], avoid: ReadonlySet<number> = new Set()): PlanStep {
     const p = this.cfg.plan; const sw = this.cfg.switching;
     const s0 = window[0];
     const hold = (why: Why, score: number | null = null, kept = false): PlanStep => ({ action: 'hold', target: this.shot?.target ?? null, why, score, plan: this.plan, kept });
@@ -325,7 +331,7 @@ export class Planner {
     for (const x of planKills(w)) if (!this.seen.some((y) => y.time === x.time && y.victim === x.victim)) this.seen.push(x);
     const aliveOn = (team: number) => Object.keys(s0.values).filter((c) => s0.teams[Number(c)] === team).length;
     const bal = teamBalance(this.teamTime, aliveOn, sw);
-    const m = model(w, p, (team) => bal?.factor[team] ?? 1, this.shot, this.recent, this.seen.filter((x) => x.time < s0.t));
+    const m = model(w, p, (team) => bal?.factor[team] ?? 1, this.shot, this.recent, this.seen.filter((x) => x.time < s0.t), avoid);
     const fresh = solve(m);
     if (!fresh) return hold('no-heroes');
     let chosen = fresh; let kept = false;

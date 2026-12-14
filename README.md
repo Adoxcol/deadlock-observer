@@ -23,6 +23,8 @@ For phone controls, open **Remote room** in the PC control room and press **Crea
 
 Its data is in `%APPDATA%\com.deadlockpugs.observer`: `observer-settings.json`, `recordings/`, `live-events.log`, and `app.json` with the deadlock-api key. The key is typed in the app's API key dialog and kept in that user's own data folder; it is never part of the app's files, so a shared zip carries nobody's key. The folder button in the app opens the data folder.
 
+If Deadlock or the observer crashes, press **Crash report** in the app. It saves one zip in Downloads with Deadlock's log, its newest crash files and the observer's logs. Nothing is sent. The API key and invite links are taken out of the logs, but crash files can hold personal details, so share the zip privately.
+
 To build it (maintainers), with Node.js and Rust:
 
 ```powershell
