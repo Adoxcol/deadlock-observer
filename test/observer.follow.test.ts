@@ -295,13 +295,13 @@ describe('spectate: never for a match this PC plays in', () => {
     } finally { server.close(); }
   }, 10_000);
 
-  it("puts back a run's saved clean-feed values when the game still shows that run's leftovers", async () => {
-    // A fake game console that answers the echo check, prints `name = value` when asked and keeps what it is set to.
-    // The game still holds what the sixth live run (December 2026) found: the clean values a run that wasn't put back left.
-    const game: Record<string, string> = {
-      citadel_hide_replay_hud: '0', citadel_unit_status_hero_name_mode: '1', citadel_player_glow_disabled: '0',
-      citadel_trooper_glow_disabled: '0', citadel_boss_glow_disabled: '1', engine_no_focus_sleep: '0',
-    };
+  /**
+   * One spectator run with --clean-feed against a fake game console that answers the echo check, prints `name = value`
+   * when asked and keeps what it is set to. `file`: observer_restore.cfg as the run finds it (null: there is none).
+   * Returns what the game holds after the run, the file once the clean feed is on and after the run, and the log.
+   */
+  const cleanFeedRun = async (start: Record<string, string>, file: string[] | null) => {
+    const game = { ...start };
     const server = net.createServer((sock) => {
       let buf = ''; sock.on('error', () => {});
       sock.on('data', (c) => {
@@ -321,10 +321,8 @@ describe('spectate: never for a match this PC plays in', () => {
     });
     await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
     const port = (server.address() as AddressInfo).port;
-    // That run's file, still pending, with what the game held before it (boss glow off was the player's own).
     const restoreCfg = join(tempDir(), 'observer_restore.cfg');
-    writeFileSync(restoreCfg, ['// state: pending', 'citadel_hide_replay_hud 0', 'citadel_unit_status_hero_name_mode 0', 'citadel_player_glow_disabled 0',
-      'citadel_trooper_glow_disabled 0', 'citadel_boss_glow_disabled 1', 'engine_no_focus_sleep 20', ''].join('\n'));
+    if (file) writeFileSync(restoreCfg, [...file, ''].join('\n'));
     const sse = syntheticRecording().filter((l) => !l.e.startsWith('_') && l.e !== 'end').map((l) => `event: ${l.e}\ndata: ${JSON.stringify(l.d)}\n\n`).join('');
     const fetchImpl = (async (_url: string, init?: RequestInit) => new Response(new ReadableStream({
       start(c) { c.enqueue(new TextEncoder().encode(sse)); init?.signal?.addEventListener('abort', () => c.close(), { once: true }); },
@@ -338,18 +336,59 @@ describe('spectate: never for a match this PC plays in', () => {
         playcast: false, tvDebug: false, signal: ac.signal, input: new PassThrough(), log: (l) => logs.push(l), cleanFeed: true, restoreCfg,
       });
       await vi.waitFor(() => expect(game.citadel_hide_replay_hud).toBe('1'), { timeout: 5000 }); // clean feed on
-      expect(readFileSync(restoreCfg, 'utf8')).toMatch(/^engine_no_focus_sleep 20 \/\/ kept from a run that did not put it back$/m);
-      expect(logs.join('\n')).toMatch(/the last run didn't put its settings back/);
+      const on = readFileSync(restoreCfg, 'utf8');
       ac.abort();
       await run;
-      // On exit the game gets the values from before that run, not the leftovers it showed, and the file says so.
-      await vi.waitFor(() => expect(game.engine_no_focus_sleep).toBe('20'), { timeout: 2000 });
-      expect(game).toEqual({
-        citadel_hide_replay_hud: '0', citadel_unit_status_hero_name_mode: '0', citadel_player_glow_disabled: '0',
-        citadel_trooper_glow_disabled: '0', citadel_boss_glow_disabled: '1', engine_no_focus_sleep: '20',
-      });
-      expect(readFileSync(restoreCfg, 'utf8')).toMatch(/^\/\/ state: put back/m);
+      // The whole put-back line arrives at once; every start value here has the replay HUD shown.
+      await vi.waitFor(() => expect(game.citadel_hide_replay_hud).toBe('0'), { timeout: 2000 });
+      return { game, on, after: readFileSync(restoreCfg, 'utf8'), log: logs.join('\n') };
     } finally { server.close(); }
+  };
+  // What the game held before the fifth live run (December 2026): its defaults, with boss glow off as the player's own.
+  const GAME = {
+    citadel_hide_replay_hud: '0', citadel_unit_status_hero_name_mode: '0', citadel_player_glow_disabled: '0',
+    citadel_trooper_glow_disabled: '0', citadel_boss_glow_disabled: '1', engine_no_focus_sleep: '20',
+  };
+  const SAVED = ['citadel_hide_replay_hud 0', 'citadel_unit_status_hero_name_mode 0', 'citadel_player_glow_disabled 0',
+    'citadel_trooper_glow_disabled 0', 'citadel_boss_glow_disabled 1', 'engine_no_focus_sleep 20'];
+
+  it('first run: saves what the game printed as pending, puts it back on exit and marks the file put back', async () => {
+    const r = await cleanFeedRun(GAME, null);
+    expect(r.on).toMatch(/^\/\/ state: pending/m);
+    for (const l of SAVED) expect(r.on).toMatch(new RegExp(`^${l}$`, 'm'));
+    expect(r.log).not.toMatch(/the last run didn't put its settings back|older version/);
+    expect(r.game).toEqual(GAME);
+    expect(r.after).toMatch(/^\/\/ state: put back/m);
+  }, 10_000);
+
+  it("puts back a run's saved clean-feed values when the game still shows that run's leftovers", async () => {
+    // The game still holds what the sixth live run found: the clean values the fifth left when it was closed first. The
+    // fifth run's file is still pending, with what the game held before it.
+    const leftovers = { ...GAME, citadel_unit_status_hero_name_mode: '1', engine_no_focus_sleep: '0' };
+    const r = await cleanFeedRun(leftovers, ['// state: pending', ...SAVED]);
+    expect(r.on).toMatch(/^engine_no_focus_sleep 20 \/\/ kept from a run that did not put it back$/m);
+    expect(r.log).toMatch(/the last run didn't put its settings back/);
+    // On exit the game gets the values from before that run, not the leftovers it showed, and the file says so.
+    expect(r.game).toEqual(GAME);
+    expect(r.after).toMatch(/^\/\/ state: put back/m);
+  }, 10_000);
+
+  it('after a completed restore, reads the game afresh: a put-back file is not used', async () => {
+    // The last run put the settings back; since then the player chose hero names and no frame cap in the background,
+    // both the clean values. Those are the player's own now, so they go back, not the file's.
+    const own = { ...GAME, citadel_unit_status_hero_name_mode: '1', engine_no_focus_sleep: '0' };
+    const r = await cleanFeedRun(own, ['// state: put back', ...SAVED]);
+    expect(r.log).not.toMatch(/the last run didn't put its settings back/);
+    expect(r.on).toMatch(/^\/\/ state: pending/m);
+    expect(r.on).toMatch(/^engine_no_focus_sleep 0$/m);
+    expect(r.game).toEqual(own);
+  }, 10_000);
+
+  it("doesn't use a file without a state line (the sixth run's, which may hold leftovers), and says so", async () => {
+    const r = await cleanFeedRun(GAME, ['// Written by the Smart Observer spectator (--clean-feed).', 'citadel_unit_status_hero_name_mode 1', 'engine_no_focus_sleep 0']);
+    expect(r.log).toMatch(/is from an older version and isn't used/);
+    expect(r.on).toMatch(/^citadel_unit_status_hero_name_mode 0$/m);
+    expect(r.game).toEqual(GAME);
   }, 10_000);
 
   it('a dry run puts each cut in observer_cut.cfg for the cut key, and leaves no cut behind', async () => {
