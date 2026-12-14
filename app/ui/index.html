@@ -48,6 +48,7 @@
     <div class="brand"><div class="word">Observer</div><div class="by">Deadlock PUGs</div></div>
     <div id="state" class="pill" data-state="idle" role="status"><span class="dot"></span><span id="state-text">Ready</span></div>
     <div class="actions">
+      <button id="update-btn" class="btn" type="button">Updates</button>
       <button id="room-btn" class="btn primary" type="button" hidden title="The control room, in its own window"><svg><use href="#i-monitor"/></svg>Control room</button>
       <button id="stop-btn" class="btn danger" type="button" hidden><svg><use href="#i-stop"/></svg>Stop</button>
       <button id="key-btn" class="btn key-btn" type="button"><svg><use href="#i-key"/></svg>API key <span id="key-state" class="muted">not set</span></button>
@@ -161,6 +162,18 @@
         <button class="btn primary" type="submit">Save</button>
       </div>
     </form>
+  </dialog>
+  <dialog id="update-dialog" aria-labelledby="update-title">
+    <h2 id="update-title">App updates</h2>
+    <p id="update-status" role="status">Checking for updates…</p>
+    <p id="update-running" class="muted small" hidden>Stop the observer before installing an update.</p>
+    <pre id="update-notes"></pre>
+    <p class="muted small">The app checks on startup and every six hours. Updates are verified before installation. Updating closes and restarts the app; your settings and recordings are kept.</p>
+    <div class="dialog-actions">
+      <button id="update-check" class="btn" type="button">Check again</button>
+      <button id="update-close" class="btn" type="button">Close</button>
+      <button id="update-install" class="btn primary" type="button" hidden>Update and restart</button>
+    </div>
   </dialog>
 </body>
 </html>

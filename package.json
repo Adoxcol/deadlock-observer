@@ -1,6 +1,6 @@
 {
   "name": "deadlock-observer",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "type": "module",
   "license": "MIT",
@@ -15,6 +15,7 @@
     "test": "vitest run"
   },
   "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1",
     "@types/node": "^22.20.5",
     "esbuild": "^0.28.2",
     "tsx": "^4.23.15",

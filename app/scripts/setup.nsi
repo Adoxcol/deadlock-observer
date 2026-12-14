@@ -1,6 +1,8 @@
 Unicode true
 !include "MUI2.nsh"
 !include "x64.nsh"
+!include "FileFunc.nsh"
+Var IsUpdate
 
 Name "Deadlock Observer"
 OutFile "${OUTPUT}"
@@ -30,11 +32,36 @@ VIAddVersionKey "LegalCopyright" "MIT licensed; see bundled LICENSE.txt"
 !insertmacro MUI_LANGUAGE "English"
 
 Function .onInit
+  ${GetParameters} $R0
+  ClearErrors
+  ${GetOptions} $R0 "/UPDATE" $R1
+  ${IfNot} ${Errors}
+    StrCpy $IsUpdate "yes"
+    ${GetOptions} $R0 "/OBSERVERPID=" $R1
+    ${IfNot} ${Errors}
+      ; Wait for the initiating app to exit before replacing its executable.
+      System::Call 'kernel32::OpenProcess(i 0x100000, i 0, i R1) p .r2'
+      ${If} $2 != 0
+        System::Call 'kernel32::WaitForSingleObject(p r2, i 30000) i .r3'
+        System::Call 'kernel32::CloseHandle(p r2)'
+        ${If} $3 != 0
+          SetErrorLevel 1
+          Abort
+        ${EndIf}
+      ${EndIf}
+    ${EndIf}
+  ${EndIf}
   ${IfNot} ${RunningX64}
     MessageBox MB_ICONSTOP "Deadlock Observer requires 64-bit Windows."
     Abort
   ${EndIf}
   SetShellVarContext current
+FunctionEnd
+
+Function .onInstSuccess
+  ${If} $IsUpdate == "yes"
+    Exec '"$INSTDIR\Deadlock Observer.exe"'
+  ${EndIf}
 FunctionEnd
 
 Section "Deadlock Observer" Main

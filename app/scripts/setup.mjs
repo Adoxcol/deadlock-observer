@@ -5,6 +5,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { signInstaller } from './update-manifest.mjs';
 
 const { values } = parseArgs({ options: { 'skip-build': { type: 'boolean' }, makensis: { type: 'string' } } });
 const scripts = dirname(fileURLToPath(import.meta.url));
@@ -17,4 +18,6 @@ const compiler = values.makensis ?? [
 if (!values['skip-build']) execFileSync(process.execPath, [join(scripts, 'package.mjs'), '--no-zip'], { cwd: root, stdio: 'inherit' });
 const output = join(root, 'app/dist', `Deadlock-Observer-${version}-Setup.exe`);
 execFileSync(compiler, ['/V3', `/DVERSION=${version}`, `/DPAYLOAD=${join(root, 'app/dist/Deadlock Observer')}`, `/DOUTPUT=${output}`, join(scripts, 'setup.nsi')], { cwd: scripts, stdio: 'inherit' });
+signInstaller(root, output, version);
 console.log(`Setup: ${output} (${(statSync(output).size / 1048576).toFixed(1)} MB)`);
+console.log('Upload latest.json and the installer .sig alongside the setup executable in every release.');

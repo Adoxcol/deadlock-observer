@@ -36,6 +36,19 @@ It creates `app/dist/Deadlock-Observer-<version>-Setup.exe`, installs for the cu
 menu shortcuts plus an uninstaller. Settings and recordings in AppData are retained on uninstall. The installer needs
 Microsoft Edge WebView2 already installed. `--skip-build` packages an already-built portable folder.
 
+Starting with v0.1.2, **Updates** checks GitHub on startup and every six hours. When a newer version is available,
+choose **Update and restart** after stopping the observer. The download is signature-verified, installed into the
+current app folder, and restarted with settings and recordings intact. v0.1.1 needs one manual installation of
+v0.1.2 to gain this feature. Offline checks do not prevent the observer from running.
+
+Release maintainers: `setup.mjs` also signs the installer and writes `latest.json`. Keep the existing signing key
+outside the repository at `%USERPROFILE%\.deadlock-observer-signing\updater.key`, or set
+`TAURI_SIGNING_PRIVATE_KEY_PATH` (and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` for an encrypted key). Back up that key
+securely; replacing it prevents existing apps from verifying future updates. Never commit or upload the private key.
+Upload the setup executable, its `.sig`, and `latest.json` to each stable `v<version>` GitHub release, alongside the
+portable ZIP and checksums. Mark the release latest only when all assets are uploaded. Verify the signature with
+`OBSERVER_TEST_INSTALLER` set to the executable's absolute path and `cargo test --manifest-path app/src-tauri/Cargo.toml -- --ignored`.
+
 `build.mjs` patches that checkout for Windows (`patch.mjs`) and copies `live-events.exe` and deadlock-api's licence into `app/build/`. It also needs `protoc` (or `PROTOC` set to it), and deadlock-api asks for Rust 1.93 or newer (`--old-rust` patches the one line that needs it). `package.mjs` makes `observer.exe` (`bundle-observer.mjs`, Node's single executable applications), builds the window (`cargo build --release` in `app/src-tauri`), and puts everything, with the licences, into `app/dist/Deadlock Observer/` and a zip. `--live-events <file>` takes another `live-events.exe`; `--no-zip` skips the zip. Build outputs are not committed. See the [observer guide](docs/OBSERVER.md#desktop-app) for what the window does and how it is kept apart from the spectator.
 
 ## Commands

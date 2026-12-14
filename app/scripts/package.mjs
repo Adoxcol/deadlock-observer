@@ -79,6 +79,8 @@ const readme = [
   '  number. Once it runs, the control room opens in a second window.',
   '  For phone controls: Phone remote > Enable phone access. Open the displayed address on a phone on the same',
   '  trusted Wi-Fi/LAN and enter the pairing code. Pair again each match. Allow private-network access if Windows asks.',
+  '  Updates are checked on startup and every six hours. Use Updates > Update and restart after stopping the observer.',
+  '  Update downloads are signature-verified and preserve your settings and recordings.',
   '',
   'What it needs',
   '  - Windows 10 or 11 (64-bit) with Microsoft Edge WebView2, which Windows 11 has.',
