@@ -12,9 +12,9 @@
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder, Window, WindowEvent};
@@ -27,6 +27,8 @@ const STEAM_RUN: &str = "steam://run/1422450//";
 /// How long a run gets to stop after `:quit`, then after its input closes, before it's ended.
 const QUIT_GRACE: Duration = Duration::from_secs(4);
 const CLOSE_GRACE: Duration = Duration::from_secs(2);
+/// How many runs' logs are kept.
+const KEEP_RUN_LOGS: usize = 10;
 
 struct Run {
     id: u64,
@@ -271,20 +273,53 @@ fn start(window: Window, app: AppHandle, state: State<'_, AppState>) -> Result<u
     obs.run = Some(Run { id, child, stdin, job });
     drop(obs);
 
+    let log = RunLog::open(&state.paths.data.join("logs"));
     if let Some(err) = stderr {
         let app = app.clone();
-        thread::spawn(move || read_lines(err, |text| { let _ = app.emit_to("main", "observer-line", Line { run: id, text, err: true }); }));
+        let log = log.clone();
+        thread::spawn(move || read_lines(err, |text| { log.line(&text); let _ = app.emit_to("main", "observer-line", Line { run: id, text, err: true }); }));
     }
     if let Some(out) = stdout {
         thread::spawn(move || {
             read_lines(out, |text| {
-                if let Some(json) = text.strip_prefix(APP_PREFIX) { handle_message(json); }
+                // The app's messages stay out of the log: one holds the control room's token, and one comes every second.
+                if let Some(json) = text.strip_prefix(APP_PREFIX) { handle_message(json); } else { log.line(&text); }
                 let _ = app.emit_to("main", "observer-line", Line { run: id, text, err: false });
             });
             finished(&app, id);
         });
     }
     Ok(id)
+}
+
+/// What a run printed, kept in the data folder's `logs` for the crash report. A log that can't be written is skipped.
+#[derive(Clone)]
+struct RunLog(Arc<Mutex<Option<std::fs::File>>>);
+
+impl RunLog {
+    fn open(dir: &Path) -> RunLog {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let _ = std::fs::create_dir_all(dir);
+        // Same-length names, so their order is their age. Only this app's own run logs are ever removed.
+        let mut old: Vec<PathBuf> = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path())
+            .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(is_run_log)).collect();
+        old.sort();
+        for gone in old.iter().take(old.len().saturating_sub(KEEP_RUN_LOGS - 1)) { let _ = std::fs::remove_file(gone); }
+        let log = RunLog(Arc::new(Mutex::new(std::fs::File::create(dir.join(format!("app-{now:010}.log"))).ok())));
+        log.line(&format!("Deadlock Observer {} (times are UTC)", env!("CARGO_PKG_VERSION")));
+        log
+    }
+
+    fn line(&self, text: &str) {
+        let s = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) % 86_400;
+        if let Ok(mut file) = self.0.lock() {
+            if let Some(f) = file.as_mut() { let _ = writeln!(f, "{:02}:{:02}:{:02}  {text}", s / 3600, s / 60 % 60, s % 60); }
+        }
+    }
+}
+
+fn is_run_log(name: &str) -> bool {
+    name.strip_prefix("app-").and_then(|n| n.strip_suffix(".log")).is_some_and(|n| n.len() == 10 && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
 fn read_lines(r: impl std::io::Read, mut each: impl FnMut(String)) {
@@ -410,6 +445,82 @@ fn open_data_folder(window: Window, state: State<'_, AppState>) -> Result<(), St
     Command::new("explorer").arg(&state.paths.data).spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
+#[derive(Serialize)]
+struct Report { path: String, files: u64 }
+
+/// Saves the crash report (`observer.exe report`, report.ts) in the Downloads folder and shows it in Explorer. It works
+/// while a match runs: it's a process of its own and only reads.
+#[tauri::command]
+async fn save_report(window: Window, app: AppHandle) -> Result<Report, String> {
+    from_main(&window)?;
+    let out = app.path().download_dir().map_err(|e| e.to_string())?;
+    let mut cmd = {
+        let p = &app.state::<AppState>().paths;
+        let mut cmd = Command::new(observer_exe(p));
+        cmd.arg("report").arg("--app").arg("--app-version").arg(env!("CARGO_PKG_VERSION"))
+            .arg("--settings").arg(p.data.join("observer-settings.json")).arg("--out").arg(&out)
+            .stdin(Stdio::null());
+        // Only so the report can take the key out of the logs.
+        if let Some(key) = read_key(p) { cmd.env("DEADLOCK_API_KEY", key); }
+        cmd
+    };
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    let done = tauri::async_runtime::spawn_blocking(move || cmd.output()).await.map_err(|e| e.to_string())?
+        .map_err(|e| format!("observer.exe didn't start: {e}"))?;
+    let report = report_line(&String::from_utf8_lossy(&done.stdout))
+        .ok_or_else(|| format!("The report wasn't saved. {}", String::from_utf8_lossy(&done.stderr).trim()))?;
+    show_in_folder(Path::new(&report.path));
+    Ok(report)
+}
+
+fn report_line(out: &str) -> Option<Report> {
+    out.lines().filter_map(|l| serde_json::from_str::<serde_json::Value>(l.strip_prefix(APP_PREFIX)?).ok())
+        .find(|v| v["t"] == "report")
+        .and_then(|v| Some(Report { path: v["path"].as_str()?.into(), files: v["files"].as_u64()? }))
+}
+
+fn show_in_folder(file: &Path) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // Explorer reads its own quoting: the path is quoted, the switch isn't.
+        let _ = Command::new("explorer").raw_arg(format!("/select,\"{}\"", file.display())).spawn();
+    }
+    #[cfg(not(windows))]
+    if let Some(dir) = file.parent() { open_external(&dir.display().to_string()); }
+}
+
+#[cfg(test)]
+mod report_tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_report_message_among_other_output() {
+        let r = report_line("a warning\n@app {\"t\":\"report\",\"path\":\"C:\\\\x.zip\",\"files\":4}\n").unwrap();
+        assert_eq!((r.path.as_str(), r.files), ("C:\\x.zip", 4));
+        assert!(report_line("Error: no space left").is_none());
+    }
+
+    #[test]
+    fn keeps_the_newest_run_logs_and_no_one_elses_files() {
+        let dir = std::env::temp_dir().join(format!("observer-log-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for i in 0..12 { std::fs::write(dir.join(format!("app-{i:010}.log")), "x").unwrap(); }
+        std::fs::write(dir.join("app-notes.log"), "mine").unwrap();
+        RunLog::open(&dir).line("hello");
+        let names: Vec<String> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        assert_eq!(names.iter().filter(|n| is_run_log(n)).count(), KEEP_RUN_LOGS);
+        assert!(names.contains(&"app-notes.log".to_string()) && !names.contains(&"app-0000000002.log".to_string()));
+        let newest = names.iter().filter(|n| is_run_log(n)).max().unwrap();
+        assert!(std::fs::read_to_string(dir.join(newest)).unwrap().contains("hello"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
 #[cfg(windows)]
 fn open_external(url: &str) {
     use std::os::windows::ffi::OsStrExt;
@@ -456,7 +567,7 @@ fn main() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![app_info, set_api_key, start, send, stop, open_room, open_data_folder, check_update, install_update])
+        .invoke_handler(tauri::generate_handler![app_info, set_api_key, start, send, stop, open_room, open_data_folder, save_report, check_update, install_update])
         .run(tauri::generate_context!())
         .expect("the app didn't start");
 }

@@ -616,7 +616,7 @@ describe('launcher: following the client', () => {
     write(path, L.launch(), L.hideout());
     let running = true;
     const f = fakeDeps({ running: () => running });
-    const runs: string[] = []; const aborted: boolean[] = [];
+    const runs: string[] = []; const aborted: boolean[] = []; const keptLogs: string[] = [];
     const follow = followClient(new GameWatch(path), f.deps, undefined, async (matchId, signal): Promise<Partial<SpectateResult>> => {
       runs.push(matchId);
       if (runs.length > 1) return { stoppedBy: 'operator' };
@@ -625,7 +625,7 @@ describe('launcher: following the client', () => {
       await new Promise<void>((r) => signal.addEventListener('abort', () => r(), { once: true }));
       aborted.push(signal.aborted);
       return { stoppedBy: 'signal' };
-    }, false, { logMs: 20, processMs: 20 });
+    }, false, { logMs: 20, processMs: 20, keepLog: (id) => { keptLogs.push(id); return 'kept.log'; } });
     await new Promise((r) => setTimeout(r, 50));
     append(path, L.watchTab(BROADCAST));
     const after = (marker: RegExp, re: RegExp) => { const t = f.text(); const i = t.search(marker); return i >= 0 && re.test(t.slice(i)); };
@@ -633,6 +633,7 @@ describe('launcher: following the client', () => {
     await waitFor(() => /Deadlock closed during match 41234567/.test(f.text()));
     expect(f.text()).toMatch(/Deadlock closed during match 41234567 \(if nobody closed it, it crashed\), so the spectator stopped/);
     expect(aborted).toEqual([true]);
+    expect(keptLogs).toEqual(['41234567']);
 
     // Started again: until its fresh log is written, the old one still shows the match, which no longer counts.
     running = true;

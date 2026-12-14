@@ -343,6 +343,11 @@ export class WorldModel {
     return !!h && h.deaths.some(([start, end]) => start <= to && (end === null || end > from));
   }
 
+  /** The heroes `deadBetween` is true for. */
+  deadHeroes(from: number, to: number): number[] {
+    return [...this.heroes.keys()].filter((c) => this.deadBetween(c, from, to));
+  }
+
   /** Positive health on a dead hero's pawn: a respawn, or a dead pawn reporting in while the hero is still dead? */
   private respawned(h: HeroState, idx: number, t: number): boolean {
     if (h.linked && h.ctrlPawn !== idx) return false; // the controller is still on its observer pawn

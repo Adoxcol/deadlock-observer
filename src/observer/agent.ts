@@ -6,7 +6,7 @@ import { fightOf, framingCommand, overviewEnds, planOverview, reframeTo, viewFor
 import { Planner, type PlanSlot, type PlanStep } from './planner.js';
 import type { DirectorConfig } from './profiles.js';
 import { ShadowRun, type RosterEntry } from './run.js';
-import { CLIENT_DELAY_RE, PlaybackClock, type SyncSource } from './sync.js';
+import { CLIENT_DELAY_RE, DEFAULT_LEAD_SEC, PlaybackClock, type SyncSource } from './sync.js';
 
 /**
  * The spectator agent: drives one observer client's camera from live telemetry. It runs on the observer PC next to
@@ -102,9 +102,16 @@ const PLAYBACK_BROKE_RE = /Playcast cannot retrieve fragment|NETWORK_DISCONNECT_
 /** The client doesn't know a camera command (targeting in camera.ts). */
 const REFUSED_RE = /unknown command\W+(spec_player|citadel_spectate_topbar_player)\b/i;
 
-/** A cut waits while its hero is dead within this long of the picture's moment (measured delay / estimated delay). */
+/** A cut waits while its hero is dead within this long of the picture's moment (measured delay / one a few seconds off). */
 export const DEAD_MARGIN_SEC = 1;
-export const DEAD_MARGIN_ESTIMATED_SEC = 3;
+export const DEAD_MARGIN_UNSURE_SEC = 3;
+/**
+ * With only an estimated delay the picture can be far from where the clock puts it, mostly further behind. So a cut waits
+ * while its hero was dead at any moment this long before the estimated picture, or up to this long after it. Over the four
+ * recorded runs with measured stretches, 3 s either way let 16 cuts through to a hero who was dead on screen.
+ */
+export const ESTIMATE_DEAD_BEHIND_SEC = 30;
+export const ESTIMATE_DEAD_AHEAD_SEC = 20;
 /** The margin while the picture is placed by the client's log file, whose stamps are whole seconds. */
 export const DEAD_MARGIN_LOG_SEC = 1.5;
 /** The camera stays on a taken or locked hero who is back within this long: leaving would show the next hero for a moment. */
@@ -258,7 +265,7 @@ export class SpectatorAgent {
         }
       }
     }
-    if (this.planning && ct! >= this.nextPlanAt) this.planStep(ct!, ahead!.sec);
+    if (this.planning && ct! >= this.nextPlanAt) this.planStep(ct!, ahead!.sec, now);
 
     const forced = take !== null && this.wanted?.controller === take.target;
     let hold = this.linkHold() ?? (forced ? null : this.timingHold(now));
@@ -345,9 +352,11 @@ export class SpectatorAgent {
     if (pin.stay || ct === null || this.timingHold(now)) return false;
     const deadAt = (t: number) => this.run.world.deadBetween(pin.target, t, t);
     if (pin.away) return this.deadInPicture(pin.target, ct, now);
+    // Not on them yet, and a cut there would have to wait (`deadHold`): the director carries on until it needn't.
+    if (this.onAir?.controller !== pin.target) return this.deadInPicture(pin.target, ct, now);
     if (!deadAt(ct)) return false;
     // Already on them: the death is shown first, and a respawn a moment away is waited for.
-    return this.onAir?.controller !== pin.target || (deadAt(ct - this.o.profile.switching.deathHoldSec) && deadAt(ct + PIN_RETURN_SOON_SEC));
+    return (deadAt(ct - this.o.profile.switching.deathHoldSec) && deadAt(ct + PIN_RETURN_SOON_SEC));
   }
 
   private pinWanted(target: number, ct: number | null): NonNullable<SpectatorAgent['wanted']> {
@@ -434,14 +443,16 @@ export class SpectatorAgent {
   }
 
   /** Plans over the slots from the picture (`ct`) to what telemetry already says, and takes a cut due now. */
-  private planStep(ct: number, leadSec: number) {
+  private planStep(ct: number, leadSec: number, now: number) {
     const p = this.o.profile.plan;
     this.nextPlanAt = ct + p.slotSec;
     this.run.dropSlotsBefore(ct - p.slotSec);
     const end = ct + Math.min(leadSec - p.marginSec, p.horizonSec);
     const window = this.run.slots.filter((s) => s.t <= end);
     if (!window.length) return;
-    const r = this.planner!.next(window);
+    // The planner picks among the heroes a cut may go to now, rather than choosing one and waiting for them.
+    const avoid = new Set(this.run.world.deadHeroes(...this.deadWindow(ct, now)));
+    const r = this.planner!.next(window, avoid);
     if (r.action === 'switch' && r.target !== null) {
       const fight = window[0]!.fights.find((f) => f.members.includes(r.target!)) ?? null;
       const shot = r.plan?.find((s) => s.target === r.target);
@@ -452,20 +463,28 @@ export class SpectatorAgent {
   /**
    * Deadlock crashed both times a camera command named a hero who was dead in the picture (OBSERVER.md §7: 2 of 39
    * commands over two live runs, the game exiting 43 ms after each). Such a cut, an operator take included, waits until
-   * the hero is alive around the moment the picture shows (a wider margin while the picture delay is an estimate); with
-   * no picture time yet, the newest telemetry decides.
+   * the hero is alive around the moment the picture shows (`deadWindow`: much wider while the picture delay is an
+   * estimate); with no picture time yet, they must have been alive since well before where the picture can be.
    */
   private deadHold(c: number, who: string, ct: number | null, now: number): Hold | null {
-    return this.deadInPicture(c, ct, now) ? { reason: 'target', note: `${who} is dead in the picture: the cut waits for the respawn (cuts to dead heroes crashed Deadlock)` } : null;
+    const unsure = ct === null || (this.clock.lead(now)?.source === 'estimated' && this.clock.trimmed(now) === 0);
+    return this.deadInPicture(c, ct, now) ? { reason: 'target', note: `${who} ${unsure ? 'may be' : 'is'} dead in the picture: the cut waits for the respawn (cuts to dead heroes crashed Deadlock)` } : null;
   }
 
   private deadInPicture(c: number, ct: number | null, now: number): boolean {
     const w = this.run.world;
+    // No picture time at all: anywhere from a typical delay back, with the estimate's margin, to the newest telemetry.
+    return ct === null ? w.deadBetween(c, (w.time ?? -Infinity) - DEFAULT_LEAD_SEC - ESTIMATE_DEAD_BEHIND_SEC, Infinity) : w.deadBetween(c, ...this.deadWindow(ct, now));
+  }
+
+  /** The game times the picture may be at (`from`, `to`), given how sure its clock is: nobody dead in them is cut to. */
+  private deadWindow(ct: number, now: number): [number, number] {
     const source = this.clock.lead(now)?.source;
-    // An operator's correction means the clock was wrong, and is itself rounded to a second.
-    const margin = source === 'estimated' || this.clock.pictureUnsure(now) || this.clock.trimmed(now) !== 0 ? DEAD_MARGIN_ESTIMATED_SEC
+    // An operator's correction to the estimate is as close as their eye: back to a few seconds either way.
+    if (source === 'estimated' && this.clock.trimmed(now) === 0) return [ct - ESTIMATE_DEAD_BEHIND_SEC, ct + ESTIMATE_DEAD_AHEAD_SEC];
+    const margin = source === 'estimated' || this.clock.pictureUnsure(now) || this.clock.trimmed(now) !== 0 ? DEAD_MARGIN_UNSURE_SEC
       : source === 'playback' && this.clock.pictureCoarse ? DEAD_MARGIN_LOG_SEC : DEAD_MARGIN_SEC;
-    return ct === null ? w.deadBetween(c, w.time ?? -Infinity, Infinity) : w.deadBetween(c, ct - margin, ct + margin);
+    return [ct - margin, ct + margin];
   }
 
   /** Holds that stop every command, an operator take included. */

@@ -12,9 +12,10 @@ import { formatFetchTest, liveEventsSpeed, newestRecording, readRecordingInfo, r
 import { isBroadcastHost, lookupBroadcastUrl, runRecord } from './record.js';
 import { aheadNote, startRelayProxy } from './relayproxy.js';
 import { formatReplay, replayRecording } from './replay.js';
+import { saveReport } from './report.js';
 import { runSpectate } from './spectate.js';
-import { aheadContainer, appDeps, appLine, LIVE_EVENTS_IMAGE, proxyAddress, runStart, systemDeps, systemSteamReader } from './start.js';
-import { consoleLogPath, findDeadlock, pcAccounts } from './steam.js';
+import { aheadContainer, appDeps, appLine, LIVE_EVENTS_IMAGE, loadSettings, proxyAddress, runStart, systemDeps, systemSteamReader } from './start.js';
+import { consoleLogPath, findDeadlock, pcAccounts, steamRoot } from './steam.js';
 
 /**
  * Smart Observer tools. Run from the repo root (or double-click observer.cmd for `start`):
@@ -27,6 +28,7 @@ import { consoleLogPath, findDeadlock, pcAccounts } from './steam.js';
  *   npm run observer -- keybinds --write
  *   npm run observer -- fetchtest
  *   npm run observer -- ahead
+ *   npm run observer -- report
  * See docs/OBSERVER_TEST_KIT.md and docs/OBSERVER.md.
  */
 const HELP = `Smart Observer tools. See docs/OBSERVER_TEST_KIT.md (Phase 0) and docs/OBSERVER.md (director).
@@ -102,7 +104,11 @@ const HELP = `Smart Observer tools. See docs/OBSERVER_TEST_KIT.md (Phase 0) and 
       The download-ahead proxy on its own, for a live-events run by hand (start runs it itself:
       "downloadAhead" in observer-settings.json). live-events downloads a broadcast one fragment
       at a time; through this proxy the next ones are already on their way. It prints the docker
-      command for a live-events container that downloads through it, and how it goes each minute.`;
+      command for a live-events container that downloads through it, and how it goes each minute.
+
+  report [--settings <file>] [--out <folder>]
+      Saves one zip with what explains a crash: Deadlock's log and newest crash dumps, and the
+      observer's logs. Keys and links are taken out of the logs; dumps can't be cleaned.`;
 
 const base = process.env.INIT_CWD ?? process.cwd();
 const userPath = (p: string) => resolve(base, p);
@@ -281,6 +287,22 @@ async function start(args: string[]) {
   process.exit(code);
 }
 
+/** Reads and writes one zip: it never touches the game or a running spectator. */
+function report(args: string[]) {
+  const { values } = parseArgs({ args, options: { settings: { type: 'string' }, out: { type: 'string' }, 'app-version': { type: 'string' }, app: { type: 'boolean' } } });
+  const settingsPath = values.settings ? userPath(values.settings) : resolve(dirname(fileURLToPath(import.meta.url)), '../..', 'observer-settings.json');
+  const dataDir = dirname(settingsPath);
+  const s = loadSettings(settingsPath).settings;
+  const steam = systemSteamReader();
+  const key = env('DEADLOCK_API_KEY');
+  const saved = saveReport({
+    dataDir, settingsPath, recordingsDir: resolve(dataDir, s.outDir), steamDir: steamRoot(steam),
+    deadlockDir: s.deadlockDir ? resolve(dataDir, s.deadlockDir) : findDeadlock(steam),
+    version: values['app-version'] ?? 'run from source', secrets: key ? [key] : [],
+  }, values.out ? userPath(values.out) : base);
+  console.log(values.app ? appLine({ t: 'report', ...saved }) : `Saved ${saved.path} (${saved.files} files). Share it privately: crash dumps can hold personal details.`);
+}
+
 function keybinds(args: string[]) {
   const { values } = parseArgs({ args, options: { write: { type: 'boolean' }, force: { type: 'boolean' }, 'deadlock-dir': { type: 'string' } } });
   const dir = values['deadlock-dir'] ? userPath(values['deadlock-dir']) : findDeadlock(systemSteamReader());
@@ -412,6 +434,7 @@ async function main() {
     case 'keybinds': return keybinds(rest);
     case 'fetchtest': return fetchtest(rest);
     case 'ahead': return ahead(rest);
+    case 'report': return report(rest);
     case undefined: case 'help': case '--help': case '-h': console.log(HELP); return;
     default: console.error(`Unknown command "${cmd}".\n\n${HELP}`); process.exitCode = 1;
   }
