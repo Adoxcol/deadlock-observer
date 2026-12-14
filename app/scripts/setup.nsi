@@ -60,7 +60,8 @@ FunctionEnd
 
 Function .onInstSuccess
   ${If} $IsUpdate == "yes"
-    Exec '"$INSTDIR\Deadlock Observer.exe"'
+    ; The app then opens on what changed (app/ui/updater.js).
+    Exec '"$INSTDIR\Deadlock Observer.exe" --updated'
   ${EndIf}
 FunctionEnd
 

@@ -1,0 +1,44 @@
+// What changed in each release, newest first, in plain words for the people who run the app. One list, three uses: the
+// Updates window, what opens after an update, and the notes in the update feed (app/scripts/setup.mjs).
+export const CHANGELOG = [
+  {
+    version: '0.1.4', date: '14 December 2026', title: 'Better timing and a Lock that holds',
+    changes: [
+      'Lock now keeps your hero on camera. Before, the automatic director could still cut away.',
+      'If a hero you locked or picked dies, the camera shows the death, follows the match, then returns when they respawn. Choose "Stay when dead" in the control room to keep it on them.',
+      'In fights, the camera favours the killer and the victim over heroes nearby.',
+      'Cuts are better timed when Deadlock was already watching the match before you pressed Start.',
+      'The control room says whether the picture delay is measured or estimated. If cuts land wrong, press "Too late" or "Too early".',
+      'The app shows what changed after each update. Open Updates to read it again.',
+    ],
+  },
+  {
+    version: '0.1.3', date: '14 December 2026', title: 'Remote control from anywhere',
+    changes: [
+      'Invite your crew with a link or QR code. They can watch or control the camera from any browser, even away from your Wi-Fi.',
+      'You approve each person, and one person controls the camera at a time.',
+    ],
+  },
+  {
+    version: '0.1.2', date: '14 December 2026', title: 'Updates inside the app',
+    changes: ['The app checks for new versions and installs them when you choose. Your settings and recordings are kept.'],
+  },
+  {
+    version: '0.1.1', date: '13 December 2026', title: 'Phone remote and Windows installer',
+    changes: ['Control the camera from a phone on the same Wi-Fi.', 'A Windows installer with shortcuts.'],
+  },
+];
+
+/** Whether version `a` is newer than `b` (both x.y.z). */
+export function isNewer(a, b) {
+  const x = a.split('.').map(Number); const y = b.split('.').map(Number);
+  for (let i = 0; i < 3; i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0);
+  return false;
+}
+
+/** The update feed's notes for one version: plain text, as apps from v0.1.2 on show it. */
+export function feedNotes(version) {
+  const e = CHANGELOG.find((x) => x.version === version);
+  if (!e) throw new Error(`No entry for ${version} in app/ui/changelog.js: write what changed before releasing.`);
+  return [e.title, '', ...e.changes.map((c) => `• ${c}`)].join('\n');
+}

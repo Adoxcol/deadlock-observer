@@ -569,6 +569,7 @@ listen('observer-exit', ({ payload }) => {
 
 (async () => {
   const info = await invoke('app_info');
+  updates.installed(info.version, info.updated);
   $('version').textContent = `Version ${info.version} · data in ${info.dataDir}`;
   keyState(info.apiKeySet);
   if (info.missing.length) {

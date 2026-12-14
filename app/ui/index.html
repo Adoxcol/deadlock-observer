@@ -167,10 +167,10 @@
     <h2 id="update-title">App updates</h2>
     <p id="update-status" role="status">Checking for updates…</p>
     <p id="update-running" class="muted small" hidden>Stop the observer before installing an update.</p>
-    <pre id="update-notes"></pre>
+    <div id="update-notes" class="notes" tabindex="0" role="region" aria-label="What changed"></div>
     <p class="muted small">The app checks on startup and every six hours. Updates are verified before installation. Updating closes and restarts the app; your settings and recordings are kept.</p>
     <div class="dialog-actions">
-      <button id="update-check" class="btn" type="button">Check again</button>
+      <button id="update-check" class="btn" type="button">Check for updates</button>
       <button id="update-close" class="btn" type="button">Close</button>
       <button id="update-install" class="btn primary" type="button" hidden>Update and restart</button>
     </div>

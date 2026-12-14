@@ -5,12 +5,14 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { feedNotes } from '../ui/changelog.js';
 import { signInstaller } from './update-manifest.mjs';
 
 const { values } = parseArgs({ options: { 'skip-build': { type: 'boolean' }, makensis: { type: 'string' } } });
 const scripts = dirname(fileURLToPath(import.meta.url));
 const root = resolve(scripts, '../..');
 const version = JSON.parse(readFileSync(join(root, 'app/src-tauri/tauri.conf.json'), 'utf8')).version;
+feedNotes(version); // a version without a changelog entry stops here, before the long build
 const compiler = values.makensis ?? [
   join(process.env.LOCALAPPDATA ?? '', 'tauri/NSIS/makensis.exe'),
   join(process.env['ProgramFiles(x86)'] ?? '', 'NSIS/makensis.exe'),

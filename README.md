@@ -39,9 +39,11 @@ Microsoft Edge WebView2 already installed. `--skip-build` packages an already-bu
 Starting with v0.1.2, **Updates** checks GitHub on startup and every six hours. When a newer version is available,
 choose **Update and restart** after stopping the observer. The download is signature-verified, installed into the
 current app folder, and restarted with settings and recordings intact. v0.1.1 needs one manual installation of
-v0.1.2 to gain this feature. Offline checks do not prevent the observer from running.
+v0.1.2 to gain this feature. The offer lists what is new, the app opens on what changed after updating (from v0.1.4), and
+**Updates** shows it again any time. Offline checks do not prevent the observer from running.
 
-Release maintainers: `setup.mjs` also signs the installer and writes `latest.json`. Keep the existing signing key
+Release maintainers: first add the version to `app/ui/changelog.js` (plain words; the app and the update feed both show it,
+and `setup.mjs` refuses a version without an entry). `setup.mjs` also signs the installer and writes `latest.json`. Keep the existing signing key
 outside the repository at `%USERPROFILE%\.deadlock-observer-signing\updater.key`, or set
 `TAURI_SIGNING_PRIVATE_KEY_PATH` (and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` for an encrypted key). Back up that key
 securely; replacing it prevents existing apps from verifying future updates. Never commit or upload the private key.

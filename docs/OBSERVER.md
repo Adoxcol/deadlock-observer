@@ -583,7 +583,9 @@ API is always on: on `controlPort`, or on a free port kept for the whole start.
 **The window.**
 
 - **Updates (v0.1.2+)** checks the public GitHub release feed on startup and every six hours, with a manual check
-  in the Updates dialog. It offers a newer stable version; installation requires an explicit **Update and restart**.
+  in the Updates dialog. The dialog shows the offered version's notes (from the feed, as plain text), else the changes of the
+  installed version and those before it, from `app/ui/changelog.js`. After an update the installer starts the app with
+  `--updated` and it opens on what changed, once. It offers a newer stable version; installation requires an explicit **Update and restart**.
   The Rust backend rejects installation during a run and rejects new runs during installation. Only the main window
   can invoke updater commands; the control room and phone cannot install software. Tauri verifies each installer's
   signature against the embedded public key before executing it. The installer waits for the old process to exit,

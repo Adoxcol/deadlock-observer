@@ -243,6 +243,10 @@ dialog h2 { font-size: 17px; }
 .msg.bad { color: var(--bad); }
 #update-dialog { width: min(600px, calc(100vw - 40px)); }
 #update-dialog > * + * { margin-top: 14px; }
-#update-notes { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto; font: 12px/1.5 var(--mono); }
-#update-notes:empty { display: none; }
+.notes { max-height: min(340px, 45vh); overflow: auto; padding: 12px 14px; border: 1px solid var(--line-soft); border-radius: 8px; background: var(--panel-2); color: var(--soft); overflow-wrap: anywhere; }
+.notes .text { white-space: pre-wrap; }
+.notes section + section { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line-soft); }
+.notes h3 { margin: 0; font-size: 14px; font-weight: 600; color: var(--text); }
+.notes ul { margin: 8px 0 0; padding-left: 18px; }
+.notes li + li { margin-top: 6px; }
 #update-status { color: var(--brass-hi); }
