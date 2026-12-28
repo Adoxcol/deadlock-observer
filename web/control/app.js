@@ -784,11 +784,15 @@ function makeClip() {
   const li = el('li', 'clip');
   const when = el('span', 'clip-when'); const main = el('div', 'clip-main'); const title = el('span', 'clip-title');
   const who = el('span', 'clip-who'); const file = el('span', 'clip-file'); const tags = el('div', 'clip-tags');
-  main.append(title, who, file); li.append(when, main, tags);
+  const play = el('button', 'chip-btn clip-play', 'Play replay'); play.type = 'button';
+  main.append(title, who, file); li.append(when, main, tags, play);
   return {
     el: li,
     update({ s, c }) {
       li.dataset.state = c.state;
+      const r = s.obs.replay;
+      play.hidden = !localRoom || !r?.ready || c.state !== 'saved' || !c.file; play.disabled = !!r?.playing;
+      play.dataset.cmd = `:replay ${c.id}`; play.title = `Play this clip on stream, without sound, then go back to the scene before it (:replay ${c.id})`; play.setAttribute('aria-label', `Play replay: ${c.title}`);
       when.textContent = clock(c.time); title.textContent = c.title;
       sync(who, TEAMS.flatMap((t) => (c.sides[t] ?? []).map((id) => ({ s, id, t }))), (x) => x.id, () => {
         const m = el('span', 'mono mono-xs');
@@ -817,8 +821,15 @@ function renderClips(s) {
   $('obs-open').hidden = !localRoom; $('obs-open').textContent = o.state === 'off' ? 'Connect OBS' : 'OBS settings';
   const auto = $('b-autoclips');
   auto.hidden = !localRoom || o.state === 'off'; auto.setAttribute('aria-pressed', String(o.autoClips)); auto.dataset.cmd = `:clips auto ${o.autoClips ? 'off' : 'on'}`;
-  $('scenes-row').hidden = !localRoom || o.scenes.length < 2;
-  sync($('scenes'), o.scenes.map((name) => ({ name, on: name === o.scene })), (x) => x.name, () => {
+  const r = o.replay; const on = localRoom && o.state === 'connected';
+  $('b-replay-setup').hidden = !on || !r || r.ready;
+  $('b-replay-last').hidden = !on || !r?.ready || !o.clips.some((c) => c.state === 'saved' && c.file); $('b-replay-last').disabled = !!r?.playing;
+  $('replay-row').hidden = !r?.playing; $('b-replay-back').hidden = !localRoom;
+  if (r?.playing) $('replay-what').textContent = `${r.playing.title} · ${r.playing.opening ? 'opening' : r.playing.left === null ? 'starting' : r.playing.left > 0 ? `${r.playing.left} s left` : 'going back'}`;
+  // The replay scene has its own buttons: picked by hand it would only show the last clip's end.
+  const scenes = o.scenes.filter((name) => name !== r?.scene);
+  $('scenes-row').hidden = !localRoom || scenes.length < 2;
+  sync($('scenes'), scenes.map((name) => ({ name, on: name === o.scene })), (x) => x.name, () => {
     const b = el('button', 'chip-btn'); b.type = 'button';
     return { el: b, update({ name, on }) { b.textContent = name; b.dataset.cmd = `:scene ${name}`; b.setAttribute('aria-pressed', String(on)); b.title = `Switch OBS to ${name}`; } };
   });

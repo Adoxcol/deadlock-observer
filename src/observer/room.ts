@@ -70,7 +70,12 @@ export class Room {
         // Under a full-screen scene nothing of the match is sent at all.
         overlay: () => ({ ...(this.session && this.stage.scene === 'live' ? this.session.overlay() as object : NOTHING), show: this.version(), stage: this.stageNow() }),
         overlayShow: () => ({ ...this.show, lineup: this.stage.scene === 'matchup' ? this.lineup() : null }),
-        command: (line) => (this.session ? this.session.command(line) : ['No match is being observed right now.']),
+        command: (line) => {
+          if (!this.session) return ['No match is being observed right now.'];
+          // A replay would take the full-screen scene off the stream.
+          if (this.stage.scene !== 'live' && /^:replay\s+(last|#?\d+)\s*$/.test(line)) return [`${SCENE_NAMES[this.stage.scene]} is on stream. Put Live match on before a replay.`];
+          return this.session.command(line);
+        },
         obs: (login) => { if (!this.session) throw new Error('OBS connects once a match is being observed.'); this.session.obs(login); },
         show: { get: () => this.show, set: (body) => { this.setShow(body); this.say(this.setupLine()); } },
         game: { get: () => this.games(), set: (body) => this.setGames(body as Record<string, unknown>) },

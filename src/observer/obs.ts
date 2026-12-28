@@ -40,6 +40,8 @@ export interface ObsOptions {
   address: string;
   password: string | null;
   log: (line: string) => void;
+  /** Every event OBS sends, after this client has taken it in. */
+  onEvent?: (type: string, data: Record<string, unknown>) => void;
   retryMs?: number;
   pollMs?: number;
   /** How long a request, and the handshake, may take. */
@@ -52,8 +54,8 @@ type Json = Record<string, unknown>;
 interface Pending { resolve: (data: Json) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }
 
 const AUTH_FAILED = 4009;
-/** General (1), Scenes (4) and Outputs (64) events. */
-const EVENTS = 1 | 4 | 64;
+/** General (1), Scenes (4), Outputs (64) and MediaInputs (256) events. */
+const EVENTS = 1 | 4 | 64 | 256;
 /** `RequestStatus::InvalidResourceState`: "Replay buffer is not available." */
 const NOT_AVAILABLE = 604;
 
@@ -104,6 +106,9 @@ export class ObsClient {
     await this.request('SetCurrentProgramScene', { sceneName });
     this.s.scene = sceneName;
   }
+
+  /** Any other request (instantReplay.ts). */
+  ask(requestType: string, requestData?: Json): Promise<Json> { return this.request(requestType, requestData); }
 
   private async saveNow(): Promise<string> {
     this.ready();
@@ -181,6 +186,7 @@ export class ObsClient {
     else if (type === 'ReplayBufferStateChanged') void this.bufferChanged(d.outputActive === true);
     else if (type === 'CurrentProgramSceneChanged') this.s.scene = text(d.sceneName);
     else if (type === 'SceneListChanged') this.setScenes(d.scenes);
+    this.o.onEvent?.(type, d);
   }
 
   /** OBS lists scenes from the bottom up. */

@@ -33,7 +33,7 @@ export interface ClipMoment {
 }
 
 /** What OBS's replay buffer holds unless it's set otherwise. */
-const DEFAULT_BUFFER_SEC = 20;
+export const DEFAULT_BUFFER_SEC = 20;
 /** A saved replay starts on a video keyframe, so it can be this much shorter than the buffer (OBS's x264 default: 250 frames,
  *  8.3 s at 30 fps, seen in the first clips saved with a real OBS; API_FEASIBILITY.md §9). */
 const KEYFRAME_SEC = 8.5;
@@ -92,6 +92,9 @@ export class ClipTracker {
 
   /** The fight on camera as the run ends, if it makes a clip. */
   finish(): ClipPlan | null { return this.ep && this.ep.kills.length >= this.minKills ? this.close(this.ep, true) : null; }
+
+  /** The game leaves the stream (a replay): the fight on camera so far, if it makes a clip. What follows is another one. */
+  cut(): ClipPlan | null { const plan = this.finish(); this.ep = null; return plan; }
 
   private close(ep: Episode, more: boolean): ClipPlan {
     this.ep = null;
@@ -198,6 +201,8 @@ export interface Clip {
   more: boolean;
   /** Seconds from the clip's end back to where the fight began on camera; null when unknown or before the clip. */
   fightSec: number | null;
+  /** Seconds at its end that hold no replay; null when none of it does. */
+  cleanSec: number | null;
   /** The file's name (OBS's folder isn't shown: it can name the Windows user). */
   file: string | null;
   /** Why it failed. */
@@ -215,6 +220,13 @@ export interface ClipDeskOptions {
 
 const MAX_LISTED = 50;
 
+/** Two fights that waited for the same moment make one clip. */
+function joined(a: ClipPlan, b: ClipPlan): ClipPlan {
+  const sides: Record<number, number[]> = {};
+  for (const [t, cs] of [...Object.entries(a.sides), ...Object.entries(b.sides)]) sides[Number(t)] = [...new Set([...(sides[Number(t)] ?? []), ...cs])].sort((x, y) => x - y);
+  return { kills: [...a.kills, ...b.kills], sides, objective: a.objective || b.objective, startWall: a.startWall ?? b.startWall, more: b.more };
+}
+
 /** Saves the clips and keeps their list. */
 export class ClipDesk {
   /** Newest first. */
@@ -222,18 +234,38 @@ export class ClipDesk {
   private tracker: ClipTracker;
   private nextId = 1;
   private working = new Set<Promise<void>>();
+  /** Each saved clip's full path, which no screen gets. */
+  private paths = new Map<number, string>();
+  /** A fight that waits until the replay before it has left OBS's replay buffer. */
+  private held: ClipPlan | null = null;
 
   constructor(private o: ClipDeskOptions) { this.tracker = new ClipTracker(o.minKills); }
 
-  /** Follows the picture. With `auto`, saves each fight that ends in it. */
-  tick(m: ClipMoment, o: { auto: boolean; estimated: boolean }) {
+  /** Where a saved clip's file is; null while there is none. */
+  pathOf(id: number): string | null { return this.paths.get(id) ?? null; }
+
+  /** Follows the picture. With `auto`, saves each fight that ends in it, or with `hold` (the buffer has a replay in it) once that is over. */
+  tick(m: ClipMoment, o: { auto: boolean; estimated: boolean; hold?: boolean }) {
+    if (this.held && !o.hold) { const plan = this.held; this.held = null; if (o.auto) this.save('auto', plan, plan.more, m, o.estimated); }
     const plan = this.tracker.step(m);
-    if (plan && o.auto) this.save('auto', plan, plan.more, m, o.estimated);
+    if (!plan || !o.auto) return;
+    if (o.hold) this.held = this.held ? joined(this.held, plan) : plan;
+    else this.save('auto', plan, plan.more, m, o.estimated);
+  }
+
+  /** A replay takes the stream: saves the fight on camera so far, unless an earlier replay is still in the buffer. */
+  async cut(m: Pick<ClipMoment, 'picture' | 'now' | 'bufferSec'>, o: { auto: boolean; estimated: boolean; hold: boolean }) {
+    const plan = this.tracker.cut(); const lost = this.held ?? (o.hold ? plan : null);
+    this.held = null;
+    if (lost && o.auto) this.o.log(`CLIP  not saved: ${clipTitle(lost, this.o.name)}. Two replays were too close together for a clip without either.`);
+    if (!plan || !o.auto || o.hold) return;
+    this.save('auto', plan, true, m, o.estimated);
+    await Promise.all(this.working);
   }
 
   /** Saves what the buffer holds now. */
-  now(title: string, m: Pick<ClipMoment, 'picture' | 'now' | 'bufferSec'>, estimated: boolean): Clip {
-    return this.save('manual', this.tracker.takeNow(m.now, m.bufferSec ?? DEFAULT_BUFFER_SEC), false, m, estimated, title);
+  now(title: string, m: Pick<ClipMoment, 'picture' | 'now' | 'bufferSec'>, estimated: boolean, cleanSec: number | null = null): Clip {
+    return this.save('manual', this.tracker.takeNow(m.now, m.bufferSec ?? DEFAULT_BUFFER_SEC), false, m, estimated, title, cleanSec);
   }
 
   /** The run ends: saves the fight on camera, if any, and waits a little for the files. */
@@ -246,16 +278,17 @@ export class ClipDesk {
     clearTimeout(timer);
   }
 
-  private save(kind: Clip['kind'], f: ClipFacts, more: boolean, m: Pick<ClipMoment, 'picture' | 'now' | 'bufferSec'>, estimated: boolean, title = ''): Clip {
+  private save(kind: Clip['kind'], f: ClipFacts, more: boolean, m: Pick<ClipMoment, 'picture' | 'now' | 'bufferSec'>, estimated: boolean, title = '', cleanSec: number | null = null): Clip {
     const fightSec = f.startWall === null ? null : Math.round((m.now - f.startWall) / 1000);
     const clip: Clip = {
       id: this.nextId++, kind, state: 'saving', title: title || clipTitle(f, this.o.name), time: m.picture, kills: f.kills.length, sides: f.sides,
-      estimated, more, fightSec: fightSec !== null && fightSec <= (m.bufferSec ?? DEFAULT_BUFFER_SEC) ? fightSec : null, file: null, note: null,
+      estimated, more, fightSec: fightSec !== null && fightSec <= (m.bufferSec ?? DEFAULT_BUFFER_SEC) ? fightSec : null, cleanSec, file: null, note: null,
     };
     this.clips.unshift(clip);
-    if (this.clips.length > MAX_LISTED) this.clips.pop();
+    if (this.clips.length > MAX_LISTED) this.paths.delete(this.clips.pop()!.id);
     const work = this.o.save().then((path) => {
       clip.state = 'saved'; clip.file = path.split(/[\\/]/).pop() || null;
+      if (path) this.paths.set(clip.id, path);
       this.o.log(`CLIP  #${clip.id} saved: ${clip.title}${clip.file ? `  → ${clip.file}` : ''}${estimated && kind === 'auto' ? ' (timed on an estimated picture delay)' : ''}`);
       this.o.onSaved?.(clip, path);
     }).catch((e: Error) => {
