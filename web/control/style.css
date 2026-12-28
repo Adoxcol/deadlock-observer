@@ -546,6 +546,20 @@ body.idle #room { display: grid; grid-template: "clips" auto "log" auto / minmax
 
 /* ---------- Scenes ---------- */
 
+#check-dialog { width: min(600px, calc(100vw - 24px)); max-height: calc(100vh - 40px); overflow: hidden auto; }
+#ck-sum { margin: 6px 0 12px; font-weight: 600; color: var(--text); }
+#ck-sum[data-kind="bad"] { color: #f0907f; }
+#ck-sum[data-kind="warn"] { color: var(--warn); }
+.ck-list { list-style: none; margin: 0 0 14px; padding: 0; }
+.ck-list li { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 12px; padding: 10px 0; border-top: 1px solid var(--line-soft); }
+.ck-list li > div { display: grid; gap: 2px; overflow-wrap: anywhere; }
+.ck-mark { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 3px; background: var(--raised); color: var(--muted); font-weight: 800; }
+[data-state="ok"] > .ck-mark { background: #2f7d4f; color: #fff; }
+[data-state="warn"] > .ck-mark { background: var(--warn); color: var(--bg); }
+[data-state="bad"] > .ck-mark { background: var(--danger); color: #fff; }
+.ck-text { color: var(--muted); }
+.ck-fix { color: var(--text); }
+.ck-word { white-space: nowrap; }
 #scene-dialog { width: min(1080px, calc(100vw - 24px)); max-height: calc(100vh - 40px); overflow: hidden auto; }
 #scene-dialog .btn { margin-top: 0; }
 .scene-grid { display: grid; grid-template-columns: minmax(220px, 280px) minmax(0, 1fr); gap: 18px; align-items: start; }

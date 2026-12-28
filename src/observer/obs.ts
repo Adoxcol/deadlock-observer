@@ -42,6 +42,8 @@ export interface ObsOptions {
   log: (line: string) => void;
   /** Every event OBS sends, after this client has taken it in. */
   onEvent?: (type: string, data: Record<string, unknown>) => void;
+  /** False leaves a stopped replay buffer alone (check.ts). */
+  startBuffer?: boolean;
   retryMs?: number;
   pollMs?: number;
   /** How long a request, and the handshake, may take. */
@@ -245,7 +247,7 @@ export class ObsClient {
         this.setBuffer(active === null ? 'unavailable' : active ? 'active' : 'stopped');
       }
       // Started once per connection: whoever stops it in OBS afterwards means it.
-      if (active === false && !this.startedBuffer) { this.o.log('OBS: starting the replay buffer'); await this.request('StartReplayBuffer'); }
+      if (active === false && !this.startedBuffer && this.o.startBuffer !== false) { this.o.log('OBS: starting the replay buffer'); await this.request('StartReplayBuffer'); }
       if (active !== null) this.startedBuffer = true;
     } catch (e) {
       if (this.ws !== ws) return;

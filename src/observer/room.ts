@@ -1,13 +1,17 @@
 import { createHash } from 'node:crypto';
+import { runCheck, type CheckFacts, type CheckItem } from './check.js';
 import { CONTROL_ROOM, ControlServer, type ControlHandlers } from './control.js';
 import { gameArt, portraitSource, type GameArt } from './portraits.js';
 import type { MatchScore } from './overlay.js';
+import { ReplayPage } from './replayPage.js';
 import { addGame, emptyShow, liveStage, parseCasters, parseGame, parseShow, parseStage, removeGame, sceneProblem, setMvp, showVersion, stageLeft, swapGame, swapKey, swapSides, turnGame, type GameTeam, type Show, type Side, type Stage } from './show.js';
 
 /** What a match's spectator adds to the room while it runs. */
 export type RoomSession = Pick<ControlHandlers, 'state' | 'command'> & Required<Pick<ControlHandlers, 'obs' | 'overlay'>> & {
   /** The score at the moment the picture has reached; null when that isn't known. */
   score?: Score;
+  /** What the pre-show check looks at during a match. */
+  check?: () => CheckFacts;
 };
 /** What a match leaves behind until the next one starts: OBS and its clips, for replays between matches. */
 export interface RoomKept { state(): object; command(line: string): string[]; close(): Promise<void> }
@@ -28,6 +32,8 @@ export interface RoomOptions {
   onShow?: (show: Show) => void;
   stage?: Stage;
   onStage?: (stage: Stage) => void;
+  /** What the pre-show check looks at between matches; `done` closes what it opened for that. */
+  idleCheck?: () => Promise<{ facts: CheckFacts; done(): void }>;
 }
 
 const SCENE_NAMES = { live: 'Live match', soon: 'Starting soon', casters: 'Casters', matchup: 'Match-up', key: 'Key players', break: 'Break', result: 'Game result', mvp: 'MVP', winner: 'Series winner' } as const;
@@ -43,6 +49,8 @@ const NOTHING = { bar: null, card: null, popups: [], feed: [], map: null, mapBas
  */
 export class Room {
   readonly art: GameArt;
+  /** The replay scene's title and cover, in OBS (instantReplay.ts). */
+  readonly replayPage = new ReplayPage();
   private server: ControlServer;
   private session: RoomSession | null = null;
   private kept: RoomKept | null = null;
@@ -57,6 +65,9 @@ export class Room {
   private seen: { from: number; score: MatchScore; recorded: boolean } | null = null;
   private match = 0;
   private timer: NodeJS.Timeout | null = null;
+  /** When the overlay's page last asked for something to draw. */
+  private overlayAsked: number | null = null;
+  private checking: Promise<CheckItem[]> | null = null;
 
   constructor(readonly o: RoomOptions) {
     this.art = gameArt(o.apiUrl);
@@ -71,8 +82,10 @@ export class Room {
       handlers: {
         state: () => ({ ...(this.session ? this.session.state() as object : { at: Date.now(), gate: null, idle: true, ...this.kept?.state() }), stage: this.stageNow() }),
         // Under a full-screen scene nothing of the match is sent at all.
-        overlay: () => ({ ...(this.session && this.stage.scene === 'live' ? this.session.overlay() as object : NOTHING), show: this.version(), stage: this.stageNow() }),
+        overlay: () => { this.overlayAsked = Date.now(); return { ...(this.session && this.stage.scene === 'live' ? this.session.overlay() as object : NOTHING), show: this.version(), stage: this.stageNow() }; },
+        check: () => (this.checking ??= this.check().finally(() => { this.checking = null; })),
         overlayShow: () => ({ ...this.show, lineup: this.stage.scene === 'matchup' ? this.lineup() : null }),
+        replay: (after) => this.replayPage.next(after),
         command: (line) => {
           if (!this.session) return this.kept?.command(line) ?? ['No match is being observed right now.'];
           // A replay would take the full-screen scene off the stream. A reel is made for that: a break, or after a game.
@@ -92,7 +105,7 @@ export class Room {
     if (this.isOpen) return true;
     try {
       const url = await this.server.start();
-      this.isOpen = true;
+      this.isOpen = true; this.replayPage.url = this.server.replayUrl;
       this.o.print(`Control room: ${this.server.roomUrl}  (open it in a browser on this PC; the address carries the token, so keep it to the staff)`);
       this.o.print(`Control API: ${url}/api (this PC only). Scripts send the header "Authorization: Bearer ${this.server.token}".`);
       this.o.onOpen?.(url, this.server.token);
@@ -103,7 +116,7 @@ export class Room {
     }
   }
 
-  async close() { const { kept } = this; this.kept = null; await kept?.close(); this.session = null; this.score = null; if (this.timer) clearInterval(this.timer); this.timer = null; this.isOpen = false; await this.server.stop(); }
+  async close() { const { kept } = this; this.kept = null; await kept?.close(); this.session = null; this.score = null; if (this.timer) clearInterval(this.timer); this.timer = null; this.isOpen = false; this.replayPage.url = null; await this.server.stop(); }
 
   attach(session: RoomSession) {
     // A reel still on stream ends here: the next match brings its own OBS connection and clips.
@@ -175,6 +188,14 @@ export class Room {
     this.keep(addGame(this.show, game));
     if (seen && body.stats) seen.recorded = true;
     this.say(`games: ${name(game.winner)} won${game.time === null ? '' : ` in ${mmss(game.time)}`}. ${this.setupLine()}`);
+  }
+
+  private async check(): Promise<CheckItem[]> {
+    const look = (f: CheckFacts) => runCheck(f, this.server.overlayUrl, () => this.overlayAsked);
+    if (this.session?.check) return look(this.session.check());
+    if (this.session || !this.o.idleCheck) throw new Error('nothing to look at');
+    const { facts, done } = await this.o.idleCheck();
+    try { return await look(facts); } finally { done(); }
   }
 
   /** A line for the connected screens. */

@@ -4,7 +4,8 @@ import { parseEntityEventName } from '../live/normalize.js';
 import { gameClock } from './analyze.js';
 import { SpectatorAgent, type AgentLink, type AgentNote, type Picture } from './agent.js';
 import { TOPBAR_COMMAND, type Targeting } from './camera.js';
-import { ClipDesk, DEFAULT_BUFFER_SEC } from './clips.js';
+import { onThisPc } from './check.js';
+import { ClipDesk, DEFAULT_BUFFER_SEC, topPlays } from './clips.js';
 import { briefCommand, CleanFeed, GameDisplay, parseRestoreCfg, RESTORE_CFG, SHOW_DISPLAY } from './framing.js';
 import { CUT_KEY, KEYBINDS_CFG, keyFor, writeCut } from './keybinds.js';
 import { cueHeldAt, cueStep, deadInPicture, upcomingFights, type Cue } from './upcoming.js';
@@ -220,6 +221,7 @@ export const SPECTATE_KEYS = `Keys (type, then Enter):
   :replay <n>|last     play a saved clip on stream, then go back :replay back          back to live now   (:replay setup makes its scene in OBS)
   :replay <n> slow     the same at half speed (also :replay last slow)
   :reel add|remove <n> pick clips for the reel (:reel all, :reel clear) :reel up|down <n>    change their order
+  :reel top [n]        fill the reel with the match's best clips: most kills first, then fights at an objective
   :reel play [slow]    play the reel on stream, then go back; also under a full-screen scene and after the match (:reel shows it)
   :gamehud on|off      show or hide Deadlock's own display, minimap and abilities included (shown again on exit)
   :overlay bar|card|popups|feed|map on|off   the stream overlay's pieces: team bar, player card, objective pop-ups, kill feed, minimap
@@ -484,7 +486,11 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
     })}\n`),
   });
   // Instant replays (instantReplay.ts): a saved clip on stream, when a person asks for it.
-  const replays = new ReplayDesk({ obs: () => obs, log: (s) => log(`${wall()}  ${s}`) });
+  const replays = new ReplayDesk({
+    obs: () => obs, log: (s) => log(`${wall()}  ${s}`),
+    // The page is on this PC only, so an OBS on another one plays replays with the plain label.
+    page: () => (room && obsLogin && onThisPc(obsLogin.address) ? room.replayPage : null),
+  });
   const bufferSec = () => obs?.status.bufferSec ?? DEFAULT_BUFFER_SEC;
   const openObs = () => {
     if (obs || !obsLogin) return;
@@ -531,7 +537,7 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
   const savedClip = (id: number) => {
     const c = desk.clips.find((x) => x.id === id); const path = desk.pathOf(id);
     if (!c || !path) throw new Error(c?.state === 'saving' ? `Clip #${id} is still being saved.` : `There is no saved clip #${id}.`);
-    return { id, title: c.title, path, fightSec: c.fightSec, cleanSec: c.cleanSec };
+    return { id, title: c.title, path, fightSec: c.fightSec, cleanSec: c.cleanSec, about: { time: c.time, team: c.team, heroId: c.star === null ? null : agent.hero(c.star)?.heroId ?? null } };
   };
   const playReplay = async (ids: number[], slow: boolean) => {
     const clips = ids.map((id) => ({ ...savedClip(id), slow }));
@@ -547,7 +553,7 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
   let reel: number[] = [];
   const reelNow = () => (reel = reel.filter((id) => desk.pathOf(id) !== null));
   const reelState = () => { const clips = reelNow().map((id) => desk.clips.find((c) => c.id === id)!); return { clips: clips.map(({ id, title, time }) => ({ id, title, time })), takes: clips.reduce((n, c) => n + replayTakes(c, bufferSec()), 0) }; };
-  const reelLine = () => (reelNow().length ? `reel: ${reel.map((id) => `#${id}`).join(', ')}` : 'The reel is empty. Add clips with :reel add <clip number>  or  :reel all');
+  const reelLine = () => (reelNow().length ? `reel: ${reel.map((id) => `#${id}`).join(', ')}` : 'The reel is empty. Add clips with :reel add <clip number>,  :reel top  or  :reel all');
   /** `:replay`, `:reel` and `:scene`, which also work on this match's clips after it. */
   const obsCommand = (name: string, arg: string, line: string, out: (s: string) => void): boolean => {
     const failed = (e: Error) => log(`${wall()}  REPLAY  ${e.message}`);
@@ -571,12 +577,16 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
           return true;
         }
         if (arg === 'all') reel = desk.clips.filter((c) => desk.pathOf(c.id) !== null).map((c) => c.id).reverse();
-        else if (arg === 'clear') reel = [];
+        else if (/^top( [1-9]\d?)?$/.test(arg)) {
+          const best = topPlays(desk.clips.filter((c) => desk.pathOf(c.id) !== null), Number(arg.slice(4)) || undefined);
+          if (!best.length) { out('No saved clip has a kill in it yet.'); return true; }
+          reel = best.map((c) => c.id);
+        } else if (arg === 'clear') reel = [];
         else if (m?.[1] === 'add') { try { savedClip(id); } catch (e) { out((e as Error).message); return true; } if (at < 0) reel.push(id); }
         else if (m && at < 0) { out(`Clip #${id} is not in the reel.`); return true; }
         else if (m?.[1] === 'remove') reel.splice(at, 1);
         else if (m) { const to = at + (m[1] === 'up' ? -1 : 1); if (to >= 0 && to < reel.length) { reel.splice(at, 1); reel.splice(to, 0, id); } }
-        else if (arg) { out('usage: :reel add|remove|up|down <clip number>  or  :reel all  or  :reel clear  or  :reel play [slow]'); return true; }
+        else if (arg) { out('usage: :reel add|remove|up|down <clip number>  or  :reel top [how many]  or  :reel all  or  :reel clear  or  :reel play [slow]'); return true; }
         out(reelLine());
         return true;
       }
@@ -989,6 +999,12 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
     room.attach({
       state: controlState,
       overlay: overlayNow, score: scoreNow,
+      check: () => {
+        const { lead } = agent.status(Date.now());
+        // Before the roster check the console isn't open, and isn't asked.
+        const game = dry ? 'dry' : agent.gate ? 'playing' : !link ? 'closed' : link.state === 'verified' ? 'ok' : link.state === 'stopped' ? 'stopped' : 'connecting';
+        return { match: true, game, delay: { sec: lead?.sec ?? null, from: lead?.source ?? null }, obs: obs && obsLogin ? { status: obs.status, address: obsLogin.address, ask: obs.ask.bind(obs) } : null, autoClips };
+      },
       obs: ({ address, password }) => {
         if (agent.gate) throw new Error('Wait for the roster check.');
         if (address === null) { setObs(null); return; }

@@ -28,6 +28,10 @@ export interface ControlHandlers {
   show?: { get(): unknown; set(body: unknown): void };
   /** The setup as the overlay's page gets it, with what only the scene on stream needs; `show.get` when unset. */
   overlayShow?(): unknown;
+  /** The pre-show check (check.ts). */
+  check?(): Promise<unknown>;
+  /** What the replay scene's page draws after `after`, once there is something new (replayPage.ts); null when too many ask. */
+  replay?(after: string): Promise<unknown>;
   /** The match just shown, and the list of finished games (room.ts). `set` throws what's wrong. Host only. */
   game?: { get(): unknown; set(body: unknown): void };
   /** Puts a full-screen scene or the live match on stream (room.ts); throws what's wrong with it. Host only. */
@@ -67,6 +71,8 @@ export const CONTROL_ROOM = process.env.OBSERVER_CONTROL_PAGES?.trim() || fileUR
 export const controlRoomUrl = (serverUrl: string, token: string) => `${serverUrl}/#token=${token}`;
 /** The stream overlay's address, for a browser source in OBS on this PC. */
 export const overlayUrl = (serverUrl: string, key: string) => `${serverUrl}/overlay#key=${key}`;
+/** The replay scene's page (replayPage.ts), which the observer puts in OBS itself. */
+const replayUrl = (serverUrl: string, key: string) => `${serverUrl}/overlay/replay#key=${key}`;
 /** The page's files: what each path serves. Nothing else in the folder is served. */
 const PAGES: Record<string, { file: string; type: string }> = {
   '/': { file: 'index.html', type: 'text/html; charset=utf-8' },
@@ -76,6 +82,9 @@ const PAGES: Record<string, { file: string; type: string }> = {
   '/overlay': { file: 'overlay.html', type: 'text/html; charset=utf-8' },
   '/overlay.js': { file: 'overlay.js', type: 'text/javascript; charset=utf-8' },
   '/overlay.css': { file: 'overlay.css', type: 'text/css; charset=utf-8' },
+  '/overlay/replay': { file: 'replay.html', type: 'text/html; charset=utf-8' },
+  '/overlay/replay.js': { file: 'replay.js', type: 'text/javascript; charset=utf-8' },
+  '/overlay/replay.css': { file: 'replay.css', type: 'text/css; charset=utf-8' },
   '/scenes.js': { file: 'scenes.js', type: 'text/javascript; charset=utf-8' },
   '/scenes.css': { file: 'scenes.css', type: 'text/css; charset=utf-8' },
 };
@@ -125,6 +134,8 @@ function lanAddresses(): string[] {
  *   `#token=` part, which the browser never sends to a server, and sends it with each request.
  * - `GET /overlay`: the stream overlay's page, for OBS on this PC, and `GET /api/overlay` what it draws. That takes the
  *   overlay's own key instead of the token, and the key opens nothing else. `GET /api/overlay/link`: its address (token).
+ * - `GET /overlay/replay` and `GET /api/overlay/replay?after=<version>` (the overlay's key): the replay scene's page.
+ * - `POST /api/check` (token, this PC only): the pre-show check, check.ts.
  * - `GET /api/overlay/show` (the overlay's key), `GET` and `POST /api/show` (token, this PC only): the match setup, show.ts.
  * - `GET` and `POST /api/game` (token, this PC only): the match just shown, and the list of finished games, room.ts.
  * - `POST /api/scene` (token, this PC only): the full-screen scene on stream, room.ts.
@@ -262,6 +273,8 @@ export class ControlServer {
 
   get port(): number { return this.boundPort; }
   get url(): string { return `http://${CONTROL_HOST}:${this.boundPort}`; }
+  get replayUrl(): string { return replayUrl(this.url, this.overlayKey); }
+  get overlayUrl(): string { return overlayUrl(this.url, this.overlayKey); }
   /** The control room's address, with the token after `#`, which the browser keeps to itself. */
   get roomUrl(): string { return controlRoomUrl(this.url, this.token); }
 
@@ -315,7 +328,7 @@ export class ControlServer {
     const origins = remote === 'internet' ? [this.tunnel?.url] : local.map((h) => `http://${h}`);
     if (origin !== undefined && !origins.includes(origin)) return this.json(res, 403, { error: 'requests from other sites are refused' });
     const path = (req.url ?? '/').split('?')[0] ?? '/';
-    if (remote && (path.startsWith('/api/remote') || path === '/api/internet' || path === '/api/participants' || path === '/api/obs' || path === '/api/show' || path === '/api/game' || path === '/api/scene' || path.startsWith('/overlay') || path.startsWith('/icon/') || path === '/map' || path.startsWith('/api/overlay'))) return this.json(res, 403, { error: 'Only the host PC can change this.' });
+    if (remote && (path.startsWith('/api/remote') || path === '/api/internet' || path === '/api/participants' || path === '/api/obs' || path === '/api/show' || path === '/api/game' || path === '/api/scene' || path === '/api/check' || path.startsWith('/overlay') || path.startsWith('/icon/') || path === '/map' || path.startsWith('/api/overlay'))) return this.json(res, 403, { error: 'Only the host PC can change this.' });
     if (remote && path === '/api/pair' && req.method === 'POST') {
       if (Date.now() > this.pairUntil || this.pairAttempts >= 10) return this.json(res, 429, { error: 'Join code expired or locked. Ask the host for a new code.' });
       if (!this.pairCode || req.headers.authorization !== `Bearer ${this.pairCode}`) { this.pairAttempts++; return this.json(res, 401, { error: 'Incorrect pairing code.' }); }
@@ -348,6 +361,14 @@ export class ControlServer {
       if (!this.authorized(req.headers.authorization, this.overlayKey)) return this.json(res, 401, { error: "send the overlay's key" });
       return this.json(res, 200, (this.o.handlers.overlayShow ?? this.o.handlers.show.get)());
     }
+    if (path === '/api/overlay/replay' && this.o.handlers.replay) {
+      if (req.method !== 'GET') return this.json(res, 405, { error: `not with ${req.method}` });
+      if (!this.authorized(req.headers.authorization, this.overlayKey)) return this.json(res, 401, { error: "send the overlay's key" });
+      this.o.handlers.replay(new URL(req.url ?? '/', 'http://localhost').searchParams.get('after') ?? '').then(
+        (next) => { if (!res.destroyed) this.json(res, next ? 200 : 503, next ?? { error: 'too many pages ask' }); },
+        () => { if (!res.destroyed) this.json(res, 500, { error: 'no answer' }); });
+      return;
+    }
     const guest = remote ? this.guests.authenticate(req.headers.authorization, remote) : null;
     if (remote ? !guest : !this.authorized(req.headers.authorization, this.token)) {
       res.setHeader('WWW-Authenticate', 'Bearer');
@@ -362,7 +383,7 @@ export class ControlServer {
     }
     if (guest && !guest.approved) return this.json(res, 403, { error: 'Waiting for host approval.' });
     if (!remote && (path === '/api/remote' || path === '/api/internet')) { void this.manageRemote(req, res, path === '/api/internet'); return; }
-    if (!remote && path === '/api/overlay/link' && this.o.handlers.overlay && req.method === 'GET') return this.json(res, 200, { url: overlayUrl(this.url, this.overlayKey) });
+    if (!remote && path === '/api/overlay/link' && this.o.handlers.overlay && req.method === 'GET') return this.json(res, 200, { url: this.overlayUrl });
     const kept = path === '/api/show' ? this.o.handlers.show : path === '/api/game' ? this.o.handlers.game : undefined;
     if (!remote && kept) {
       if (req.method === 'GET') return this.json(res, 200, kept.get());
@@ -370,6 +391,12 @@ export class ControlServer {
       return this.readJson(req, res, (body) => {
         try { kept.set(body); this.json(res, 200, kept.get()); } catch (e) { this.json(res, 400, { error: (e as Error).message }); }
       }, MAX_SHOW_BODY);
+    }
+    if (!remote && path === '/api/check' && this.o.handlers.check) {
+      if (req.method !== 'POST') return this.json(res, 405, { error: `not with ${req.method}` });
+      this.o.handlers.check().then((items) => { if (!res.destroyed) this.json(res, 200, { items }); },
+        (e: Error) => { if (!res.destroyed) this.json(res, 500, { error: `The check did not finish: ${e.message}` }); });
+      return;
     }
     const scene = this.o.handlers.scene;
     if (!remote && path === '/api/scene' && scene) {

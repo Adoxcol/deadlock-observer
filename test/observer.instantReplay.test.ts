@@ -3,6 +3,7 @@ import { ClipDesk } from '../src/observer/clips.js';
 import { ObsClient } from '../src/observer/obs.js';
 import { REPLAY_SCENE, ReplayDesk, quietFor, replayStart, replayTakes } from '../src/observer/instantReplay.js';
 import { Room } from '../src/observer/room.js';
+import { ReplayPage, type ReplayCard } from '../src/observer/replayPage.js';
 import { FakeObs } from './fixtures/fakeObs.js';
 
 // SYNTHETIC TEST DATA only: a made-up OBS (fixtures/fakeObs.ts). No live OBS was used.
@@ -11,11 +12,11 @@ const closing: (() => unknown)[] = [];
 afterEach(async () => { for (const f of closing.splice(0).reverse()) await f(); });
 
 const CLIP = { id: 3, title: 'Cy: 2 kills', path: 'C:/Videos/Replay 3.mp4', fightSec: null, cleanSec: null };
-async function desk(set: Partial<FakeObs> = {}, ready = true) {
+async function desk(set: Partial<FakeObs> = {}, ready = true, page: ReplayPage | null = null) {
   const o = Object.assign(new FakeObs(), set); await o.start(); closing.push(() => o.stop());
   const logs: string[] = [];
   const c = new ObsClient({ address: o.address, password: null, log: () => {}, retryMs: 30, pollMs: 40, onEvent: (t, d) => r.event(t, d) });
-  const r: ReplayDesk = new ReplayDesk({ obs: () => c, log: (l) => logs.push(l), openMs: 900 });
+  const r: ReplayDesk = new ReplayDesk({ obs: () => c, log: (l) => logs.push(l), openMs: 900, page: () => page });
   closing.push(() => c.stop()); c.start();
   const timer = setInterval(() => r.tick(Date.now()), 20); closing.push(() => clearInterval(timer));
   await vi.waitFor(() => expect(c.status.buffer).toBe('active'));
@@ -188,6 +189,96 @@ describe('replays (instantReplay.ts)', () => {
     await r.back();
     const at = r.cleanAt(Date.now(), 45)!; expect(at - Date.now()).toBeGreaterThan(44_000); expect(at - Date.now()).toBeLessThan(46_500);
     expect(r.cleanAt(at + 1, 45)).toBeNull();
+  });
+});
+
+describe('titles and the cover (replayPage.ts)', () => {
+  const URL = 'http://127.0.0.1:41730/overlay/replay#key=made-up-key'; const TITLE = 'Observer Replay title'; const LABEL = 'Observer Replay label';
+  const ABOUT = { ...CLIP, about: { time: 1512, team: 3, heroId: 15 } };
+  /** A made-up browser source: loads when OBS is told to, then asks for ever. `drew`: each card with the scene on stream then. */
+  const page = (o: () => FakeObs) => {
+    const p = new ReplayPage(); p.url = URL; const drew: { card: ReplayCard | null; scene: string }[] = []; let on = false; let gone = false;
+    closing.push(() => { gone = true; p.show(null); });
+    const load = async () => {
+      if (on) return;
+      on = true;
+      for (let v = ''; !gone;) { const a = (await p.next(v, 500))!; if (a.version !== v && !gone) drew.push({ card: a.card, scene: o().scene }); v = a.version; }
+    };
+    return { p, drew, load: () => void load() };
+  };
+  const setup = async (loads = true, set: Partial<FakeObs> = {}) => {
+    let obs!: FakeObs; const pg = page(() => obs);
+    const d = await desk({ ...set, onPage(this: FakeObs) { if (loads) { obs = this; pg.load(); } } } as Partial<FakeObs>, true, pg.p); obs = d.o;
+    return { ...d, ...pg };
+  };
+  const names = (o: FakeObs) => o.items.get(REPLAY_SCENE)!.filter((n) => !o.off.has(n));
+
+  it('covers the change to the replay, shows its title, and covers the way back', async () => {
+    const { o, r, drew } = await setup(true, { clipMs: 1500 });
+    expect(o.inputs.get(TITLE)).toMatchObject({ kind: 'browser_source', settings: { url: URL, width: 1920, height: 1080, shutdown: false } });
+    expect(names(o)).toEqual(['Observer Replay clip', TITLE]); // it takes the label's place
+    await r.play(ABOUT); await live(r);
+    expect(drew.slice(-3)).toMatchObject([
+      { scene: 'Game', card: { title: 'Cy: 2 kills', time: 1512, team: 3, heroId: 15, reel: null, slow: false, cover: true } },
+      { scene: REPLAY_SCENE, card: { title: 'Cy: 2 kills', cover: false } },
+      { scene: REPLAY_SCENE, card: { cover: true } },
+    ]);
+    expect(o.scene).toBe('Game'); expect(o.pressed).toEqual([]);
+    await vi.waitFor(() => expect(drew.at(-1)!.card).toBeNull(), { timeout: 2000 }); // waits with its cover on
+  }, 10_000);
+
+  it("names each clip of a reel, without a cover between them, also after one that doesn't open", async () => {
+    const { r, drew } = await setup(true, { clipMs: 700, missing: ['a'] });
+    await r.play(['a', 'b', 'c'].map((path, id) => ({ ...ABOUT, id, path, title: path }))); await live(r);
+    const open = drew.filter((d) => d.card && !d.card.cover).map((d) => [d.card!.title, d.card!.reel!.at]);
+    expect(open).toEqual([['b', 2], ['c', 3]]);
+    expect(drew.find((d) => d.card?.title === 'b')!.card!.cover).toBe(true);
+  }, 10_000);
+
+  it('loads a page that does not answer again, and plays with the plain label when it stays away', async () => {
+    const { o, r, logs } = await setup(false);
+    await r.play(ABOUT);
+    expect(o.pressed).toEqual([`${TITLE} refreshnocache`]); expect(o.scene).toBe(REPLAY_SCENE);
+    expect(names(o)).toEqual(['Observer Replay clip', LABEL]); expect(logs.join()).toMatch(/plain REPLAY label/);
+    const t0 = Date.now(); await r.back(); expect(Date.now() - t0).toBeLessThan(300); expect(o.scene).toBe('Game');
+    await vi.waitFor(() => expect(names(o)).toEqual(['Observer Replay clip', TITLE]), { timeout: 2000 }); // tried again next time
+  }, 10_000);
+
+  it('goes back at once when the page dies during the replay', async () => {
+    const { o, r, p } = await setup();
+    await r.play(ABOUT); await new Promise((f) => setTimeout(f, 400));
+    p.next = async () => { await new Promise(() => {}); return null; }; p.reached = async () => false;
+    const t0 = Date.now(); await r.back(); expect(Date.now() - t0).toBeLessThan(300); expect(o.scene).toBe('Game');
+  });
+
+  it('leaves a title someone switched off alone, and puts a changed address right', async () => {
+    const { o, r, p, drew } = await setup();
+    o.off.add(TITLE); const n = drew.length;
+    await r.play(ABOUT); expect(names(o)).toEqual(['Observer Replay clip']); expect(o.scene).toBe(REPLAY_SCENE);
+    await r.back(); expect(drew.slice(n).filter((d) => d.card)).toEqual([]);
+    p.url = URL.replace('41730', '41999'); await r.setup(); expect(o.inputs.get(TITLE)!.settings.url).toBe(p.url);
+  });
+
+  it('does without where OBS has no browser source', async () => {
+    const { o, r } = await setup(true, { kinds: ['ffmpeg_source', 'text_gdiplus_v3'] });
+    expect(names(o)).toEqual(['Observer Replay clip', LABEL]);
+    await r.play(ABOUT); expect(o.scene).toBe(REPLAY_SCENE);
+  });
+
+  it("answers only the overlay's key, and holds the answer until there is something new", async () => {
+    let url = ''; let token = '';
+    const room = new Room({ port: 0, overlayKey: 'overlay-key-0123456789abcdef', apiUrl: 'https://api.test', print: () => {}, onOpen: (u, t) => { url = u; token = t; } }); closing.push(() => room.close());
+    await room.open();
+    expect(room.replayPage.url).toBe(`${url}/overlay/replay#key=overlay-key-0123456789abcdef`);
+    const get = (after: string, auth = 'overlay-key-0123456789abcdef') => fetch(`${url}/api/overlay/replay?after=${after}`, { headers: { authorization: `Bearer ${auth}` } });
+    expect((await get('', token)).status).toBe(401);
+    const first = await (await get('')).json() as { version: string; card: unknown }; expect(first.card).toBeNull();
+    let done = false; const held = get(first.version).then(async (x) => { done = true; return await x.json() as { card: ReplayCard }; });
+    await new Promise((f) => setTimeout(f, 100)); expect(done).toBe(false);
+    expect(await room.replayPage.reached(0)).toBe(true);
+    room.replayPage.show({ title: 'x', time: null, slow: false, reel: null, team: null, heroId: null, cover: true });
+    expect((await held).card.title).toBe('x'); expect(await room.replayPage.reached(20)).toBe(false);
+    for (const [path, type] of [['/overlay/replay', 'text/html'], ['/overlay/replay.js', 'text/javascript'], ['/overlay/replay.css', 'text/css']] as const) expect((await fetch(url + path)).headers.get('content-type')).toContain(type);
   });
 });
 

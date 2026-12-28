@@ -82,6 +82,7 @@
       <button type="button" class="chip-btn" data-scene="winner">Series winner</button>
     </div>
     <div class="st-tools">
+      <button type="button" id="check-open" class="chip-btn" title="Checks Deadlock, OBS, the overlay, clips and the picture delay, and says how to fix what isn't ready">Pre-show check</button>
       <button type="button" id="st-names" class="chip-btn" aria-pressed="false" title="Shows the casters' names over the live match for 12 seconds">Caster names</button>
       <button type="button" id="ms-open" class="chip-btn" title="Team names, logos and the series score">Match setup</button>
       <button type="button" id="ov-copy" class="chip-btn" title="In OBS on this PC: add a Browser source with this address, 1920 wide and 1080 high">Copy OBS link</button>
@@ -238,6 +239,7 @@
           <div class="clips-tools">
             <button type="button" id="b-reel-play" class="chip-btn" data-cmd=":reel play" title="Play these clips on stream in a row, without sound, then go back to the scene before them. Works under Break and result scenes, and after the match (:reel play)">Play reel</button>
             <button type="button" id="b-reel-slow" class="chip-btn" data-cmd=":reel play slow" title="The same at half speed, which takes twice as long (:reel play slow)">Slow</button>
+            <button type="button" id="b-reel-top" class="chip-btn" data-cmd=":reel top" title="Fill the reel with the match's best clips: the most kills first, then fights at an objective. You can still change it before playing (:reel top)">Top plays</button>
             <button type="button" id="b-reel-all" class="chip-btn" data-cmd=":reel all" title="Put every saved clip in the reel, oldest first (:reel all)">Add all</button>
             <button type="button" id="b-reel-clear" class="chip-btn" data-cmd=":reel clear" title="Take every clip out of the reel. The files stay (:reel clear)">Clear</button>
           </div>
@@ -283,6 +285,15 @@
         <button type="button" id="obs-close" class="btn btn-ghost">Cancel</button>
       </div>
     </form>
+  </dialog>
+  <dialog id="check-dialog" class="card ornate" aria-labelledby="ck-h">
+    <h2 id="ck-h">Pre-show check</h2>
+    <p id="ck-sum" role="status"></p>
+    <ul id="ck-list" class="ck-list"></ul>
+    <div class="obs-buttons">
+      <button type="button" id="ck-again" class="btn btn-primary">Check again</button>
+      <button type="button" id="ck-close" class="btn btn-ghost">Close</button>
+    </div>
   </dialog>
   <dialog id="scene-dialog" class="card ornate" aria-labelledby="sd-h">
     <form id="scene-form" autocomplete="off">

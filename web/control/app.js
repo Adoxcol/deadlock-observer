@@ -871,6 +871,7 @@ function renderReel(o, on) {
   $('reel-sum').textContent = n ? `${n} clip${n === 1 ? '' : 's'}, up to ${reel.takes} s` : 'Add clips to play them in a row.';
   $('b-reel-play').hidden = $('b-reel-slow').hidden = $('b-reel-clear').hidden = !n; $('b-reel-play').disabled = $('b-reel-slow').disabled = !!r.playing;
   $('b-reel-all').hidden = n >= saved;
+  $('b-reel-top').hidden = !o.clips.some((c) => c.state === 'saved' && c.file && c.kills > 0);
   sync($('reel'), reel.clips.map((c, i) => ({ c, i, n, on: !!r.playing?.reel && r.playing.id === c.id })), (x) => x.c.id, () => {
     const li = el('li'); const title = el('span', 'reel-title');
     const [up, down, out] = ['↑', '↓', '×'].map((t) => { const b = el('button', 'chip-btn', t); b.type = 'button'; return b; });
@@ -912,6 +913,38 @@ $('ov-copy').addEventListener('click', async () => {
   } catch { /* said below */ }
   b.textContent = said; setTimeout(() => { b.textContent = 'Copy OBS link'; }, 2000);
 });
+
+// ---------- Pre-show check ----------
+
+const CHECK_MARKS = { ok: ['✓', 'Ready'], warn: ['!', 'Look at this'], bad: ['✕', 'Not ready'], off: ['–', 'Not checked'] };
+async function check() {
+  const again = $('ck-again');
+  if (again.disabled) return;
+  again.disabled = true; $('ck-sum').textContent = 'Checking…'; $('ck-sum').dataset.kind = ''; $('ck-list').replaceChildren();
+  try {
+    const { items } = await setupCall({ method: 'POST', body: '{}' }, '/api/check');
+    $('ck-list').replaceChildren(...items.map((i) => {
+      const [mark, means] = CHECK_MARKS[i.state]; const li = el('li'); li.dataset.state = i.state;
+      const sign = el('span', 'ck-mark', mark); sign.setAttribute('role', 'img'); sign.setAttribute('aria-label', means);
+      const body = el('div'); body.append(el('b', '', i.name), el('span', 'ck-text', i.text));
+      if (i.fix) {
+        const fix = el('span', 'ck-fix');
+        // Launch options such as -insecure stay whole at a line's end.
+        for (const word of i.fix.split(/(?<=\s)(-\S+)/)) fix.append(/^-./.test(word) ? el('span', 'ck-word', word) : word);
+        body.append(fix);
+      }
+      li.append(sign, body);
+      return li;
+    }));
+    const bad = items.filter((i) => i.state === 'bad').length; const warn = items.filter((i) => i.state === 'warn').length;
+    $('ck-sum').textContent = bad ? `${bad} ${bad === 1 ? 'thing is' : 'things are'} not ready${warn ? `, and ${warn} more to look at` : ''}.` : warn ? `Nothing is broken. ${warn} ${warn === 1 ? 'thing' : 'things'} to look at.` : 'Ready for the show.';
+    $('ck-sum').dataset.kind = bad ? 'bad' : warn ? 'warn' : 'ok';
+  } catch (e) { $('ck-sum').textContent = e.message; $('ck-sum').dataset.kind = 'bad'; }
+  finally { again.disabled = false; }
+}
+$('check-open').addEventListener('click', () => { $('check-dialog').showModal(); void check(); });
+$('ck-again').addEventListener('click', check);
+$('ck-close').addEventListener('click', () => $('check-dialog').close());
 
 async function setObs(body) {
   const buttons = $('obs-form').querySelectorAll('button');

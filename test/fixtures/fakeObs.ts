@@ -28,6 +28,11 @@ export class FakeObs {
   /** Requests that are refused. */
   refuses: string[] = [];
   cursor = 0; // ms, as last set
+  /** Source kinds it has, buttons pressed, and what a pressed button or a browser source's address sets off. */
+  kinds = ['image_source', 'ffmpeg_source', 'text_gdiplus_v3', 'text_ft2_source_v2', 'browser_source'];
+  pressed: string[] = []; onPage: (url: string) => void = () => {};
+  /** The sources on stream now. */
+  active: string[] = [];
   /** As the real one: a seek lands on the keyframe before it, and media requests are answered before they are done. */
   keyframeMs = 1;
   private players = new Map<string, { state: string; from: number; at: number; endTimer?: NodeJS.Timeout }>();
@@ -100,9 +105,13 @@ export class FakeObs {
     else if (type === 'GetCurrentProgramScene') answer({ sceneName: this.scene, currentProgramSceneName: this.scene });
     else if (type === 'CreateScene') { this.scenes.push(q.sceneName); this.items.set(q.sceneName, []); answer({}); this.event('SceneListChanged', { scenes: this.scenes.map((sceneName) => ({ sceneName })) }); }
     else if (type === 'GetInputList') answer({ inputs: [...this.inputs].map(([inputName, i]) => ({ inputName, inputKind: i.kind })) });
-    else if (type === 'GetInputKindList') answer({ inputKinds: ['image_source', 'ffmpeg_source', 'text_gdiplus_v3', 'text_ft2_source_v2'] });
+    else if (type === 'GetInputKindList') answer({ inputKinds: this.kinds });
     else if (type === 'GetVideoSettings') answer({ baseWidth: 1920, baseHeight: 1080 });
-    else if (type === 'CreateInput') { this.inputs.set(q.inputName, { kind: q.inputKind, settings: q.inputSettings, muted: false }); this.items.get(q.sceneName)!.push(q.inputName); if (q.sceneItemEnabled === false) this.off.add(q.inputName); answer({ sceneItemId: this.items.get(q.sceneName)!.length }); }
+    else if (type === 'CreateInput') { this.inputs.set(q.inputName, { kind: q.inputKind, settings: q.inputSettings, muted: false }); this.items.get(q.sceneName)!.push(q.inputName); if (q.sceneItemEnabled === false) this.off.add(q.inputName); answer({ sceneItemId: this.items.get(q.sceneName)!.length }); if (q.inputKind === 'browser_source') this.onPage(q.inputSettings.url); }
+    else if (type === 'GetInputSettings') answer({ inputSettings: this.inputs.get(q.inputName)!.settings, inputKind: this.inputs.get(q.inputName)!.kind });
+    else if (type === 'PressInputPropertiesButton') { this.pressed.push(`${q.inputName} ${q.propertyName}`); answer(); this.onPage(String(this.inputs.get(q.inputName)!.settings.url)); }
+    else if (type === 'GetSourceActive') answer({ videoActive: this.active.includes(q.sourceName), videoShowing: this.active.includes(q.sourceName) });
+    else if (type === 'GetSceneItemEnabled') answer({ sceneItemEnabled: !this.off.has(this.items.get(q.sceneName)![q.sceneItemId - 1]!) });
     else if (type === 'CreateSceneItem') { this.items.get(q.sceneName)!.push(q.sourceName); answer({ sceneItemId: this.items.get(q.sceneName)!.length }); }
     else if (type === 'GetSceneItemId') { const n = (this.items.get(q.sceneName) ?? []).indexOf(q.sourceName); n < 0 ? refuse(600, 'No scene items were found') : answer({ sceneItemId: n + 1 }); }
     else if (type === 'GetSceneItemIndex') answer({ sceneItemIndex: q.sceneItemId - 1 });
@@ -113,6 +122,7 @@ export class FakeObs {
     }
     else if (type === 'SetSceneItemTransform') { this.transforms.push(q); answer(); }
     else if (type === 'SetInputMute') { this.inputs.get(q.inputName)!.muted = q.inputMuted; answer(); }
+    else if (type === 'SetInputSettings' && this.inputs.get(q.inputName)!.kind === 'browser_source') { Object.assign(this.inputs.get(q.inputName)!.settings, q.inputSettings); answer(); this.onPage(q.inputSettings.url); }
     else if (type === 'SetInputSettings') {
       const i = this.inputs.get(q.inputName)!; const same = i.settings.local_file === q.inputSettings.local_file;
       Object.assign(i.settings, q.inputSettings); answer();

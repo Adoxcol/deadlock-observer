@@ -4,6 +4,7 @@
 // says what is documented by OBS and what was tried).
 
 import type { ObsStatus } from './obs.js';
+import type { ReplayCard, ReplayPage } from './replayPage.js';
 import type { UpcomingFight } from './upcoming.js';
 
 type Json = Record<string, unknown>;
@@ -21,6 +22,8 @@ const CLIP = 'Observer Replay clip';
 /** The reel's second player: it opens the next clip unseen, while the first keeps its last picture on stream. */
 const CLIP2 = 'Observer Replay clip 2';
 const LABEL = 'Observer Replay label';
+/** Our page over the clip: the replay's title, and the cover that wipes on and off (replayPage.ts). */
+const TITLE = 'Observer Replay title';
 
 /** Seconds shown before the fight begins. */
 const LEAD_IN_SEC = 3;
@@ -29,6 +32,13 @@ const GRACE_MS = 5000;
 /** A scene change may fade: the replay can still be seen this long after it. */
 const FADE_MS = 1000;
 const RETRY_MS = 3000;
+/** The scene is on, with the user's own transition over (OBS fades for 300 ms unless set otherwise), before the cover wipes off. */
+const UNCOVER_MS = 300;
+/** How long the cover takes to wipe on (replay.css), and how long the page may take to say it has drawn something. */
+const COVER_MS = 560;
+const DRAW_MS = 300;
+/** A page that doesn't answer is loaded again, and gets this long. The stream still shows the game. */
+const RELOAD_MS = 1500;
 /** OBS starts at the video keyframe before the place asked for: up to 250 frames, 8.3 s at 30 fps (seen with OBS 33.0.3). */
 const KEYFRAME_SEC = 8.5;
 
@@ -48,6 +58,8 @@ export interface ReplayClip {
   cleanSec: number | null;
   /** At half speed: it takes twice as long. */
   slow?: boolean;
+  /** For its title on stream. */
+  about?: Pick<ReplayCard, 'time' | 'team' | 'heroId'>;
 }
 
 /** The most seconds a clip's replay takes at full speed, before OBS has said how long the file is. */
@@ -74,6 +86,9 @@ export function replayStart(sec: number, c: Pick<ReplayClip, 'fightSec' | 'clean
   return Math.max(0, from, c.cleanSec === null ? 0 : sec - c.cleanSec + KEYFRAME_SEC);
 }
 
+/** Adds a source to the scene unless it's there; its item's number when it was added. */
+type Add = (inputName: string, inputKind: string, inputSettings: Json, sceneItemEnabled?: boolean) => Promise<number | null>;
+
 interface Run {
   id: number; title: string; slow: boolean;
   /** The player on stream, the reel's clips still to come, and which one of how many this is. */
@@ -85,6 +100,8 @@ interface Run {
   /** The scene to go back to. */
   from: string;
   cancelled: boolean; leaving: boolean; warned: boolean;
+  /** Our page is over the clip, and its cover hides it now. */
+  titled: boolean; covered: boolean;
   /** When the clip is over, and when to go back whatever OBS says. */
   endsAt: number; backAt: number;
   checkAt: number;
@@ -93,6 +110,8 @@ interface Run {
 export interface ReplayDeskOptions {
   obs: () => ReplayObs | null;
   log: (line: string) => void;
+  /** The page with the title and the cover; null or without an address: replays have the plain label and no transition. */
+  page?: () => ReplayPage | null;
   /** How long OBS may take to open a clip. */
   openMs?: number;
 }
@@ -102,6 +121,8 @@ const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export class ReplayDesk {
   private run: Run | null = null;
   private building = false;
+  /** The page didn't answer, so the label shows in its place until the replay is over. */
+  private plain = false;
   /** Until when a replay was on stream, in ms since 1970. */
   private shownUntil: number | null = null;
 
@@ -144,16 +165,21 @@ export class ReplayDesk {
     if (this.building) throw new Error('The replay scene is still being made.');
     const obs = this.obs();
     if (!obs.status.scenes.includes(REPLAY_SCENE)) throw new Error('OBS has no replay scene yet. Set up replays first.');
-    const run: Run = this.run = { id: c.id, title: c.title, slow: c.slow ?? false, input: CLIP, queue, at: 1, of: queue.length + 1, turning: false, ending: false, phase: 'opening', from: '', cancelled: false, leaving: false, warned: false, endsAt: 0, backAt: 0, checkAt: 0 };
+    const run: Run = this.run = { id: c.id, title: c.title, slow: c.slow ?? false, input: CLIP, queue, at: 1, of: queue.length + 1, turning: false, ending: false, phase: 'opening', from: '', cancelled: false, leaving: false, warned: false, titled: false, covered: false, endsAt: 0, backAt: 0, checkAt: 0 };
     const cancelled = () => run.cancelled || this.run !== run;
     try {
       // Puts back a part someone deleted.
       await this.build(obs, run.of > 1);
       run.from = await this.programScene(obs);
       if (run.from === REPLAY_SCENE) throw new Error('OBS is on the replay scene already. Switch to the game first.');
+      // Asked while OBS opens the clip, so it takes no time of its own when all is well.
+      const first = c; const titled = this.cover(obs, first, run).catch(() => false);
       await this.show(obs, CLIP);
       const aired = async () => {
         if (run.phase === 'air') return;
+        run.titled = run.covered = await titled;
+        if (cancelled()) return;
+        if (run.titled && c && c !== first) this.tell(c, run, true); // the first one didn't open
         run.phase = 'air'; run.endsAt = run.backAt = Infinity; run.checkAt = Infinity;
         await Promise.race([before(), wait(3000)]);
       };
@@ -165,6 +191,7 @@ export class ReplayDesk {
           if (!next) throw e;
           this.skipped(c, e as Error);
           c = next; run.id = c.id; run.title = c.title; run.at++;
+          if (run.titled) this.tell(c, run, true);
         }
       }
       if (cancelled()) { if (this.run === run) this.run = null; return; }
@@ -174,6 +201,7 @@ export class ReplayDesk {
       run.endsAt = now + left * 1000; run.backAt = run.endsAt + GRACE_MS; run.checkAt = now + 1000;
       this.o.log(`REPLAY  #${c.id} on stream: ${c.title} (${Math.round(left)} s${run.slow ? ' at half speed' : ''}${run.of > 1 ? `, ${run.at} of ${run.of} in the reel` : ''}, then back to "${run.from}")`);
       if (cancelled()) await this.back();
+      else if (run.titled) void this.uncover(c, run);
     } catch (e) {
       if (this.run === run && run.backAt !== 0 && run.backAt !== Infinity) void this.leave(run, 'it could not be shown');
       else if (this.run === run) this.run = null;
@@ -251,6 +279,7 @@ export class ReplayDesk {
           run.input = input; run.id = c.id; run.title = c.title; run.at = run.of - run.queue.length;
           run.endsAt = now + left * 1000; run.backAt = run.endsAt + GRACE_MS; run.checkAt = now + 1000;
           this.o.log(`REPLAY  #${c.id} on stream: ${c.title} (${Math.round(left)} s${run.slow ? ' at half speed' : ''}, ${run.at} of ${run.of} in the reel)`);
+          if (run.titled) { run.covered = false; this.tell(c, run, false); }
           return;
         } catch (e) { if (gone()) return; this.skipped(c, e as Error); }
       }
@@ -331,12 +360,20 @@ export class ReplayDesk {
     run.leaving = true;
     try {
       const obs = this.obs();
+      const page = this.page();
+      if (run.titled && !run.covered && !run.warned && page) {
+        if (this.card) page.show({ ...this.card, cover: true });
+        run.covered = true;
+        // Without an answer it goes back at once: the way back to live waits for nothing.
+        if (await page.reached(DRAW_MS)) await wait(COVER_MS);
+      }
       // Someone may have changed the scene unseen, while OBS was gone.
       if (await this.programScene(obs) !== REPLAY_SCENE) { this.over(run, 'OBS shows another scene already, which stays'); return; }
       await obs.setScene(run.from);
       this.over(run, `${why}, back to "${run.from}"`);
     } catch (e) {
       if (this.run !== run) return;
+      if (run.covered && this.card) { run.covered = false; this.page()?.show({ ...this.card, cover: false }); }
       if (!run.warned) this.o.log(`REPLAY  #${run.id}: OBS did not go back to "${run.from}": ${(e as Error).message}. Trying again; you can also switch the scene in OBS.`);
       run.warned = true; run.backAt = Date.now() + RETRY_MS;
     } finally { run.leaving = false; }
@@ -346,9 +383,57 @@ export class ReplayDesk {
     if (this.run !== run) return;
     this.run = null; this.shownUntil = Date.now() + FADE_MS;
     if (line) this.o.log(`REPLAY  #${run.id}: ${line}`);
-    // Not played on unseen, once the fade is over.
+    // Not played on unseen, once the fade is over. The page waits with its cover on, so the next replay starts with that.
     const obs = this.o.obs();
-    if (obs) setTimeout(() => { if (!this.run) for (const input of [CLIP, CLIP2]) this.media(obs, input, 'STOP').catch(() => {}); }, FADE_MS).unref();
+    setTimeout(() => {
+      if (this.run) return;
+      this.page()?.show(null);
+      if (!obs) return;
+      for (const input of [CLIP, CLIP2]) this.media(obs, input, 'STOP').catch(() => {});
+      if (this.plain) this.usePage(obs, true).catch(() => {});
+    }, FADE_MS).unref();
+  }
+
+  private page(): ReplayPage | null { const p = this.o.page?.() ?? null; return p?.url ? p : null; }
+  /** What the page was last told, for the cover over it. */
+  private card: ReplayCard | null = null;
+  private tell(c: ReplayClip, run: Run, cover: boolean) {
+    this.card = { title: c.title, time: c.about?.time ?? null, team: c.about?.team ?? null, heroId: c.about?.heroId ?? null, slow: run.slow, reel: run.of > 1 ? { at: run.at, of: run.of } : null, cover };
+    this.page()?.show(this.card);
+  }
+
+  /** Readies our page with the cover on; false when it can't be used, and the plain label shows. */
+  private async cover(obs: ReplayObs, c: ReplayClip, run: Run): Promise<boolean> {
+    const page = this.page(); const id = page && await this.item(obs, TITLE);
+    if (!page || id === null) return false;
+    // Switched off in OBS by hand: no title and no transition are wanted.
+    const { sceneItemEnabled } = await obs.ask('GetSceneItemEnabled', { sceneName: REPLAY_SCENE, sceneItemId: id });
+    if (sceneItemEnabled === false && !this.plain) return false;
+    this.tell(c, run, true);
+    let there = await page.reached(DRAW_MS);
+    if (!there) {
+      // OBS was opened before the observer, say, so the page never loaded.
+      await obs.ask('PressInputPropertiesButton', { inputName: TITLE, propertyName: 'refreshnocache' }).catch(() => {});
+      there = await page.reached(RELOAD_MS);
+    }
+    if (there !== !this.plain) await this.usePage(obs, there);
+    if (!there) this.o.log('REPLAY  the title page did not answer in OBS, so this replay has the plain REPLAY label and no transition');
+    return there;
+  }
+
+  /** Our page, or the label in its place. A label someone deleted stays away. */
+  private async usePage(obs: ReplayObs, on: boolean) {
+    this.plain = !on;
+    for (const [name, sceneItemEnabled] of [[TITLE, on], [LABEL, !on]] as const) {
+      const sceneItemId = await this.item(obs, name);
+      if (sceneItemId !== null) await obs.ask('SetSceneItemEnabled', { sceneName: REPLAY_SCENE, sceneItemId, sceneItemEnabled });
+    }
+  }
+
+  private async uncover(c: ReplayClip, run: Run) {
+    await wait(UNCOVER_MS);
+    if (this.run !== run || run.leaving || !run.covered) return;
+    run.covered = false; this.tell(c, run, false);
   }
 
   private async build(obs: ReplayObs, reel = false) {
@@ -356,8 +441,7 @@ export class ReplayDesk {
     const fresh = !scenes.some((s) => s.sceneName === REPLAY_SCENE);
     if (fresh) await obs.ask('CreateScene', { sceneName: REPLAY_SCENE });
     const inputs = (await obs.ask('GetInputList')).inputs as Array<{ inputName?: unknown; inputKind?: unknown }>;
-    /** Adds a source to the scene unless it's there; its item's number when it was added. */
-    const add = async (inputName: string, inputKind: string, inputSettings: Json, sceneItemEnabled = true): Promise<number | null> => {
+    const add: Add = async (inputName, inputKind, inputSettings, sceneItemEnabled = true) => {
       const had = inputs.find((i) => i.inputName === inputName);
       if (!had) return Number((await obs.ask('CreateInput', { sceneName: REPLAY_SCENE, inputName, inputKind, inputSettings, sceneItemEnabled })).sceneItemId);
       if (inputName !== LABEL && had.inputKind !== inputKind) throw new Error(`OBS has another source called "${inputName}". Rename it, then set up replays again.`);
@@ -373,17 +457,36 @@ export class ReplayDesk {
       await place(clip, { positionX: 0, positionY: 0, alignment: 5, boundsType: 'OBS_BOUNDS_SCALE_INNER', boundsAlignment: 0, boundsWidth: Number(v.baseWidth), boundsHeight: Number(v.baseHeight) });
       await obs.ask('SetInputMute', { inputName: input, inputMuted: true });
     }
-    // The label is made with the scene only: whoever deletes it later doesn't want it.
-    if (!fresh) return;
+    if (fresh) await this.label(obs, add, place);
+    // Replays work without it.
+    await this.addPage(obs, inputs.some((i) => i.inputName === TITLE), add).catch((e: Error) => this.o.log(`OBS: replays have no title and no transition: ${e.message}`));
+    if (fresh) this.o.log(`OBS: made the scene "${REPLAY_SCENE}" for replays. Your other scenes are as they were.`);
+  }
+
+  /** Puts our page over the clip, or its address right. It takes the label's place once, when it is new. */
+  private async addPage(obs: ReplayObs, had: boolean, add: Add) {
+    const url = this.page()?.url;
+    if (!url) return;
+    if (had) {
+      const now = (await obs.ask('GetInputSettings', { inputName: TITLE })).inputSettings as Json | undefined;
+      if (now?.url !== url) await obs.ask('SetInputSettings', { inputName: TITLE, inputSettings: { url }, overlay: true });
+    } else if (!((await obs.ask('GetInputKindList')).inputKinds as string[]).includes('browser_source')) return;
+    const v = await obs.ask('GetVideoSettings');
+    // Loaded also while the scene isn't on stream, so the cover is there at once.
+    if (await add(TITLE, 'browser_source', { url, width: Number(v.baseWidth), height: Number(v.baseHeight), shutdown: false, restart_when_active: false }) === null) return;
+    await this.usePage(obs, true);
+  }
+
+  /** Made with the scene only: whoever deletes it later doesn't want it. */
+  private async label(obs: ReplayObs, add: Add, place: (sceneItemId: number, sceneItemTransform: Json) => Promise<Json>) {
     const kinds = ((await obs.ask('GetInputKindList')).inputKinds as string[]).filter((k) => /^text_(gdiplus|ft2_source)/.test(k)).sort();
     const kind = kinds.filter((k) => k.startsWith('text_gdiplus')).at(-1) ?? kinds.at(-1);
-    if (!kind) { this.o.log('OBS: replay scene made, without its REPLAY label: this OBS has no text source'); return; }
+    if (!kind) return;
     const k = Number((await obs.ask('GetVideoSettings')).baseHeight) / 1080 || 1;
     const font = { face: 'Arial', style: 'Bold', size: Math.round(56 * k), flags: 1 };
     // Colours are blue-green-red here: white on the overlay's red.
     const label = await add(LABEL, kind, kind.startsWith('text_gdiplus') ? { text: ' REPLAY ', font, color: 0xffffff, opacity: 100, bk_color: 0x202ad4, bk_opacity: 100 } : { text: ' REPLAY ', font, color1: 0xffffffff, color2: 0xffffffff });
     // Under the left half of the overlay's team bar, which the clip shows too.
     if (label !== null) await place(label, { positionX: Math.round(48 * k), positionY: Math.round(112 * k), alignment: 5 });
-    this.o.log(`OBS: made the scene "${REPLAY_SCENE}" for replays. Your other scenes are as they were.`);
   }
 }
