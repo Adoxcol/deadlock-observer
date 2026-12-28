@@ -66,12 +66,16 @@ describe('observer control API (control.ts)', () => {
     const b = JSON.parse((await api('/api/pair',info.code,{name:'Bob'})).body);
     expect((await api('/api/poll',a.token)).status).toBe(403);
     expect(JSON.parse((await api('/api/session',a.token)).body).participants).toHaveLength(1);
-    for (const path of ['/api/remote','/api/internet','/api/participants']) expect((await api(path,a.token,{})).status).toBe(403);
+    for (const path of ['/api/remote','/api/internet','/api/participants','/api/obs']) expect((await api(path,a.token,{})).status).toBe(403);
     await manage(a.id,'approve'); await manage(b.id,'approve');
     expect((await api('/api/poll',a.token)).status).toBe(200);
     expect((await api('/api/command',a.token,{line:':take 3'})).status).toBe(403);
     let epoch = (await manage(a.id,'control')).epoch;
     expect((await api('/api/command',a.token,{line:':quit',epoch})).status).toBe(403);
+    // Clips are for whoever has the camera, OBS itself for the host; the host's clips and scenes leave the camera with the guest.
+    for (const line of [':scene Break',':clips auto off']) expect((await api('/api/command',a.token,{line,epoch})).status).toBe(403);
+    for (const line of [':clip',':scene Break']) await call(s.port,{path:'/api/command',method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({line})});
+    expect((await api('/api/command',a.token,{line:':clip',epoch})).status).toBe(200);
     expect((await api('/api/command',a.token,{line:':take 3',epoch})).status).toBe(200);
     await manage(b.id,'control');
     expect((await api('/api/command',a.token,{line:':pause',epoch})).status).toBe(403);
@@ -80,7 +84,7 @@ describe('observer control API (control.ts)', () => {
     expect((await api('/api/command',a.token,{line:':pause',epoch})).status).toBe(403);
     await manage(a.id,'remove');
     expect((await api('/api/session',a.token)).status).toBe(401);
-    expect(commands).toEqual([':take 3',':release']);
+    expect(commands).toEqual([':clip',':scene Break',':clip',':take 3',':release']);
     exit(); await vi.waitFor(() => expect(stop).toHaveBeenCalled());
     const ended = JSON.parse((await call(s.port,{path:'/api/remote'})).body);
     expect(ended.internetEnabled).toBe(false); expect(ended.participants).toEqual([]);

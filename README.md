@@ -65,6 +65,8 @@ npm run observer -- fetchtest
 npm run observer -- ahead
 ```
 
+With OBS's WebSocket server and replay buffer on, the control room can save a clip of each fight the camera showed and switch scenes ([how](docs/OBSERVER.md#obs-fight-clips-and-scenes)). This is tested with a real OBS on a made-up match, not yet during a live one.
+
 `observer-fetchtest.cmd` diagnoses broadcast download speed. The guided launcher supports download-ahead, camera framing and lookahead planning. See the [observer guide](docs/OBSERVER.md) and [recording/test kit](docs/OBSERVER_TEST_KIT.md) for options and verification limits. Camera features marked unverified still need testing on a live client; extraction does not change those guarantees.
 
 ## Development

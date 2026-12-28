@@ -6,6 +6,7 @@ import { readRecording, type ReadStats } from '../live/recording.js';
 import { analyzeLines, formatAnalysis, parseAnchor, parseProbeLog, type Anchor } from './analyze.js';
 import { formatCameraEstimate, RESTORE_CFG } from './framing.js';
 import { cfgDir, installKeybinds, keybindsReady, keybindsStatus, keyTable } from './keybinds.js';
+import { obsAddress } from './obs.js';
 import { runProbe } from './probe.js';
 import { DEFAULT_PROFILE, loadProfile } from './profiles.js';
 import { formatFetchTest, liveEventsSpeed, newestRecording, readRecordingInfo, runFetchTest, type LiveEventsSpeed, type RecordingInfo } from './fetchtest.js';
@@ -67,7 +68,7 @@ const HELP = `Smart Observer tools. See docs/OBSERVER_TEST_KIT.md (Phase 0) and 
           [--live-events <url>] [--api <url>] [--host 127.0.0.1] [--allow-remote]
           [--target entity|topbar|name] [--slot-offset <n>] [--lead <sec>] [--anticipation <sec>]
           [--playcast] [--watch broadcast|lobby] [--no-tv-debug] [--no-plan] [--profile <profile.json>] [--out <dir>] [--label <name>]
-          [--framing] [--overview] [--clean-feed] [--control <port>]
+          [--framing] [--overview] [--clean-feed] [--control <port>] [--obs <host:port>] [--no-auto-clips] [--clip-kills <n>]
       The standalone spectator: runs the director on live telemetry and moves the observer
       client's camera over netcon (spec_player <entity index of the hero's controller> by default;
       --target topbar sends citadel_spectate_topbar_player <slot>, --target name spec_player "<name>";
@@ -83,6 +84,10 @@ const HELP = `Smart Observer tools. See docs/OBSERVER_TEST_KIT.md (Phase 0) and 
       Keys inside: Enter when a kill appears on screen, :pause, :resume, :take, :help.
       --control <port>: the control API on 127.0.0.1 (state, events and the same commands, for screens and
       scripts; it prints a token to send as "Authorization: Bearer <token>"). docs/OBSERVER.md §7.
+
+      --obs <host:port>: connects OBS's WebSocket server (127.0.0.1:4455 is its default; password: env OBS_PASSWORD) and
+      saves its replay buffer after each fight on camera with 2 or more kills (--clip-kills), timed to the picture.
+      :clip saves one by hand; --no-auto-clips leaves it to that.
 
   keybinds [--write] [--force] [--deadlock-dir <folder>]
       The fallback when the game's console takes no commands: prints which numpad key cuts to which
@@ -227,7 +232,7 @@ async function spectate(args: string[]) {
     playcast: { type: 'boolean' }, watch: { type: 'string' }, 'no-tv-debug': { type: 'boolean' }, profile: { type: 'string' },
     out: { type: 'string' }, label: { type: 'string' }, entities: { type: 'string' }, 'max-reconnects': { type: 'string' }, plan: { type: 'boolean' },
     'no-plan': { type: 'boolean' }, framing: { type: 'boolean' }, overview: { type: 'boolean' }, 'clean-feed': { type: 'boolean' },
-    control: { type: 'string' },
+    control: { type: 'string' }, obs: { type: 'string' }, 'no-auto-clips': { type: 'boolean' }, 'clip-kills': { type: 'string' },
   } });
   const liveEventsUrl = values['live-events'] ?? env('LIVE_EVENTS_URL');
   if (!liveEventsUrl) throw new Error('No live-events URL. Pass --live-events http://localhost:3000 or set LIVE_EVENTS_URL (docker compose --profile live up -d live-events).');
@@ -248,6 +253,10 @@ async function spectate(args: string[]) {
   if (!Number.isInteger(offset)) throw new Error('--slot-offset must be a whole number');
   const control = values.control === undefined ? null : Number(values.control);
   if (control !== null && (!Number.isInteger(control) || control < 1024 || control > 65535)) throw new Error('--control must be a port, 1024-65535');
+  const obs = values.obs === undefined ? null : obsAddress(values.obs);
+  if (values.obs !== undefined && !obs) throw new Error('--obs must be an address like 127.0.0.1:4455');
+  const clipKills = num('clip-kills', values['clip-kills'], 2)!;
+  if (!Number.isInteger(clipKills) || clipKills < 1 || clipKills > 12) throw new Error('--clip-kills must be a whole number, 1-12');
   const anticipation = num('anticipation', values.anticipation, 1.5)!;
   if (anticipation < 0 || anticipation > 30) throw new Error('--anticipation must be 0-30 seconds');
   const { sent } = await runSpectate({
@@ -264,6 +273,7 @@ async function spectate(args: string[]) {
     framing: !!values.framing, overview: !!values.overview, cleanFeed: !!values['clean-feed'],
     restoreCfg: values['clean-feed'] && port !== null ? restoreCfgPath() : null,
     controlPort: control,
+    obs: obs ? { address: obs, password: env('OBS_PASSWORD') ?? null } : null, autoClips: !values['no-auto-clips'], clipKills,
     playcast: !!values.playcast, picture: watch, tvDebug: !values['no-tv-debug'], signal: stopSignal(),
     thisPc: pcAccounts(systemSteamReader()),
     gameLog: port === null ? null : gameLogPath(),
@@ -298,7 +308,7 @@ function report(args: string[]) {
   const saved = saveReport({
     dataDir, settingsPath, recordingsDir: resolve(dataDir, s.outDir), steamDir: steamRoot(steam),
     deadlockDir: s.deadlockDir ? resolve(dataDir, s.deadlockDir) : findDeadlock(steam),
-    version: values['app-version'] ?? 'run from source', secrets: key ? [key] : [],
+    version: values['app-version'] ?? 'run from source', secrets: [key, s.obsPassword, env('OBS_PASSWORD')].filter((x): x is string => !!x),
   }, values.out ? userPath(values.out) : base);
   console.log(values.app ? appLine({ t: 'report', ...saved }) : `Saved ${saved.path} (${saved.files} files). Share it privately: crash dumps can hold personal details.`);
 }

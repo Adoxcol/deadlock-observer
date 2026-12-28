@@ -29,6 +29,7 @@
     <symbol id="i-prompt" viewBox="0 0 24 24"><path d="m5 6 6 6-6 6M13 18h7"/></symbol>
     <symbol id="i-soul" viewBox="0 0 24 24"><path d="m12 3 6.5 9-6.5 9-6.5-9Z" fill="currentColor" fill-opacity=".25"/></symbol>
     <symbol id="i-flag" viewBox="0 0 24 24"><path d="M5 21V4M5 4.5h12l-2.5 4 2.5 4H5"/></symbol>
+    <symbol id="i-clip" viewBox="0 0 24 24"><path d="M3.5 9.5h17V20h-17ZM3.5 9.5 3 6l16.5-3 .7 3.4ZM8 5.2l2 3M13.5 4.2l2 3"/></symbol>
     <symbol id="crest-amber" viewBox="0 0 64 64">
       <path d="M32 3 58 17v30L32 61 6 47V17Z" fill="currentColor" fill-opacity=".12" stroke="currentColor" stroke-width="2"/>
       <path d="M32 9 52 20v24L32 55 12 44V20Z" fill="none" stroke="currentColor" stroke-opacity=".35" stroke-width="1"/>
@@ -103,6 +104,7 @@
         <button type="button" id="b-pause" class="tkt" data-cmd=":pause" data-key="p" title="Stop sending camera commands (:pause / :resume) · P"><svg class="i" aria-hidden="true"><use id="b-pause-icon" href="#i-pause"/></svg><span class="lbl">Pause</span><kbd>P</kbd></button>
         <button type="button" class="tkt" data-cmd=":overview" data-key="o" title="A free camera above the director's fight (:overview) · O"><svg class="i" aria-hidden="true"><use href="#i-map"/></svg><span class="lbl">Overview</span><kbd>O</kbd></button>
         <button type="button" class="tkt tkt-danger" data-cmd=":mark" data-key="k" title="A kill just appeared on the observer screen: measures the picture delay (:mark) · K"><svg class="i" aria-hidden="true"><use href="#i-skull"/></svg><span class="lbl">Kill on screen</span><kbd>K</kbd></button>
+        <button type="button" id="b-clip" class="tkt" data-cmd=":clip" data-key="c" title="Save the last seconds from OBS's replay buffer (:clip) · C" hidden><svg class="i" aria-hidden="true"><use href="#i-clip"/></svg><span class="lbl">Clip that</span><kbd>C</kbd></button>
       </div>
       <div class="tune">
         <span class="eyebrow">Cuts land</span>
@@ -181,6 +183,18 @@
         <button type="submit" class="btn btn-primary">Send</button>
       </form>
     </section>
+    <section id="clips-card" class="clips card ornate" aria-labelledby="clips-h" hidden>
+      <header class="sec-head">
+        <h2 id="clips-h"><svg class="i" aria-hidden="true"><use href="#i-clip"/></svg>Clips</h2>
+        <div class="clips-tools">
+          <button type="button" id="b-autoclips" class="chip-btn" data-cmd=":clips auto on" aria-pressed="false" title="Save each fight the camera shows, once it's over on screen (:clips auto on / off)" hidden>Clip fights</button>
+          <button type="button" id="obs-open" class="chip-btn" hidden>Connect OBS</button>
+        </div>
+      </header>
+      <p id="clips-note" class="clips-note" role="status"></p>
+      <div id="scenes-row" class="scenes" role="group" aria-label="OBS scenes" hidden><span class="eyebrow">Scene</span><div id="scenes" class="scene-list"></div></div>
+      <ol id="clips" class="clip-list"></ol>
+    </section>
   </main>
 
   <dialog id="token-dialog" class="card ornate">
@@ -199,6 +213,23 @@
       <input id="token-input" class="input" spellcheck="false" autocomplete="off">
       <p id="token-error" role="alert"></p>
       <button id="token-submit" type="submit" class="btn btn-primary">Connect</button>
+    </form>
+  </dialog>
+  <dialog id="obs-dialog" class="card ornate">
+    <form method="dialog" id="obs-form" autocomplete="off">
+      <h2>Connect OBS</h2>
+      <p>In OBS, open <b>Tools &gt; WebSocket Server Settings</b> and turn the server on. <b>Show Connect Info</b> has the password.</p>
+      <p>Clips also need <b>Settings &gt; Output &gt; Replay Buffer</b> turned on. 45 seconds or more suits most fights.</p>
+      <label for="obs-address" class="label">Address</label>
+      <input id="obs-address" class="input" spellcheck="false" autocomplete="off" maxlength="200" value="127.0.0.1:4455">
+      <label for="obs-password" class="label">Password</label>
+      <input id="obs-password" class="input" type="password" autocomplete="off" maxlength="500">
+      <p id="obs-error" class="obs-error" role="alert"></p>
+      <div class="obs-buttons">
+        <button type="submit" class="btn btn-primary">Connect</button>
+        <button type="button" id="obs-off" class="btn btn-danger" hidden>Disconnect</button>
+        <button type="button" id="obs-close" class="btn btn-ghost">Cancel</button>
+      </div>
     </form>
   </dialog>
   <dialog id="phone-dialog" class="card ornate">
