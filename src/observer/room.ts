@@ -9,6 +9,8 @@ export type RoomSession = Pick<ControlHandlers, 'state' | 'command'> & Required<
   /** The score at the moment the picture has reached; null when that isn't known. */
   score?: Score;
 };
+/** What a match leaves behind until the next one starts: OBS and its clips, for replays between matches. */
+export interface RoomKept { state(): object; command(line: string): string[]; close(): Promise<void> }
 export type Score = (now: number) => MatchScore | null;
 
 export interface RoomOptions {
@@ -43,6 +45,7 @@ export class Room {
   readonly art: GameArt;
   private server: ControlServer;
   private session: RoomSession | null = null;
+  private kept: RoomKept | null = null;
   private isOpen = false;
   private show: Show; private showIs: string;
   private stage: Stage;
@@ -66,13 +69,13 @@ export class Room {
       // Fetched from deadlock-api only when a screen shows a hero.
       portraits: portraitSource(o.apiUrl, undefined, undefined, o.renders ?? null), icons: this.art.icon, map: this.art.map,
       handlers: {
-        state: () => ({ ...(this.session ? this.session.state() as object : { at: Date.now(), gate: null, idle: true }), stage: this.stageNow() }),
+        state: () => ({ ...(this.session ? this.session.state() as object : { at: Date.now(), gate: null, idle: true, ...this.kept?.state() }), stage: this.stageNow() }),
         // Under a full-screen scene nothing of the match is sent at all.
         overlay: () => ({ ...(this.session && this.stage.scene === 'live' ? this.session.overlay() as object : NOTHING), show: this.version(), stage: this.stageNow() }),
         overlayShow: () => ({ ...this.show, lineup: this.stage.scene === 'matchup' ? this.lineup() : null }),
         command: (line) => {
-          if (!this.session) return ['No match is being observed right now.'];
-          // A replay would take the full-screen scene off the stream.
+          if (!this.session) return this.kept?.command(line) ?? ['No match is being observed right now.'];
+          // A replay would take the full-screen scene off the stream. A reel is made for that: a break, or after a game.
           if (this.stage.scene !== 'live' && /^:replay\s+(last|#?\d+)(\s+slow)?\s*$/.test(line)) return [`${SCENE_NAMES[this.stage.scene]} is on stream. Put Live match on before a replay.`];
           return this.session.command(line);
         },
@@ -100,9 +103,11 @@ export class Room {
     }
   }
 
-  async close() { this.session = null; this.score = null; if (this.timer) clearInterval(this.timer); this.timer = null; this.isOpen = false; await this.server.stop(); }
+  async close() { const { kept } = this; this.kept = null; await kept?.close(); this.session = null; this.score = null; if (this.timer) clearInterval(this.timer); this.timer = null; this.isOpen = false; await this.server.stop(); }
 
   attach(session: RoomSession) {
+    // A reel still on stream ends here: the next match brings its own OBS connection and clips.
+    void this.kept?.close().catch(() => {}); this.kept = null;
     this.session = session; this.score = session.score ?? null; this.match++;
     // Also with no page open: a match that ended is still there to confirm.
     this.timer ??= setInterval(() => this.look(), LOOK_MS).unref();
@@ -110,10 +115,10 @@ export class Room {
   /**
    * The match is over. Remote guests go with it, as they always have: one approved for this match may play in the next,
    * and the state runs ahead of the picture. `after` goes on with the score while the picture plays to the end;
-   * 'forget' (this PC plays in the match) drops what was seen of it.
+   * 'forget' (this PC plays in the match) drops what was seen of it. `kept` stays until the next match.
    */
-  async detach(after: Score | 'forget' | null = null) {
-    this.session = null;
+  async detach(after: Score | 'forget' | null = null, kept: RoomKept | null = null) {
+    this.session = null; this.kept = kept;
     if (after === 'forget') { this.score = null; if (this.seen?.from === this.match) this.seen = null; }
     else this.score = after;
     await this.server.endMatch();

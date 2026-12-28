@@ -110,7 +110,7 @@ describe('observer control API (control.ts)', () => {
     expect(JSON.parse((await api('/api/poll', a.token)).body).session.replays).toBe(true);
     for (const line of [':replay last', ':replay back']) expect(await run(a.token, line)).toBe(200);
     // Only the newest clip, only with the camera; making the scene and older clips stay with the host.
-    for (const line of [':replay setup', ':replay 1', ':replay last slow', ':replay']) expect(await run(a.token, line)).toBe(403);
+    for (const line of [':replay setup', ':replay 1', ':replay last slow', ':replay', ':reel play', ':reel all']) expect(await run(a.token, line)).toBe(403);
     expect(await run(b.token, ':replay last')).toBe(403);
     await host('/api/remote/replays', { on: false }); expect(await run(a.token, ':replay back')).toBe(403);
     expect(commands).toEqual([':replay last', ':replay back']);

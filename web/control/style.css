@@ -508,13 +508,27 @@ body.idle .facts { visibility: hidden; }
 .scenes { display: flex; align-items: baseline; gap: 10px; margin-bottom: 8px; }
 .scene-list { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
 .scene-list .chip-btn { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.clip-list { list-style: none; margin: 0; padding: 0; overflow: auto; min-height: 0; }
+/* Scrolls as one, so the reel never squeezes the clips out; the title and Back to live stay. */
+.clips-body { min-height: 0; overflow: auto; }
+.clip-list { list-style: none; margin: 0; padding: 0; }
 .clip { display: grid; grid-template-columns: 46px minmax(0, 1fr) auto; gap: 10px; align-items: start; padding: 8px 2px; border-top: 1px solid var(--line-soft); }
 .clip-plays { grid-column: 2 / -1; display: flex; gap: 6px; }
 .clip-plays[hidden] { display: none; }
+.reel { margin: 0 0 8px; padding: 8px 10px; border: 1px solid var(--line-soft); }
+.reel-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; }
+.reel-head .clips-note { margin: 0; }
+.reel-list { list-style: none; margin: 0; padding: 0; }
+.reel-list:not(:empty) { margin-top: 6px; }
+.reel-list li { display: flex; align-items: center; gap: 6px; padding: 3px 0; border-top: 1px solid var(--line-soft); }
+.reel-list li[data-on="true"] .reel-title { color: var(--brass-hi); }
+.reel-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.reel-list .chip-btn { padding: 0 8px; }
+/* Between matches only the last match's clips and the log are left in the room. */
+body.idle #room > :not(#clips-card, .log) { display: none; }
+body.idle #room { display: grid; grid-template: "clips" auto "log" auto / minmax(0, 1fr); height: auto; max-width: 760px; margin-inline: auto; }
 .replay-row { display: flex; align-items: center; gap: 10px; margin: 0 0 8px; padding: 8px 10px; border: 1px solid rgb(207 74 60 / .6); }
 .replay-row .btn { margin-left: auto; flex: none; }
-.replay-what { min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
+.replay-what { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
 .clip-when { font: 700 12px/1.5 var(--mono); font-variant-numeric: tabular-nums; color: var(--muted); }
 .clip-main { display: grid; gap: 4px; min-width: 0; }
 .clip-title { font-weight: 600; overflow-wrap: anywhere; }
@@ -660,7 +674,7 @@ dialog .btn { align-self: flex-start; margin-top: 6px; }
 @media (min-width: 1280px) and (min-height: 760px) {
   body { height: 100vh; }
   .lines { height: auto; max-height: none; min-height: 56px; }
-  main { grid-template-rows: auto minmax(0, 1fr) minmax(180px, 23vh); }
+  main { grid-template-rows: auto minmax(0, 1fr) minmax(210px, 25vh); }
 }
 
 /* ---------- Narrower: teams side by side under the fights ---------- */
@@ -668,7 +682,7 @@ dialog .btn { align-self: flex-start; margin-top: 6px; }
 @media (max-width: 1279px) {
   main { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "program program" "center center" "amber sapphire" "clips clips" "log log"; grid-template-rows: none; }
   .fights { grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); }
-  .clip-list { max-height: 50vh; }
+  .clips-body { max-height: 60vh; }
   .facts { order: 3; flex-basis: 100%; overflow-x: auto; padding-bottom: 2px; }
   .status { margin-left: auto; }
 }
