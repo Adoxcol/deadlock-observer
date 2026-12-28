@@ -35,6 +35,14 @@ export interface ReportEntry { name: string; data: Buffer; date: Date }
 const two = (n: number) => String(n).padStart(2, '0');
 export const stamp = (d: Date) => `${d.getFullYear()}${two(d.getMonth() + 1)}${two(d.getDate())}-${two(d.getHours())}${two(d.getMinutes())}${two(d.getSeconds())}`;
 
+/** `text` with each full file path cut to its last name: folders can name the Windows user. Web addresses stay. */
+export function hidePaths(text: string): string {
+  return text
+    .replace(/([\\/]Users[\\/]+|(?<![\w.:/\\])\/home\/)[^\\/\r\n"<>|:*?]+/gi, '$1(user)')
+    .replace(/(?:(?<![a-z])[a-z]:[\\/]+|\\\\(?=[^\\]))(?:[^\\/\r\n"<>|:*?]+[\\/]+)*/gi, '')
+    .replace(/(?<![\w.:/\\])\/(?:Users|home)\/(?:[^\\/\r\n"<>|:*?]+\/)*/g, '');
+}
+
 /** `text` without keys, control links, invite links and codes, Windows user names, Steam IDs and network addresses. */
 export function clean(text: string, secrets: readonly string[] = []): string {
   let t = text;

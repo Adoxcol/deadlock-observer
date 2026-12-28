@@ -10,6 +10,7 @@ import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Portrait, PortraitSize, PortraitSource } from './portraits.js';
+import { hidePaths } from './report.js';
 import { RemoteSessions, type RemoteGuest, type RemoteTransport } from './remoteSessions.js';
 import { startRemoteTunnel, TUNNEL_HOST, type RemoteTunnel, type TunnelFactory } from './tunnel.js';
 
@@ -137,6 +138,8 @@ export class ControlServer {
   private readonly overlayKey: string;
   private server: Server | null = null;
   private streams = new Set<ServerResponse>();
+  /** Answers to remote screens: guests get file names, never this PC's folders. */
+  private remoteAnswers = new WeakSet<ServerResponse>();
   private timer: ReturnType<typeof setInterval> | null = null;
   private boundPort = 0;
   private remote: Server | null = null;
@@ -300,6 +303,7 @@ export class ControlServer {
   }
 
   private handle(req: IncomingMessage, res: ServerResponse, remote?: RemoteTransport) {
+    if (remote) this.remoteAnswers.add(res);
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     const local = remote === 'internet' ? [TUNNEL_HOST] : remote ? this.remoteHosts : [`${CONTROL_HOST}:${this.boundPort}`, `localhost:${this.boundPort}`];
@@ -492,6 +496,6 @@ export class ControlServer {
   private json(res: ServerResponse, status: number, body: unknown) {
     if (res.headersSent) return;
     res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
-    res.end(JSON.stringify(body));
+    res.end(JSON.stringify(body, this.remoteAnswers.has(res) ? (_key, v: unknown) => typeof v === 'string' ? hidePaths(v) : v : undefined));
   }
 }

@@ -119,6 +119,22 @@ describe('observer control API (control.ts)', () => {
     expect((await host('/api/internet', {})).body.replays).toBe(false);
   });
 
+  it("gives guests file names without this PC's folders, and the host the full paths", async () => {
+    let port = 0; const file = 'C:\\Users\\Pat Doe\\rec\\match.gz';
+    const s = new ControlServer({ port: 0, token: TOKEN, tunnelFactory: async (p) => { port = p; return { url: 'https://test.trycloudflare.com', stop: async () => {} }; },
+      handlers: { state: () => ({ note: `can't open ${file}` }), command: (line) => { if (line === ':help') throw new Error(`no ${file}`); return [`Telemetry: ${file}`]; } } });
+    servers.push(s); await s.start(); s.log(`Recording to ${file}`);
+    const host = async (path: string, data: unknown) => JSON.parse((await call(s.port, { path, method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(data) })).body);
+    const info = await host('/api/internet', {});
+    const api = async (path: string, auth: string, data?: unknown) => (await call(port, { path, auth, headers: { host: 'observer-remote.local', origin: info.internetUrl, 'content-type': 'application/json' }, method: data ? 'POST' : 'GET', body: data ? JSON.stringify(data) : undefined })).body;
+    const g = JSON.parse(await api('/api/pair', info.code, { name: 'Alice' })); await host('/api/participants', { id: g.id, action: 'approve' });
+    const got = [await api('/api/poll', g.token), await api('/api/state', g.token), await api('/api/command', g.token, { line: ':status' }), await api('/api/command', g.token, { line: ':help' })];
+    for (const body of got) { expect(body).toContain('match.gz'); expect(body).not.toMatch(/Users|Pat|rec\\|C:/); }
+    expect(JSON.parse(got[0]!).logs[0].line).toBe('Recording to match.gz');
+    expect((await host('/api/command', { line: ':status' })).replies).toEqual([`Telemetry: ${file}`]);
+    expect(JSON.parse((await call(s.port, { path: '/api/state' })).body).note).toContain(file);
+  });
+
   it('cleans up when the tunnel exits before creation resolves', async () => {
     const stop = vi.fn(async () => {});
     const s = new ControlServer({port:0,token:TOKEN,handlers:{state:()=>null,command:()=>[]},
