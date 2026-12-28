@@ -1,5 +1,5 @@
 import { teamBalance, type Decision, type Why } from './director.js';
-import type { KillEvent, WorldFrame } from './frames.js';
+import { inPit, type KillEvent, type WorldFrame } from './frames.js';
 import { shapeOf, type FightShape } from './framing.js';
 import { computeMetrics, emptyMoments, FightLog, objectiveHeroes, type KillCheck, type ReplayMetrics, type Segment } from './metrics.js';
 import type { DirectorConfig, PlanConfig } from './profiles.js';
@@ -32,7 +32,7 @@ export interface PlanSlot {
   suspended: boolean;
   /**
    * What showing each hero is worth (score per second, before the team balance): its side of a fight (members other
-   * than the side's focus at `memberShare`), or its ambient score. Only heroes alive with a position.
+   * than the side's focus at `memberShare`), or its ambient score, plus `pitBonus` at a Mid-Boss being taken. Only heroes alive with a position.
    */
   values: Record<number, number>;
   teams: Record<number, number>;
@@ -45,6 +45,15 @@ export interface PlanSlot {
   objectiveNear: number[] | null;
   /** Heroes whose ultimate cast was seen from this slot to the next. Metrics only. */
   ultCasts: number[];
+}
+
+/** How much the Mid-Boss pit matters now, 0 to 1: the boss under attack, or just dead with its Rejuvenator to take. */
+function pitHeat(frame: WorldFrame, cfg: DirectorConfig): number {
+  const killed = frame.schedule.midBossKills.at(-1);
+  if (killed !== undefined && frame.time - killed <= cfg.plan.pitAfterSec) return 1;
+  const boss = frame.objectives.find((o) => o.type === 'mid_boss' && o.alive);
+  if (!boss || boss.damage <= 0) return 0;
+  return boss.maxHealth ? Math.min(1, boss.damage / boss.maxHealth / cfg.score.objectiveDamageScale) : 0.5;
 }
 
 /** A slot from a director decision and the frame it was made on. Kills and ultimate casts are added as they arrive. */
@@ -64,6 +73,8 @@ export function slotFrom(frame: WorldFrame, d: Decision, cfg: DirectorConfig): P
       values[m] = Math.max(values[m] ?? 0, s * (e.sideFocus[team!]?.controller === m ? 1 : cfg.plan.memberShare));
     }
     for (const c of d.candidates) if (c.engagementId === null) values[c.target] = c.score;
+    const bonus = cfg.plan.pitBonus * pitHeat(frame, cfg);
+    if (bonus > 0) for (const h of frame.heroes) if (values[h.controller] !== undefined && inPit(h.position, frame.schedule.midBossPit)) values[h.controller]! += bonus;
   }
   return {
     t: frame.time, tick: frame.tick, paused: frame.paused, suspended, values, teams, dead,

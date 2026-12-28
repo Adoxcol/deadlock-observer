@@ -119,6 +119,17 @@ describe('observer framing: views and commands (P3)', () => {
     expect(fightCore(fight(), 700)).toMatchObject({ members: [1, 2, 3, 4, 5, 6], centre: [0, 0, 100], spread: 1000 });
   });
 
+  it('opens no overview over a fight in the Mid-Boss pit, and ends one whose heroes went down there', () => {
+    const at = (team: number, x: number, y: number) => ({ team, position: [x, y, 0] as [number, number, number] });
+    const f = fight({ heroes: { 1: at(2, -100, -100), 2: at(2, 0, -100), 3: at(2, 100, -100), 4: at(3, -100, 100), 5: at(3, 0, 100), 6: at(3, 100, 100) } });
+    const plan = planOverview(f, CAM, null);
+    expect(plan).toMatchObject({ framed: 6 });
+    expect(planOverview({ ...f, inPit: [1, 2, 3, 4] }, CAM, null)).toEqual({ skip: expect.stringMatching(/Mid-Boss pit/) });
+    if (!('pose' in plan)) throw new Error('no overview');
+    expect(overviewEnds(f, plan.pose, CAM)).toBe(null);
+    expect(overviewEnds({ ...f, inPit: [1, 2, 3, 4, 5] }, plan.pose, CAM)).toMatch(/only 1/);
+  });
+
   it('decides which heroes are in the picture from the camera pose and its field of view', () => {
     // Looking along +x from 1000 units back, steeply down at the origin.
     const v = { x: -500, y: 0, z: 866, pitch: 60, yaw: 0 };

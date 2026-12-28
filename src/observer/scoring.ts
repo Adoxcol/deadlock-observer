@@ -1,5 +1,5 @@
 import { active, dist, timeToContact, underFire, type EngageConfig, type TrackedEngagement } from './engagements.js';
-import { PLAYING_TEAMS, type HeroFrame, type ObjectiveFrame, type WorldFrame } from './frames.js';
+import { inPit, PLAYING_TEAMS, type HeroFrame, type ObjectiveFrame, type WorldFrame } from './frames.js';
 
 /**
  * Explainable engagement scoring. Every term is in [0, 1] before weighting and is kept for the explanation:
@@ -94,6 +94,8 @@ export interface ScoredEngagement extends TrackedEngagement {
   objective: string | null;
   /** What raised the stakes term, if anything. */
   stakesWhy: StakesWhy | null;
+  /** Members in the Mid-Boss pit, where a camera above the fight sees only the floor over it. */
+  inPit?: number[];
   gank: boolean;
 }
 
@@ -219,6 +221,7 @@ export function scoreEngagement(
     ...e, terms, weighted, base, total: base + weighted.momentum, phase,
     focus: pickFocus(threats, e.centroid), sideFocus,
     shot: shotFor(e, cfg), objective: obj?.key ?? null, stakesWhy: stakes.why, gank,
+    inPit: members.filter((h) => inPit(h.position, frame.schedule.midBossPit)).map((h) => h.controller),
   };
 }
 

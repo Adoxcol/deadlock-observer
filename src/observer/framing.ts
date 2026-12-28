@@ -46,11 +46,13 @@ export interface FightShape {
   imminent?: boolean;
   /** Each member's team and position, when known (the overview frames the fight's core from them). */
   heroes?: Record<number, { team: number; position: Vec3 }>;
+  /** Members in the Mid-Boss pit: a floor hides them from a camera above. */
+  inPit?: number[];
 }
 
-export const shapeOf = (e: Pick<ScoredEngagement, 'id' | 'members' | 'centroid' | 'spread' | 'teamCentroids' | 'objective' | 'imminent' | 'heroes'>): FightShape => ({
+export const shapeOf = (e: Pick<ScoredEngagement, 'id' | 'members' | 'centroid' | 'spread' | 'teamCentroids' | 'objective' | 'imminent' | 'heroes' | 'inPit'>): FightShape => ({
   id: e.id, members: e.members, centroid: e.centroid, spread: e.spread, teamCentroids: e.teamCentroids, objective: e.objective !== null,
-  imminent: e.imminent, heroes: e.heroes,
+  imminent: e.imminent, heroes: e.heroes, inPit: e.inPit,
 });
 
 /** The fight a director decision shows, or null for a quiet shot. */
@@ -249,10 +251,10 @@ export function inFrame(v: Pick<OverviewPose, 'x' | 'y' | 'z' | 'pitch' | 'yaw'>
   return Math.abs(dot(d, right) / depth) <= tx * FRAME_MARGIN && Math.abs(dot(d, up) / depth) <= ty * FRAME_MARGIN;
 }
 
-/** How many of the fight's heroes are in the free camera's picture; null when their positions aren't known. */
+/** How many of the fight's heroes are in the free camera's picture (none in the Mid-Boss pit: the floor above hides them); null when their positions aren't known. */
 export function heroesInFrame(f: FightShape, v: OverviewPose, cfg: CameraConfig): number | null {
   if (!f.heroes) return null;
-  return f.members.filter((c) => { const h = f.heroes![c]; return !!h && inFrame(v, h.position, cfg.overview.fov); }).length;
+  return f.members.filter((c) => { const h = f.heroes![c]; return !!h && !f.inPit?.includes(c) && inFrame(v, h.position, cfg.overview.fov); }).length;
 }
 
 /**
@@ -289,6 +291,8 @@ export function overviewHold(v: OverviewPose, ahead: FightAhead[], cfg: CameraCo
 export function planOverview(f: FightShape, cfg: CameraConfig, ground: GroundMap | null, ahead: FightAhead[] | null = null): OverviewPlan {
   const o = cfg.overview;
   const pose = overviewPose(f, cfg, ground);
+  // The ground map can't tell: it knows the lowest floor heroes walked, not that another lies over it.
+  if (pose.core.some((c) => f.inPit?.includes(c))) return { skip: 'the fight is in the Mid-Boss pit, under a floor' };
   if (pose.open !== null && pose.open < o.minOpenShare) {
     return { skip: `no clear spot for the camera: ${Math.round(pose.open * 100)}% of the best sight line runs over ground heroes have walked` };
   }

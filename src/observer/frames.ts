@@ -57,6 +57,14 @@ export interface Schedule {
   cues: Record<string, number>;
 }
 
+/**
+ * How far from the Mid-Boss (level, then up or down) counts as in its pit. The pit lies under other floors: on a December
+ * 2026 recording the boss stands at height -823, heroes in the pit at -640 to -900, and heroes right above it at -96 and up.
+ */
+const PIT_RADIUS = 1500; const PIT_HEIGHT = 450;
+export const inPit = (p: readonly number[] | null, pit: readonly number[] | null): boolean => !!p && !!pit
+  && Math.hypot(p[0]! - pit[0]!, p[1]! - pit[1]!) <= PIT_RADIUS && Math.abs(p[2]! - pit[2]!) <= PIT_HEIGHT;
+
 export interface KillEvent {
   time: number; tick: number;
   /** Controller indices, null when the entity isn't a known hero. */
