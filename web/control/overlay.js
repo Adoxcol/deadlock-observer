@@ -1,6 +1,8 @@
 // The stream overlay: a browser source in OBS on the observer PC. It draws what /api/overlay says, which holds only what
 // the picture has already reached. It goes on stream, so it never shows an error: without a fresh answer it shows nothing.
 
+import { sceneStage } from './scenes.js';
+
 const POLL_MS = 250;
 /** Without an answer for this long, everything goes: an old score is worse than none. */
 const STALE_MS = 2000;
@@ -204,6 +206,22 @@ function drawCard(c) {
   drawAbilities(c); drawItems(c.items);
 }
 
+/**
+ * The full-screen scene the staff put on. It stays when the observer stops answering, with its countdown running here:
+ * it holds nothing that gets old, and the game behind it mustn't show because the app restarted.
+ */
+const FADE_MS = 400;
+const drawScene = sceneStage($('scene'));
+let stage = { scene: 'live', endsAt: null }; let offAt = 0;
+function showScene() {
+  const on = stage.scene !== 'live';
+  const left = stage.endsAt === null ? null : Math.max(0, (stage.endsAt - Date.now()) / 1000);
+  if (on) { offAt = 0; drawScene(stage.scene, setup, left, setupIs); } else if (!offAt) offAt = Date.now();
+  $('scene').classList.toggle('on', on);
+  // Emptied once it has faded.
+  if (!on && Date.now() - offAt > FADE_MS) drawScene('live');
+}
+
 let freshAt = 0;
 async function get(path) {
   const res = await fetch(path, { headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(1500) });
@@ -215,12 +233,14 @@ async function poll() {
     const view = await get('/api/overlay');
     // Before anything is drawn: the bar must not start with the wrong names.
     if (view.show !== setupIs) { setup = await get('/api/overlay/show'); setupIs = view.show; }
+    stage = { scene: view.stage.scene, endsAt: view.stage.left === null ? null : Date.now() + view.stage.left * 1000 };
     drawBar(view.bar); drawCard(view.card); drawPopups(view.popups ?? []); drawFeed(view.feed ?? []);
     freshAt = Date.now();
   } catch {
-    // The spectator is off between matches, and comes back on the same address.
+    // The observer is off, and comes back on the same address.
     if (Date.now() - freshAt > STALE_MS) { drawBar(null); drawCard(null); drawPopups([]); drawFeed([]); }
   }
+  showScene();
   setTimeout(poll, POLL_MS);
 }
 if (key) poll();

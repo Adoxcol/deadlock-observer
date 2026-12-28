@@ -8,7 +8,8 @@ import { noStats, WorldModel, type HeroFrame } from '../src/observer/frames.js';
 import { OverlayHistory, overlayHidden, overlayMoment, overlayView, type OverlayCatalog, type OverlayInput, type OverlaySwitches } from '../src/observer/overlay.js';
 import { DEFAULT_PROFILE } from '../src/observer/profiles.js';
 import { runSpectate } from '../src/observer/spectate.js';
-import { emptyShow, loadShow, MAX_LOGO, parseShow, saveShow, showVersion, type Show } from '../src/observer/show.js';
+import { Room } from '../src/observer/room.js';
+import { emptyShow, liveStage, loadShow, loadStage, MAX_LOGO, parseShow, parseStage, saveShow, saveStage, showVersion, stageLeft, type Show, type Stage } from '../src/observer/show.js';
 import { syntheticRecording } from './fixtures/observerSynthetic.js';
 
 // SYNTHETIC TEST DATA only: made-up heroes, and the synthetic match (fixtures) for a whole run.
@@ -160,8 +161,9 @@ const typed = (o: object = {}) => ({ bestOf: 3, amber: { name: '  Night   Shift 
 
 describe('match setup (show.ts)', () => {
   it('tidies what was typed, and drops the score without a series', () => {
-    expect(parseShow(typed())).toEqual({ bestOf: 3, amber: { name: 'Night Shift', logo: LOGO, wins: 1 }, sapphire: { name: null, logo: null, wins: 2 } });
+    expect(parseShow(typed())).toEqual({ event: null, round: null, bestOf: 3, amber: { name: 'Night Shift', logo: LOGO, wins: 1 }, sapphire: { name: null, logo: null, wins: 2 } });
     expect(parseShow(typed({ bestOf: null }))).toMatchObject({ bestOf: null, amber: { wins: 0 }, sapphire: { wins: 0 } });
+    expect(parseShow(typed({ event: ' Night  Cup ', round: ' ' }))).toMatchObject({ event: 'Night Cup', round: null });
     expect(showVersion(parseShow(typed()))).toBe(showVersion(parseShow(typed())));
     expect(showVersion(parseShow(typed()))).not.toBe(showVersion(emptyShow()));
   });
@@ -170,6 +172,8 @@ describe('match setup (show.ts)', () => {
     const amber = (o: object) => () => parseShow(typed({ amber: { name: 'A', logo: null, wins: 0, ...o } }));
     expect(() => parseShow(null)).toThrow(/Amber side: missing/);
     expect(() => parseShow(typed({ bestOf: 4 }))).toThrow(/Best of/);
+    expect(() => parseShow(typed({ event: 'x'.repeat(61) }))).toThrow('Event: at most 60 characters.');
+    expect(() => parseShow(typed({ round: 5 }))).toThrow(/Round/);
     expect(amber({ name: 'x'.repeat(41) })).toThrow(/at most 40/);
     expect(amber({ wins: 3 })).toThrow(/Amber side: games won must be 0 to 2/);
     expect(amber({ wins: 0.5 })).toThrow(/games won/);
@@ -256,7 +260,116 @@ describe('the overlay\'s link (control.ts)', () => {
       const r = request({ host: '127.0.0.1', port, path, headers: { host: 'observer-remote.local', authorization: `Bearer ${auth}` } }, (res) => { res.resume(); resolve(res.statusCode); });
       r.on('error', reject); r.end();
     });
-    for (const path of ['/overlay', '/overlay.js', '/api/overlay', '/api/overlay/link', '/api/overlay/show', '/api/show', '/icon/50']) for (const auth of [KEY, TOKEN]) expect(await status(path, auth)).toBe(403);
+    for (const path of ['/overlay', '/overlay.js', '/api/overlay', '/api/overlay/link', '/api/overlay/show', '/api/show', '/api/scene', '/icon/50']) for (const auth of [KEY, TOKEN]) expect(await status(path, auth)).toBe(403);
+  });
+});
+
+describe('scenes (show.ts)', () => {
+  it('counts down to a moment, and never below nothing', () => {
+    const s = parseStage({ scene: 'break', seconds: 300 }, 1000);
+    expect(s).toEqual({ scene: 'break', endsAt: 301_000, at: 1000 });
+    expect([stageLeft(s, 1000), stageLeft(s, 61_000), stageLeft(s, 900_000)]).toEqual([300, 240, 0]);
+    expect(parseStage({ scene: 'soon' }, 5)).toEqual({ scene: 'soon', endsAt: null, at: 5 });
+    expect(parseStage({ scene: 'live', seconds: 60 }, 5).endsAt).toBeNull();
+    for (const bad of [{}, { scene: 'nope' }, { scene: 'break', seconds: 0 }, { scene: 'break', seconds: 14_401 }, { scene: 'break', seconds: '5' }]) expect(() => parseStage(bad)).toThrow();
+  });
+
+  it('goes on after a restart, but not on another day or from a broken file', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'observer-scene-')); const path = join(dir, 'observer-scene.json');
+    try {
+      expect(loadStage(path)).toEqual(liveStage());
+      const s = parseStage({ scene: 'break', seconds: 300 }, 1000); saveStage(path, s);
+      expect(loadStage(path, 61_000)).toEqual(s);
+      expect(loadStage(path, 24 * 3600_000)).toEqual(liveStage());
+      for (const text of ['{ nope', 'null', '{"scene":"x","endsAt":null,"at":1000}']) { writeFileSync(path, text); expect(loadStage(path, 2000)).toEqual(liveStage()); }
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+});
+
+describe('the room between matches (room.ts)', () => {
+  const TOKEN = 'test-token-0123456789abcdef'; const KEY = 'overlay-key-0123456789abcdef';
+  const rooms: Room[] = [];
+  afterEach(async () => { for (const r of rooms.splice(0)) await r.close(); });
+  const open = async (o: Partial<ConstructorParameters<typeof Room>[0]> = {}) => {
+    let url = ''; const printed: string[] = [];
+    const room = new Room({ port: 0, token: TOKEN, overlayKey: KEY, apiUrl: 'https://api.test', print: (l) => printed.push(l), onOpen: (u) => { url = u; }, ...o });
+    rooms.push(room);
+    expect(await room.open()).toBe(true);
+    const call = async (path: string, body?: unknown, auth = TOKEN) => {
+      const r = await fetch(url + path, { method: body ? 'POST' : 'GET', headers: { authorization: `Bearer ${auth}`, 'content-type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) });
+      return { status: r.status, body: await r.json() as any };
+    };
+    return { room, call, printed, url: () => url };
+  };
+  const session = (o: object = {}) => ({ state: () => ({ at: 1, gate: null, cuts: 3 }), command: (l: string) => [`did ${l}`], obs: () => {}, overlay: () => ({ bar: { time: 5 }, card: null, popups: [], feed: [] }), ...o });
+
+  it('works before, during and after a match on one address', async () => {
+    const { room, call, url } = await open(); const first = url();
+    const idle = { idle: true, gate: null, stage: { scene: 'live', left: null } };
+    expect((await call('/api/state')).body).toMatchObject(idle);
+    expect((await call('/api/overlay', undefined, KEY)).body).toMatchObject({ bar: null, card: null, popups: [], feed: [], stage: { scene: 'live' } });
+    expect((await call('/api/command', { line: ':take 1' })).body.replies).toEqual(['No match is being observed right now.']);
+    expect((await call('/api/obs', { address: null })).status).toBe(400);
+    expect((await call('/api/show', typed())).status).toBe(200);
+    room.attach(session());
+    expect((await call('/api/state')).body).toMatchObject({ cuts: 3, stage: { scene: 'live' } });
+    expect((await call('/api/state')).body.idle).toBeUndefined();
+    expect((await call('/api/overlay', undefined, KEY)).body.bar).toEqual({ time: 5 });
+    expect((await call('/api/command', { line: ':take 1' })).body.replies).toEqual(['did :take 1']);
+    await room.detach();
+    expect((await call('/api/state')).body).toMatchObject(idle);
+    expect((await call('/api/overlay', undefined, KEY)).body.bar).toBeNull();
+    expect((await call('/api/show')).body.amber.name).toBe('Night Shift');
+    expect(url()).toBe(first);
+  });
+
+  it('puts a scene on stream only when told, over the match, and keeps it across matches', async () => {
+    const stages: Stage[] = []; const shows: Show[] = [];
+    const { room, call } = await open({ onStage: (s) => stages.push(s), onShow: (s) => shows.push(s) });
+    expect((await call('/api/scene', { scene: 'break' }, KEY)).status).toBe(401);
+    expect((await call('/api/scene')).status).toBe(405);
+    await call('/api/show', typed());
+    const before = (await call('/api/overlay', undefined, KEY)).body.show;
+    const put = await call('/api/scene', { scene: 'break', seconds: 300, event: 'Night Cup', round: 'Final' });
+    expect(put.body.scene).toBe('break'); expect(put.body.left).toBeGreaterThan(295);
+    // The event joins the setup and leaves the teams alone; the setup's form leaves the event alone.
+    expect(shows.at(-1)).toEqual({ ...parseShow(typed()), event: 'Night Cup', round: 'Final' });
+    await call('/api/show', typed({ bestOf: 5 }));
+    expect((await call('/api/overlay/show', undefined, KEY)).body).toMatchObject({ event: 'Night Cup', round: 'Final', bestOf: 5 });
+    room.attach(session());
+    const view = (await call('/api/overlay', undefined, KEY)).body;
+    expect(view).toMatchObject({ bar: null, stage: { scene: 'break' } }); expect(view.show).not.toBe(before);
+    await room.detach();
+    expect((await call('/api/state')).body.stage.scene).toBe('break');
+    // Nothing changes when any part of it is wrong.
+    for (const bad of [{ scene: 'nope' }, { scene: 'soon', seconds: -1 }, { scene: 'soon', event: 'x'.repeat(61) }]) expect((await call('/api/scene', bad)).status).toBe(400);
+    expect((await call('/api/state')).body.stage.scene).toBe('break');
+    expect(stages).toHaveLength(1);
+    room.attach(session());
+    await call('/api/scene', { scene: 'live' });
+    expect((await call('/api/overlay', undefined, KEY)).body).toMatchObject({ bar: { time: 5 }, stage: { scene: 'live', left: null } });
+  });
+
+  it("lets a match's remote guests and log go when it ends", async () => {
+    const stop = vi.fn(async () => {});
+    const room = new Room({ port: 0, token: TOKEN, overlayKey: KEY, apiUrl: 'https://api.test', print: () => {} });
+    const s = (room as any).server as ControlServer; (s as any).o.tunnelFactory = async () => ({ url: 'https://test.trycloudflare.com', stop });
+    rooms.push(room); await room.open(); room.attach(session()); room.log('a line');
+    const call = async (method: string) => (await fetch(`${s.url}/api/internet`, { method, headers: { authorization: `Bearer ${TOKEN}` } })).json() as Promise<any>;
+    expect(await call('POST')).toMatchObject({ internetEnabled: true });
+    await room.detach();
+    expect(stop).toHaveBeenCalledOnce();
+    expect(await call('GET')).toMatchObject({ internetEnabled: false });
+    expect((s as any).logs).toEqual([]);
+  });
+
+  it('says so when its port is taken, and can try again', async () => {
+    const a = await open(); const port = Number(new URL(a.url()).port); const printed: string[] = [];
+    const b = new Room({ port, token: TOKEN, apiUrl: 'https://api.test', print: (l) => printed.push(l) }); rooms.push(b);
+    expect(await b.open()).toBe(false);
+    expect(printed.join()).toMatch(/Control API not started/);
+    await a.room.close();
+    expect(await b.open()).toBe(true);
   });
 });
 

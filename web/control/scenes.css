@@ -1,0 +1,39 @@
+/* The full-screen scenes (scenes.js), on the stream and in the control room's preview: big type on solid team colours. */
+.sc { --ink: #0a0805; --dark: #14100a; --sc-display: "Archivo Black", "Arial Black", "Segoe UI Black", system-ui, sans-serif;
+  position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; overflow: hidden; background: var(--dark); color: #fff;
+  font: 900 40px/1.05 var(--sc-display); font-synthesis: none; font-variant-numeric: tabular-nums; }
+.sc[data-scene="live"] { visibility: hidden; }
+.sc-amber { background: #e8a33a; color: var(--ink); }
+.sc-sapphire { background: #7fb0f5; color: var(--ink); }
+.sc-logo { flex: none; object-fit: contain; }
+/* The box has the size and the name its foot or middle, so any length sits right. */
+.sc-namebox { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; justify-content: flex-end; }
+.sc-line { font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; font-weight: 700; line-height: 1.25; color: #d8d0c0; }
+.sc-line:empty, .sc-event:empty { display: none; }
+
+/* Starting soon */
+.sc-half { position: absolute; top: 0; width: 960px; height: 690px; padding: 80px 90px 50px; display: flex; flex-direction: column; gap: 30px; }
+.sc-half.sc-amber { left: 0; }
+.sc-half.sc-sapphire { left: 960px; align-items: flex-end; text-align: right; }
+.sc-half .sc-logo { width: 280px; height: 280px; object-position: left; }
+.sc-half.sc-sapphire .sc-logo { object-position: right; }
+.sc-half .sc-namebox { width: 100%; }
+.sc-foot { position: absolute; left: 0; right: 0; top: 690px; height: 390px; display: flex; }
+.sc-words { flex: 1; min-width: 0; padding: 0 60px 0 90px; display: flex; flex-direction: column; justify-content: center; gap: 26px; }
+.sc-title { height: 170px; line-height: 170px; white-space: nowrap; }
+.sc-time { flex: none; width: 640px; height: 390px; padding: 0 40px; display: flex; text-align: center; background: #fff; color: var(--ink); }
+.sc-clock { flex: 1; min-width: 0; align-self: center; }
+
+/* Break */
+.sc-left { position: absolute; left: 90px; top: 80px; width: 730px; bottom: 80px; display: flex; flex-direction: column; }
+.sc-big { font-size: 215px; letter-spacing: -.02em; }
+.sc-back { width: 730px; height: 110px; line-height: 110px; margin-top: 30px; white-space: nowrap; color: #f3c46f; }
+.sc-info { margin-top: auto; display: grid; gap: 16px; }
+.sc-rows { position: absolute; left: 860px; right: 0; top: 0; bottom: 0; display: flex; flex-direction: column; }
+.sc-row { flex: 1; min-height: 0; padding: 50px 80px; display: flex; align-items: center; gap: 50px; }
+.sc-row .sc-logo { width: 220px; height: 220px; }
+.sc-row .sc-namebox { align-self: stretch; justify-content: center; }
+.sc-score { flex: none; font-size: 230px; line-height: 1; }
+.sc-next { background: #fff; color: var(--ink); flex-direction: column; align-items: flex-start; justify-content: center; gap: 10px; }
+.sc-small { font-size: 44px; }
+.sc-game { font-size: 150px; }

@@ -25,6 +25,8 @@ export interface ControlHandlers {
   overlay?(): unknown;
   /** The match setup (show.ts): team names, logos, series score. `set` throws what's wrong with it. Host only. */
   show?: { get(): unknown; set(body: unknown): void };
+  /** Puts a full-screen scene or the live match on stream (room.ts); throws what's wrong with it. Host only. */
+  scene?(body: unknown): unknown;
 }
 
 export interface ControlOptions {
@@ -67,6 +69,8 @@ const PAGES: Record<string, { file: string; type: string }> = {
   '/overlay': { file: 'overlay.html', type: 'text/html; charset=utf-8' },
   '/overlay.js': { file: 'overlay.js', type: 'text/javascript; charset=utf-8' },
   '/overlay.css': { file: 'overlay.css', type: 'text/css; charset=utf-8' },
+  '/scenes.js': { file: 'scenes.js', type: 'text/javascript; charset=utf-8' },
+  '/scenes.css': { file: 'scenes.css', type: 'text/css; charset=utf-8' },
 };
 /** The page loads only its own files and talks only to this server. */
 const PAGE_POLICY = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
@@ -115,6 +119,7 @@ function lanAddresses(): string[] {
  * - `GET /overlay`: the stream overlay's page, for OBS on this PC, and `GET /api/overlay` what it draws. That takes the
  *   overlay's own key instead of the token, and the key opens nothing else. `GET /api/overlay/link`: its address (token).
  * - `GET /api/overlay/show` (the overlay's key), `GET` and `POST /api/show` (token, this PC only): the match setup, show.ts.
+ * - `POST /api/scene` (token, this PC only): the full-screen scene on stream, room.ts.
  * - `GET /icon/<id>`: an ability's or item's icon (`icons`), without the token like the portraits below; this PC only.
  * - `GET /hero/<id>/icon|card`: a hero's portrait (`portraits`), also without the token. An `<img>` can't send one, and
  *   a portrait is the same public art for everyone.
@@ -174,7 +179,7 @@ export class ControlServer {
         this.internetError = 'Internet link disconnected. Create a new link and invite people again.';
         void this.disableInternet();
       });
-      if (this.stopping || exited) { await this.disableInternet(); return; }
+      if (this.stopping || exited || this.internet !== server) { await this.disableInternet(); return; }
       this.ensurePairing();
     } catch (e) { await this.disableInternet(); throw e; }
   }
@@ -266,6 +271,9 @@ export class ControlServer {
     if (this.streams.size) this.push('log', { at: Date.now(), line });
   }
 
+  /** A match ended and this server goes on: its guests and its log lines go. */
+  async endMatch() { this.logs = []; await this.disableRemote(); }
+
   async stop() {
     this.stopping = true;
     await this.disableRemote();
@@ -291,7 +299,7 @@ export class ControlServer {
     const origins = remote === 'internet' ? [this.tunnel?.url] : local.map((h) => `http://${h}`);
     if (origin !== undefined && !origins.includes(origin)) return this.json(res, 403, { error: 'requests from other sites are refused' });
     const path = (req.url ?? '/').split('?')[0] ?? '/';
-    if (remote && (path.startsWith('/api/remote') || path === '/api/internet' || path === '/api/participants' || path === '/api/obs' || path === '/api/show' || path.startsWith('/overlay') || path.startsWith('/icon/') || path.startsWith('/api/overlay'))) return this.json(res, 403, { error: 'Only the host PC can change this.' });
+    if (remote && (path.startsWith('/api/remote') || path === '/api/internet' || path === '/api/participants' || path === '/api/obs' || path === '/api/show' || path === '/api/scene' || path.startsWith('/overlay') || path.startsWith('/icon/') || path.startsWith('/api/overlay'))) return this.json(res, 403, { error: 'Only the host PC can change this.' });
     if (remote && path === '/api/pair' && req.method === 'POST') {
       if (Date.now() > this.pairUntil || this.pairAttempts >= 10) return this.json(res, 429, { error: 'Join code expired or locked. Ask the host for a new code.' });
       if (!this.pairCode || req.headers.authorization !== `Bearer ${this.pairCode}`) { this.pairAttempts++; return this.json(res, 401, { error: 'Incorrect pairing code.' }); }
@@ -345,6 +353,13 @@ export class ControlServer {
       return this.readJson(req, res, (body) => {
         try { show.set(body); this.json(res, 200, show.get()); } catch (e) { this.json(res, 400, { error: (e as Error).message }); }
       }, MAX_SHOW_BODY);
+    }
+    const scene = this.o.handlers.scene;
+    if (!remote && path === '/api/scene' && scene) {
+      if (req.method !== 'POST') return this.json(res, 405, { error: `not with ${req.method}` });
+      return this.readJson(req, res, (body) => {
+        try { this.json(res, 200, scene(body)); } catch (e) { this.json(res, 400, { error: (e as Error).message }); }
+      });
     }
     if (!remote && path === '/api/remote/renew' && req.method === 'POST') { this.renewPairing(); return this.json(res, 200, this.remoteInfo()); }
     if (!remote && path === '/api/participants' && req.method === 'POST') return this.readJson(req, res, (body) => {

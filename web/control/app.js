@@ -2,6 +2,7 @@
 // Every name on screen comes from telemetry, so text goes in with textContent, never as HTML.
 
 import { qrMatrix } from './qr.js';
+import { countdown, sceneStage } from './scenes.js';
 
 const TOKEN_KEY = 'observer-control-token';
 const QUIET = /^:(status|roster|help)$/; // answered to the asker only, so their replies are shown here
@@ -470,9 +471,19 @@ const takeLine = (s, c) => { const r = rowOf(s, c); return r && r.slot !== null 
 
 function render(s) {
   state = s;
+  if (s.stage) renderStream(s.stage);
+  document.body.classList.toggle('idle', !!s.idle);
   if (s.error) { setStatus(`Spectator error: ${s.error}`, 'bad'); return; }
+  if (s.idle) {
+    $('gate').hidden = false; $('gate-h').textContent = 'No match right now';
+    $('gate-text').textContent = 'The camera controls come up when a match is being observed.';
+    $('gate-more').textContent = localRoom ? 'Scenes and match setup work already.' : '';
+    $('room').hidden = true; setStatus('Waiting for a match', 'wait');
+    return;
+  }
   if (s.gate) {
-    $('gate').hidden = false; $('gate-text').textContent = `Holding (${s.gate.reason}): ${s.gate.note}`;
+    $('gate').hidden = false; $('gate-h').textContent = 'Roster check'; $('gate-text').textContent = `Holding (${s.gate.reason}): ${s.gate.note}`;
+    $('gate-more').textContent = "The room opens once the check that this PC doesn't play in the match passes.";
     $('room').hidden = true; setStatus('Roster check', 'warn');
     return;
   }
@@ -816,6 +827,7 @@ function renderClips(s) {
 
 /** What the stream overlay shows now: [text, look]. */
 function overlayNote(o) {
+  if (state.stage?.scene !== 'live') return ['A full-screen scene is on stream, so these are hidden.', ''];
   if (!o.teamBar && !o.card && !o.popups && !o.feed) return ['Every piece is off.', ''];
   if (o.hidden) return [`Hidden on stream: ${o.hidden}.`, 'warn'];
   if (o.estimated) return ['Timed on an estimated delay, so it can run ahead of the picture. Press Kill on screen at the next kill.', 'warn'];
@@ -869,8 +881,8 @@ $('obs-dialog').addEventListener('close', () => { $('obs-password').value = ''; 
 const SIDES = ['amber', 'sapphire'];
 /** The logos in the form, as PNG data URLs; the other fields hold their own values. */
 const logos = { amber: null, sapphire: null };
-const setupCall = async (init = {}) => {
-  const res = await fetch('/api/show', { ...init, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(8000) });
+const setupCall = async (init = {}, path = '/api/show') => {
+  const res = await fetch(path, { ...init, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(8000) });
   const answer = await res.json();
   if (!res.ok) throw new Error(answer.error ?? 'Could not reach the observer.');
   return answer;
@@ -933,6 +945,65 @@ $('setup-form').addEventListener('submit', async (e) => {
   try { await setupCall({ method: 'POST', body: JSON.stringify(readSetup()) }); $('setup-dialog').close(); }
   catch (err) { $('ms-error').textContent = err.message; }
   finally { $('ms-save').disabled = false; }
+});
+
+// ---------- Scenes ----------
+
+const SCENES = { live: 'Live match', soon: 'Starting soon', break: 'Break' };
+/** What is on stream, with the countdown's end by this browser's clock. */
+let onStream = { scene: 'live', endsAt: null };
+const streamLeft = () => (onStream.endsAt === null ? null : Math.max(0, (onStream.endsAt - Date.now()) / 1000));
+function renderStream(stage) {
+  onStream = { scene: stage.scene, endsAt: stage.left === null ? null : Date.now() + stage.left * 1000 };
+  $('stream-bar').hidden = !localRoom; $('stream-bar').dataset.scene = stage.scene;
+  $('st-name').textContent = SCENES[stage.scene] ?? stage.scene;
+  $('st-left').textContent = stage.left === null ? '' : stage.left > 0 ? countdown(stage.left) : 'Time is up';
+  $('st-more').hidden = stage.left === null;
+  for (const b of document.querySelectorAll('[data-scene].chip-btn')) b.setAttribute('aria-pressed', String(b.dataset.scene === stage.scene));
+  $('sd-now').textContent = `On stream now: ${SCENES[stage.scene]}`;
+}
+const putOn = async (body) => renderStream(await setupCall({ method: 'POST', body: JSON.stringify(body) }, '/api/scene'));
+
+let picked = 'live'; let sceneShow = null; const drawPreview = sceneStage($('sd-stage'));
+const typedMinutes = () => ($('sd-minutes').value === '' ? null : Number($('sd-minutes').value));
+function preview() {
+  for (const b of document.querySelectorAll('[data-pick]')) b.setAttribute('aria-pressed', String(b.dataset.pick === picked));
+  $('sd-fields').hidden = picked === 'live'; $('sd-game').hidden = picked !== 'live';
+  if (!sceneShow) return;
+  $('sd-stage').style.transform = `scale(${$('sd-preview').clientWidth / 1920})`;
+  const show = { ...sceneShow, event: $('sd-event').value.trim() || null, round: $('sd-round').value.trim() || null };
+  const min = typedMinutes();
+  drawPreview(picked, show, min > 0 ? min * 60 : null, JSON.stringify([show.event, show.round]) + sceneShow.opened);
+}
+/** Minutes to start from, for each scene; the last typed ones after that. */
+const minutes = { live: '', soon: '10', break: '5' };
+function pick(scene) { minutes[picked] = $('sd-minutes').value; picked = scene; $('sd-minutes').value = minutes[scene]; preview(); }
+async function openScenes(scene) {
+  $('sd-error').textContent = ''; $('sd-put').disabled = true; sceneShow = null;
+  $('scene-dialog').showModal(); pick(scene); $('sd-put').focus();
+  try {
+    const show = await setupCall();
+    $('sd-event').value = show.event ?? ''; $('sd-round').value = show.round ?? '';
+    sceneShow = { ...show, opened: Date.now() }; $('sd-put').disabled = false; $('sd-put').focus();
+    preview();
+  } catch (e) { $('sd-error').textContent = e.message; }
+}
+for (const b of document.querySelectorAll('[data-scene].chip-btn')) b.addEventListener('click', () => openScenes(b.dataset.scene));
+for (const b of document.querySelectorAll('[data-pick]')) b.addEventListener('click', () => pick(b.dataset.pick));
+for (const id of ['sd-minutes', 'sd-event', 'sd-round']) $(id).addEventListener('input', preview);
+new ResizeObserver(preview).observe($('sd-preview'));
+$('sd-close').addEventListener('click', () => $('scene-dialog').close());
+$('scene-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  $('sd-error').textContent = ''; $('sd-put').disabled = true;
+  const min = typedMinutes();
+  try {
+    await putOn(picked === 'live' ? { scene: 'live' } : { scene: picked, seconds: min === null ? null : min * 60, event: $('sd-event').value, round: $('sd-round').value });
+    $('scene-dialog').close();
+  } catch (err) { $('sd-error').textContent = err.message; } finally { $('sd-put').disabled = false; }
+});
+$('st-more').addEventListener('click', () => {
+  putOn({ scene: onStream.scene, seconds: Math.min(4 * 3600, streamLeft() + 60) }).catch((e) => addLog(`not changed: ${e.message}`, 'bad'));
 });
 
 /**

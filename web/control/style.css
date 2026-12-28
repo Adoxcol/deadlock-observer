@@ -186,6 +186,19 @@ main.stale .program, main.stale .team, main.stale .center, main.stale .clips { o
 .gate h2 { margin: 0 0 6px; font-size: 16px; color: var(--warn); }
 .gate p { margin: 0 0 6px; }
 
+/* What is on stream, and the scenes: there between matches too. */
+.stream-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 12px 16px 0; padding: 8px 14px; }
+.st-now { display: flex; align-items: baseline; gap: 10px; }
+.st-now b { font: 900 15px/1 var(--display); font-synthesis: none; text-transform: uppercase; letter-spacing: .04em; }
+.st-left { font: 700 15px/1 var(--mono); font-variant-numeric: tabular-nums; }
+.stream-bar[data-scene]:not([data-scene="live"]) { border-color: var(--brass); }
+.stream-bar[data-scene]:not([data-scene="live"]) .st-now b { color: var(--brass-hi); }
+.st-scenes, .st-tools { display: flex; flex-wrap: wrap; gap: 6px; }
+.st-scenes .chip-btn[aria-pressed="true"] { background: var(--brass); border-color: var(--brass); color: var(--bg); }
+.st-tools { margin-left: auto; }
+.stream-bar .chip-btn, #scene-dialog .chip-btn { height: 30px; padding: 0 12px; font-size: 12px; }
+body.idle .facts { visibility: hidden; }
+
 /* ---------- On air ---------- */
 
 .program {
@@ -510,6 +523,19 @@ main.stale .program, main.stale .team, main.stale .center, main.stale .clips { o
 .obs-error { color: #ff9a8e; }
 .obs-error:empty { display: none; }
 .obs-buttons { display: flex; gap: 8px; }
+
+/* ---------- Scenes ---------- */
+
+#scene-dialog { width: min(1080px, calc(100vw - 24px)); max-height: calc(100vh - 40px); overflow: hidden auto; }
+#scene-dialog .btn { margin-top: 0; }
+.scene-grid { display: grid; grid-template-columns: minmax(220px, 280px) minmax(0, 1fr); gap: 18px; align-items: start; }
+.scene-fields { display: grid; gap: 8px; min-width: 0; }
+.scene-fields .input { width: 100%; min-width: 0; margin-bottom: 6px; }
+.scene-fields p { margin: 0; font-size: 12.5px; }
+.scene-preview { position: relative; aspect-ratio: 16 / 9; overflow: hidden; border: 1px solid var(--line); background: var(--bg); }
+.scene-preview > p { position: absolute; inset: 0; margin: 0; display: grid; place-content: center; color: var(--muted); }
+#sd-stage { transform-origin: 0 0; }
+@media (max-width: 760px) { .scene-grid { grid-template-columns: minmax(0, 1fr); } }
 
 /* ---------- Match setup ---------- */
 

@@ -991,7 +991,9 @@ can run unattended; `:quit` or Ctrl+C does.
 The first piece of the broadcast tools (a control room, a phone remote, overlays): one way in for every screen, built on the
 commands above, so a screen can do what the terminal does and nothing the agent doesn't already guard. `--control 3131` (or
 `"controlPort": 3131` in the launcher's settings) starts a small HTTP server in the spectator, `control.ts`, with Node's own
-`http` and no new dependency. Without it nothing listens, as before.
+`http` and no new dependency. Without it nothing listens, as before. With the launcher and the desktop app the server
+belongs to the whole start (`room.ts`): each match plugs into it, and between matches the page, the overlay, the match
+setup and the scenes go on working. Remote access and the log lines still end with their match.
 
 - **Local by default.** It listens on `127.0.0.1` and answers only requests that name it (`127.0.0.1:<port>` or
   `localhost:<port>`, against DNS rebinding) and carry `Authorization: Bearer <token>`. The spectator prints the token at
@@ -999,7 +1001,8 @@ commands above, so a screen can do what the terminal does and nothing the agent 
   a new one. A request from another site's page (its `Origin`) is refused, and there are no CORS headers, so a web page
   can't drive the camera through the browser. The API carries telemetry ahead of the picture (who the director wants next,
   the run's log), which must stay with the staff. The optional phone listener below uses separate credentials.
-- `GET /api/state`: JSON. While the roster is being checked, only `{ gate }`, as the terminal shows. Then: the hold and
+- `GET /api/state`: JSON. Always `stage` (the scene on stream and the seconds left). Between matches only `idle` besides. While the
+  roster is being checked, only `{ gate }`, as the terminal shows. Then: the hold and
   pause, the hero on air, the director's mode, action, reason and the hero it wants, the picture (where it comes from, the
   delay and where it came from, the game time it shows, the newest telemetry), the console's state, counts of cuts, queued
   decisions, framing lines and overviews, the clean feed's state, the targeting, and the roster (entity index, slot, name,
@@ -1012,10 +1015,12 @@ commands above, so a screen can do what the terminal does and nothing the agent 
   which only the terminal sends, and an empty line (use `:mark` for a kill on screen).
 - `GET /api/events`: server-sent events, `state` (the snapshot above) every second and `log` (`{at, line}`) for each line
   the run prints. Send the token as a header: read it with `fetch`, not `EventSource`, which can't send one. At most 8 at once.
-- `GET /overlay` (with its two files), `GET /api/overlay` and `GET /api/overlay/show`: the stream overlay (below), with its own key.
+- `GET /overlay` (with its files), `GET /api/overlay` and `GET /api/overlay/show`: the stream overlay (below), with its own key.
 - `GET /icon/<id>`: an ability's or item's icon for the overlay, without a key, this PC only.
 - `GET` and `POST /api/show`: the match setup for the overlay (below), this PC only.
-- `GET /`, `/app.js`, `/style.css`: the control room page (below), without the token. It holds no data. Nothing else in its
+- `POST /api/scene` with `{"scene": "live"|"soon"|"break", "seconds", "event", "round"}`: puts a scene on stream (below), this PC only. All
+  but `scene` can be left out.
+- `GET /`, `/app.js`, `/style.css`, `/scenes.js`, `/scenes.css`: the control room page (below), without the token. It holds no data. Nothing else in its
   folder is served.
 - `GET /hero/<hero id>/icon` and `/hero/<hero id>/card`: a hero's portrait for the page, also without the token. An
   `<img>` can't send one, and a portrait is the same public art for everyone. `portraits.ts` fetches it from
@@ -1110,17 +1115,34 @@ hurt. So the bar can still be a little off, and the number is the health itself.
 Icons come from deadlock-api while the spectator runs (`portraits.ts`); none are in the repository. Without them the tiles stay dark, and
 without its ability and item lists the card shows the ultimate as text and no items.
 
-1. Control room, Clips card, Overlay: **Copy OBS link** (this PC only).
+1. Control room, the stream strip at the top: **Copy OBS link** (this PC only).
 2. OBS on the same PC: add a **Browser** source, paste the link, width 1920, height 1080, above the game capture. Turn on "Refresh browser
    when scene becomes active": a source loaded before the spectator ran stays empty until it's refreshed.
-3. **Team bar**, **Player card**, **Pop-ups** and **Kill feed** turn each piece on and off (`:overlay bar|card|popups|feed on|off`, host only). The choice is kept.
+3. On the Clips card, **Team bar**, **Player card**, **Pop-ups** and **Kill feed** turn each piece on and off (`:overlay bar|card|popups|feed on|off`, host only). The choice is kept.
 
-**Match setup** (Clips card, Overlay; host only) sets each side's team name, logo and games won, and the series length (best of 1, 3, 5 or 7).
+**Match setup** (the stream strip; host only) sets each side's team name, logo and games won, and the series length (best of 1, 3, 5 or 7).
 Nothing changes on stream until **Update stream**. **Swap sides** is for teams that change sides between games. Without a name the side's own
 shows; the score boxes show from a best of 3. You type the score yourself: the observer doesn't count wins. A logo can be any picture the
 browser opens; the page makes it a PNG of at most 256 px, and it shows at 46 px on the side's colour, so a logo with a transparent background
 suits best. It's all kept in `observer-match.json` beside the settings (not committed), for the next match and start; with `spectate
---control` it lasts for the run. The control room is only there while a match is observed, so between games the setup waits for the next one.
+--control` it lasts for the run.
+
+**Scenes** (the stream strip; host only). A scene fills the whole page, in the same OBS source, so OBS needs no change:
+
+| Scene | Shows |
+|---|---|
+| **Live match** | The game, with the pieces above |
+| **Starting soon** | Both teams, the event, the round, the series length and a countdown |
+| **Break** | A countdown, both teams, their games won and the next game's number (from a best of 3; not once the series is won) |
+
+Pick one, type the minutes (none: no countdown), the event and the round, look at the preview, and press **Put on stream**. Only that changes
+the scene: the observer never does it by itself, not when a match starts, ends or the countdown reaches zero (it then says "Any moment now" or
+"Back any moment"). **+1 min** lengthens a running countdown. While a scene is on, the live pieces are neither shown nor sent to the page.
+
+The strip works between matches while the observer follows a client, and before the first match. A start for one typed match ends with that
+match, and the control room with it. The page then keeps the scene and its countdown, and so it does when the app is closed or restarted: to
+take it off with the app closed, hide the source in OBS. A scene put on in the last 6 hours is still there at the next start
+(`observer-scene.json` beside the settings, not committed); after that it's Live match. Music and webcams stay in OBS.
 
 **Nothing runs ahead of the picture** (`overlay.ts`). Telemetry does, so the spectator keeps the heroes' last 5 minutes and the objective wins, and the overlay gets the
 state at the game time the picture has reached, or up to 0.25 s before it. It never gets a later one.
@@ -1136,12 +1158,12 @@ The card is also hidden while the camera is paused, during an overview, and with
 isn't known then. It follows the spectator's own commands: a hero picked by hand in the game isn't noticed. A team's souls or kills show as "–" while
 one hero's are unknown.
 
-**The link** has its own key after `#`. It reads `/api/overlay` and nothing else: it can't send commands or see the state or log. Remote guests
+**The link** has its own key after `#`. It reads `/api/overlay` and nothing else: it can't send commands, change scenes or see the state or log. Remote guests
 can't reach it. It stays the same across starts: the launcher keeps the key (`overlayKey`; set it to null for a new one), and the desktop app
 uses port 41730 (`overlayPort`) unless `controlPort` is set. If another program has that port, the app takes a free one for that start and says so.
 With `spectate --control` the key is new each run. Crash reports have the key removed.
 
-Tested in `observer.overlay.test.ts` and `observer.objectives.test.ts`, with a whole run on the synthetic match. The first team bar and card were seen in a real OBS (browser source) on a made-up match; the pop-ups, the marker, the kill feed and the fuller card only in a browser.
+Tested in `observer.overlay.test.ts` and `observer.objectives.test.ts`, with a whole run on the synthetic match. The team bar, the card, the kill feed and the scenes were seen in a real OBS (browser source) on a made-up match; the pop-ups and the marker only in a browser.
 **Not yet on a live match**: where the pieces sit against Deadlock's own spectator display is unchecked, and so is the timing against a real
 picture.
 
@@ -1223,8 +1245,7 @@ took its hero 3.5 s before the fight reached the picture and handed back after i
 the command box, the token prompt and the disconnected state worked. The portraits were checked the same way, with
 deadlock-api's real images, at 1600×900, 1280×800 and phone size. Not yet with a live client. Limits: a cue shows one
 hero, so the director doesn't choose shots within the fight while it runs; the hero stats are telemetry, ahead of the
-picture; in follow mode the server starts again with each match, on the same port and token, and the page reconnects by
-itself.
+picture; in follow mode the server stays up between matches, and the page says it's waiting for one.
 
 ### What it leaves behind
 
@@ -1396,7 +1417,7 @@ Settled: an `-insecure` client can't use a lobby's spectator slot (the fourth ru
 | OBS clips in a live match (built, §7) | A live run with OBS open: that clips on a measured picture delay hold the whole fight |
 | The stream overlay in a live match (team bar, player card and match setup built, §7) | A live run with it in OBS: its place against the game's own spectator display, and its timing against the picture |
 | Overlay kill feed and fight banner | The overlay checked live first |
-| Overlay scenes (starting soon, match-up, casters, break, results) | Overlay pages that run between matches too |
+| More overlay scenes (match-up, results, casters); Starting soon and Break are built (§7) | Being built in stages |
 | Pressing the cut key from a program | Steam's automation clause (Subscriber Agreement 4.C); the observer account owner's decision |
 | Joining a match automatically with a bot account | Steam and game coordinator automation; not planned |
 
@@ -1404,7 +1425,7 @@ Settled: an `-insecure` client can't use a lobby's spectator slot (the fourth ru
 
 `src/observer/` — `frames.ts`, `engagements.ts`, `scoring.ts`, `director.ts`, `planner.ts`, `camera.ts`, `profiles.ts`, `metrics.ts`,
 `run.ts`, `replay.ts`, `service.ts`, `access.ts`, the spectator agent's `netcon.ts`, `sync.ts`, `agent.ts`, `framing.ts`, `spectate.ts`, its control
-API `control.ts` with `upcoming.ts` for the coming fights and the cue (the control room page is `web/control`), `obs.ts` and `clips.ts` for OBS, `overlay.ts` for the stream overlay (its page is there too), `show.ts` for its match setup, and its
+API `control.ts` with `upcoming.ts` for the coming fights and the cue (the control room page is `web/control`), `obs.ts` and `clips.ts` for OBS, `overlay.ts` for the stream overlay (its page is there too, and the scenes' drawing, `scenes.js`), `room.ts` for what stays up between matches, `show.ts` for its match setup, and its
 launcher `start.ts` (with `gamelog.ts` for the game's log, `steam.ts` for Steam's folders and accounts, and `keybinds.ts` for the
 numpad fallback), `fetchtest.ts` for the broadcast download test, `relayproxy.ts` for download-ahead, and the `replay`,
 `spectate`, `start`, `keybinds`, `fetchtest` and `ahead` commands in `cli.ts`. `observer.cmd` at the repo root runs `start`, and `observer-fetchtest.cmd` runs `fetchtest`. The listener hook is in

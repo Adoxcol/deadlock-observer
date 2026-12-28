@@ -5,7 +5,6 @@ import { gameClock } from './analyze.js';
 import { SpectatorAgent, type AgentLink, type AgentNote, type Picture } from './agent.js';
 import { TOPBAR_COMMAND, type Targeting } from './camera.js';
 import { ClipDesk } from './clips.js';
-import { CONTROL_ROOM, ControlServer } from './control.js';
 import { briefCommand, CleanFeed, parseRestoreCfg, RESTORE_CFG } from './framing.js';
 import { CUT_KEY, KEYBINDS_CFG, keyFor, writeCut } from './keybinds.js';
 import { cueHeldAt, cueStep, deadInPicture, upcomingFights, type Cue } from './upcoming.js';
@@ -14,8 +13,9 @@ import { NetconLink, type NetconState } from './netcon.js';
 import { ObsClient, obsAddress } from './obs.js';
 import { ObjectiveLog, readObjectives } from './objectives.js';
 import { OverlayHistory, overlayHidden, overlayMoment, overlayView, type OverlayInput, type OverlaySwitches } from './overlay.js';
-import { emptyShow, parseShow, showVersion, type Show } from './show.js';
-import { gameArt, portraitSource } from './portraits.js';
+import { Room } from './room.js';
+import type { Show } from './show.js';
+import { gameArt } from './portraits.js';
 import { ProbeLog } from './probe.js';
 import type { DirectorConfig } from './profiles.js';
 import { runRecord, type RecordOptions } from './record.js';
@@ -91,8 +91,8 @@ export interface SpectateOptions {
    * commands. Null or unset: off. 0 takes any free port (tests).
    */
   controlPort?: number | null;
-  /** The control API's token; a fresh random one per run when unset. */
-  controlToken?: string;
+  /** The launcher's control room, which goes on between matches (room.ts); `controlPort` is then not used. */
+  room?: Room;
   /** Called once the control API listens, with its address and token. */
   onControl?: (url: string, token: string) => void;
   /** OBS's WebSocket server (obs.ts), for fight clips and scenes. Null or unset: not connected until the control room does it. */
@@ -113,9 +113,7 @@ export interface SpectateOptions {
   overlay?: OverlaySwitches;
   /** Called when `:overlay` changes them, to keep them for the next match. */
   onOverlay?: (on: OverlaySwitches) => void;
-  /** The match setup for the overlay (show.ts): team names, logos, series score. Empty, when unset. */
-  show?: Show;
-  /** Called before a new setup is used, to keep it for the next match; throws when it can't be kept. */
+  /** Called before a new match setup (show.ts) is used, without a `room`; throws when it can't be kept. */
   onShow?: (show: Show) => void;
 }
 
@@ -308,7 +306,7 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
   let typing: Interface | null = null;
   const print = o.log ?? ((s: string) => (typing ? printAboveInput(process.stdout, typing, s) : console.log(s)));
   // Everything the run prints also goes to the control API's screens (control.ts), once that is on.
-  let control: ControlServer | null = null;
+  let control: Room | null = null;
   // While a control API command runs, what it prints is also its reply.
   let capture: string[] | null = null;
   const log = (s: string) => { print(s); control?.log(s); capture?.push(s); };
@@ -517,9 +515,8 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
       stopped: agent.pictureStopped(now), stale: agent.run.isStale(now), onAir: known ? s.onAir?.controller ?? null : null,
     };
   };
-  const art = gameArt(o.stream.apiUrl);
-  let show = o.show ?? emptyShow(); let showIs = showVersion(show);
-  const overlayNow = () => { const i = overlayInput(Date.now()); return { ...overlayView(overlayMoment(history, i), i.onAir, pieces, heroName, art, wins), show: showIs }; };
+  const art = o.room?.art ?? gameArt(o.stream.apiUrl);
+  const overlayNow = () => { const i = overlayInput(Date.now()); return overlayView(overlayMoment(history, i), i.onAir, pieces, heroName, art, wins); };
   const overlayState = (now: number) => {
     const i = overlayInput(now); const why = overlayHidden(i);
     return { ...pieces, hidden: why ?? (overlayMoment(history, i) ? null : "there is no telemetry for the picture's moment yet"), estimated: i.source === 'estimated' };
@@ -852,51 +849,31 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
       overlay: overlayState(at),
     };
   };
-  if (o.controlPort !== undefined && o.controlPort !== null) {
-    const server = new ControlServer({
-      port: o.controlPort, token: o.controlToken, overlayKey: o.overlayKey, pages: CONTROL_ROOM,
-      // Fetched from deadlock-api only when a screen shows a hero (not o.stream.fetchImpl, which is the telemetry feed).
-      portraits: portraitSource(o.stream.apiUrl),
-      icons: art.icon,
-      handlers: {
-        state: controlState,
-        overlay: overlayNow,
-        show: {
-          get: () => show,
-          set: (body) => {
-            const next = parseShow(body);
-            o.onShow?.(next);
-            show = next; showIs = showVersion(next);
-            const name = (t: Show['amber'], side: string) => t.name ?? side;
-            log(`${wall()}  match setup: ${name(next.amber, 'Amber')} (Amber) against ${name(next.sapphire, 'Sapphire')} (Sapphire)${next.bestOf ? `, ${next.amber.wins}-${next.sapphire.wins} in a best of ${next.bestOf}` : ''}`);
-          },
-        },
-        obs: ({ address, password }) => {
-          if (agent.gate) throw new Error('Wait for the roster check.');
-          if (address === null) { setObs(null); return; }
-          const to = obsAddress(address);
-          if (!to) throw new Error('Type the address as host:port, for example 127.0.0.1:4455.');
-          // An empty field keeps the password already set for that OBS.
-          setObs({ address: to, password: password || (obsLogin?.address === to ? obsLogin.password : null) });
-        },
-        command: (line) => {
-          const replies: string[] = [];
-          // Questions are answered to the screen that asked; the terminal shows the rest, with who sent it.
-          if (/^:(status|roster|help)$/.test(line)) { execute(line, (x) => replies.push(x), 'control'); return replies; }
-          log(`${wall()}  control API: ${line || '(empty line)'}`);
-          capture = replies;
-          try { execute(line, log, 'control'); } finally { capture = null; }
-          return replies;
-        },
+  const room = o.room ?? (o.controlPort === undefined || o.controlPort === null ? null
+    : new Room({ port: o.controlPort, overlayKey: o.overlayKey, apiUrl: o.stream.apiUrl, print, onOpen: o.onControl, onShow: o.onShow }));
+  if (room) {
+    room.attach({
+      state: controlState,
+      overlay: overlayNow,
+      obs: ({ address, password }) => {
+        if (agent.gate) throw new Error('Wait for the roster check.');
+        if (address === null) { setObs(null); return; }
+        const to = obsAddress(address);
+        if (!to) throw new Error('Type the address as host:port, for example 127.0.0.1:4455.');
+        // An empty field keeps the password already set for that OBS.
+        setObs({ address: to, password: password || (obsLogin?.address === to ? obsLogin.password : null) });
+      },
+      command: (line) => {
+        const replies: string[] = [];
+        // Questions are answered to the screen that asked; the terminal shows the rest, with who sent it.
+        if (/^:(status|roster|help)$/.test(line)) { execute(line, (x) => replies.push(x), 'control'); return replies; }
+        log(`${wall()}  control API: ${line || '(empty line)'}`);
+        capture = replies;
+        try { execute(line, log, 'control'); } finally { capture = null; }
+        return replies;
       },
     });
-    try {
-      const url = await server.start();
-      control = server;
-      print(`Control room: ${server.roomUrl}  (open it in a browser on this PC; the address carries the token, so keep it to the staff)`);
-      print(`Control API: ${url}/api (this PC only). Scripts send the header "Authorization: Bearer ${server.token}".`);
-      o.onControl?.(url, server.token);
-    } catch (e) { log(`Control API not started: ${(e as Error).message}. Is another spectator using port ${o.controlPort}?`); }
+    if (await room.open()) control = room;
   }
 
   let recording = '';
@@ -930,7 +907,7 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
     // Started now, waited for below: the game's settings are put back first.
     const last = clipMoment(Date.now());
     const clipsDone = obs && !refused ? desk.finish(last.m, { auto: (obs as ObsClient).status.buffer === 'active' && clipsWait(Date.now()) === null, estimated: last.estimated }, 3000) : null;
-    await control?.stop(); control = null;
+    await (o.room ? o.room.detach() : control?.close()); control = null;
     // The last prompt goes, so the run's summary starts on a clean line.
     if (typing) { typing = null; clearLine(process.stdout, 0); cursorTo(process.stdout, 0); }
     rl.close();
