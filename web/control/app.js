@@ -816,7 +816,7 @@ function renderClips(s) {
 
 /** What the stream overlay shows now: [text, look]. */
 function overlayNote(o) {
-  if (!o.teamBar && !o.card && !o.popups) return ['Every piece is off.', ''];
+  if (!o.teamBar && !o.card && !o.popups && !o.feed) return ['Every piece is off.', ''];
   if (o.hidden) return [`Hidden on stream: ${o.hidden}.`, 'warn'];
   if (o.estimated) return ['Timed on an estimated delay, so it can run ahead of the picture. Press Kill on screen at the next kill.', 'warn'];
   return ['On stream, timed to the picture.', ''];
@@ -824,7 +824,7 @@ function overlayNote(o) {
 function renderOverlay(o) {
   $('overlay-row').hidden = !localRoom || !o;
   if (!o) return;
-  for (const [id, piece, on] of [['b-ov-bar', 'bar', o.teamBar], ['b-ov-card', 'card', o.card], ['b-ov-popups', 'popups', o.popups]]) {
+  for (const [id, piece, on] of [['b-ov-bar', 'bar', o.teamBar], ['b-ov-card', 'card', o.card], ['b-ov-popups', 'popups', o.popups], ['b-ov-feed', 'feed', o.feed]]) {
     $(id).setAttribute('aria-pressed', String(on)); $(id).dataset.cmd = `:overlay ${piece} ${on ? 'off' : 'on'}`;
   }
   const [note, kind] = overlayNote(o);

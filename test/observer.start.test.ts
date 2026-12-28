@@ -218,15 +218,15 @@ describe('observer start: the whole launcher', () => {
       return { o: got as SpectateOptions | null, text: f.text() };
     };
     const first = await run((p) => p);
-    expect(first.o).toMatchObject({ controlPort: 41730, overlay: { teamBar: true, card: true, popups: true }, objectives: true });
+    expect(first.o).toMatchObject({ controlPort: 41730, overlay: { teamBar: true, card: true, popups: true, feed: true }, objectives: true });
     expect(first.o!.overlayKey).toMatch(/^[\w-]{32}$/);
     expect(first.o!.overlayKey).not.toBe(first.o!.controlToken);
     expect(first.text).not.toContain(first.o!.overlayKey);
-    first.o!.onOverlay!({ teamBar: true, card: false, popups: false });
+    first.o!.onOverlay!({ teamBar: true, card: false, popups: false, feed: false });
     const show = { bestOf: 5 as const, amber: { name: 'A', logo: null, wins: 2 }, sapphire: { name: 'B', logo: null, wins: 0 } };
     first.o!.onShow!(show);
     const second = await run((p) => p);
-    expect(second.o).toMatchObject({ controlPort: 41730, overlayKey: first.o!.overlayKey, overlay: { teamBar: true, card: false, popups: false }, show });
+    expect(second.o).toMatchObject({ controlPort: 41730, overlayKey: first.o!.overlayKey, overlay: { teamBar: true, card: false, popups: false, feed: false }, show });
     // The port is taken: another for this start, said, and not kept.
     const third = await run(() => 50123);
     expect(third.o!.controlPort).toBe(50123);

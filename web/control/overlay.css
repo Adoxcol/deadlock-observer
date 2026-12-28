@@ -57,11 +57,22 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: transparent;
 
 /* Objectives just won. Below the Rejuvenator's marker, so they never cover it. */
 .popups { position: absolute; left: 0; right: 0; top: 128px; display: grid; justify-items: center; gap: 6px; }
-.popup { max-width: 860px; display: flex; animation: pop .25s ease-out; font: 900 26px/46px var(--display); white-space: nowrap; }
+.popup { max-width: 820px; display: flex; animation: pop .25s ease-out; font: 900 26px/46px var(--display); white-space: nowrap; }
 .popup b { min-width: 0; padding: 0 16px; overflow: hidden; text-overflow: ellipsis; background: var(--team); font-weight: 900; }
 .popup b:empty { display: none; }
 .popup span { flex: none; padding: 0 16px; background: var(--dark); color: #fff; }
 @keyframes pop { from { opacity: 0; transform: translateY(-14px); } }
+
+/* The last kills, newest on top: killer (with who helped), then the victim. */
+.feed { position: absolute; right: 40px; top: 128px; display: grid; justify-items: end; gap: 5px; }
+.kill { display: flex; height: 40px; animation: pop .25s ease-out; font: 900 21px/40px var(--display); white-space: nowrap; }
+.kill .badge { width: 40px; height: 40px; }
+.kill .part { display: flex; background: var(--fill); }
+.kill .part > b { max-width: 135px; padding: 0 9px; overflow: hidden; text-overflow: ellipsis; font-weight: 900; }
+.kill .helpers { display: flex; align-items: center; gap: 2px; padding-right: 5px; }
+.kill .helpers:empty { display: none; }
+.kill .helpers .badge { width: 22px; height: 22px; font-size: 12px; }
+.kill .how { padding: 0 9px; background: var(--dark); color: #fff; font-size: 17px; }
 
 .card { position: absolute; left: 40px; bottom: 40px; width: 560px; height: 196px; display: grid; grid-template-columns: 126px minmax(0, 1fr); background: var(--fill); }
 .card > .badge { width: 126px; height: 196px; font-size: 64px; }

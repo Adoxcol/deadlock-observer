@@ -123,6 +123,24 @@ function drawPopups(list) {
   });
 }
 
+/** A kill's line never changes, so it is drawn once. */
+function killLine(k) {
+  const face = (h, alive) => { const b = make('span', 'badge'); badge(b, { ...h, alive }, 'icon'); return b; };
+  const name = (h) => make('b', '', h.name ?? h.hero ?? '?'); const side = (h) => `part ${h.team === 2 ? 'amber' : 'sapphire'}`;
+  const node = make('div', 'kill'); node.dataset.id = k.id;
+  if (k.killer) node.append(make('span', side(k.killer), face(k.killer, true), name(k.killer), make('span', 'helpers', ...k.assists.map((h) => face(h, true)))));
+  node.append(make('span', 'how', k.firstBlood ? 'FIRST BLOOD' : k.killer ? '▶' : 'DIED'), make('span', side(k.victim), name(k.victim), face(k.victim, false)));
+  return node;
+}
+function drawFeed(list) {
+  const box = $('feed');
+  for (const node of [...box.children]) if (!list.some((k) => k.id === node.dataset.id)) node.remove();
+  list.forEach((k, i) => {
+    const node = [...box.children].find((x) => x.dataset.id === k.id) ?? killLine(k);
+    if (box.children[i] !== node) box.insertBefore(node, box.children[i] ?? null);
+  });
+}
+
 let shown = null;
 /** An ability's or item's icon in `node`; its dark tile until it loads, or when there is none. */
 function icon(node, id) {
@@ -197,11 +215,11 @@ async function poll() {
     const view = await get('/api/overlay');
     // Before anything is drawn: the bar must not start with the wrong names.
     if (view.show !== setupIs) { setup = await get('/api/overlay/show'); setupIs = view.show; }
-    drawBar(view.bar); drawCard(view.card); drawPopups(view.popups ?? []);
+    drawBar(view.bar); drawCard(view.card); drawPopups(view.popups ?? []); drawFeed(view.feed ?? []);
     freshAt = Date.now();
   } catch {
     // The spectator is off between matches, and comes back on the same address.
-    if (Date.now() - freshAt > STALE_MS) { drawBar(null); drawCard(null); drawPopups([]); }
+    if (Date.now() - freshAt > STALE_MS) { drawBar(null); drawCard(null); drawPopups([]); drawFeed([]); }
   }
   setTimeout(poll, POLL_MS);
 }

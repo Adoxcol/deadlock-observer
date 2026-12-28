@@ -214,7 +214,7 @@ export const SPECTATE_KEYS = `Keys (type, then Enter):
   :cue <fight>|off     show a coming fight when it reaches the picture, then back to the director (fight numbers: the control room)
   :clip [title]        save what OBS's replay buffer holds now   :clips auto on|off   save each fight on camera by itself
   :clips               the clips saved so far                    :scene <name>        switch OBS to that scene
-  :overlay bar|card|popups on|off   the stream overlay's pieces: team bar, player card, objective pop-ups (its link: the control room)
+  :overlay bar|card|popups|feed on|off   the stream overlay's pieces: team bar, player card, objective pop-ups, kill feed
   :status   :roster    :playcast    !<console command>     :quit (or Ctrl+C)`;
 
 /** Commands the agent sends, logged from its notes (with what they mean) rather than as they go out. */
@@ -505,7 +505,7 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
   });
 
   // The stream overlay (overlay.ts): what the picture has reached, for a browser source in OBS.
-  const pieces: OverlaySwitches = { teamBar: o.overlay?.teamBar ?? true, card: o.overlay?.card ?? true, popups: o.overlay?.popups ?? true };
+  const pieces: OverlaySwitches = { teamBar: o.overlay?.teamBar ?? true, card: o.overlay?.card ?? true, popups: o.overlay?.popups ?? true, feed: o.overlay?.feed ?? true };
   const overlayInput = (now: number): OverlayInput => {
     const s = agent.status(now);
     // The card needs to know whose view it is: not while a person has the camera, in free cam, or with the console gone.
@@ -789,11 +789,12 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
           break;
         }
         case 'overlay': {
-          const m = /^(bar|card|popups) (on|off)$/.exec(arg); const is = (on: boolean) => (on ? 'on' : 'off');
-          if (!m) { out(`usage: :overlay bar on|off, :overlay card on|off  or  :overlay popups on|off (now: team bar ${is(pieces.teamBar)}, player card ${is(pieces.card)}, pop-ups ${is(pieces.popups)})`); break; }
-          pieces[m[1] === 'bar' ? 'teamBar' : m[1] === 'card' ? 'card' : 'popups'] = m[2] === 'on';
+          const m = /^(bar|card|popups|feed) (on|off)$/.exec(arg); const is = (on: boolean) => (on ? 'on' : 'off');
+          if (!m) { out(`usage: :overlay bar on|off, :overlay card on|off, :overlay popups on|off  or  :overlay feed on|off (now: team bar ${is(pieces.teamBar)}, player card ${is(pieces.card)}, pop-ups ${is(pieces.popups)}, kill feed ${is(pieces.feed)})`); break; }
+          const [piece, title] = ({ bar: ['teamBar', 'team bar'], card: ['card', 'player card'], popups: ['popups', 'pop-ups'], feed: ['feed', 'kill feed'] } as const)[m[1] as 'bar' | 'card' | 'popups' | 'feed'];
+          pieces[piece] = m[2] === 'on';
           o.onOverlay?.({ ...pieces });
-          out(`${wall()}  overlay: ${m[1] === 'bar' ? 'team bar' : m[1] === 'card' ? 'player card' : 'pop-ups'} ${m[2]}`);
+          out(`${wall()}  overlay: ${title} ${m[2]}`);
           break;
         }
         case 'scene': {

@@ -1082,10 +1082,13 @@ back. Not yet with a real OBS: a refused password, reconnecting, a buffer of 45 
 
 ### Stream overlay
 
-A transparent page for OBS with three pieces: the **team bar** (teams, heroes, kills, souls, the match clock and the souls lead) at the top, **pop-ups** under it when a team wins an objective, and the **player card** (the hero on camera) at the bottom left. There is no kill feed yet.
+A transparent page for OBS with four pieces: the **team bar** (teams, heroes, kills, souls, the match clock and the souls lead) at the top, **pop-ups** under it when a team wins an objective, the **kill feed** at the top right, and the **player card** (the hero on camera) at the bottom left.
 
 In the team bar the dead are struck out, a small bar under each hero is their health, and a red diamond on one means their ultimate is ready.
 A team's kills are its heroes' kills added up. The souls lead is in the colour of the team that's ahead.
+
+The kill feed shows up to five kills, newest first, for 8 s of game time each: the killer, small portraits of who assisted, and the victim, each in
+their team's colour. The first blood is named. "DIED" means no player is known to have got the kill. A kill shows together with its death on the bar.
 
 **Objectives** (`objectives.ts`). While a team has the Rejuvenator, a marker under its half of the bar shows the charges left and the time.
 A pop-up in the winner's colour stays 7 s for the Rejuvenator (taken, or stolen from the team that killed the Mid-Boss), the Rift, the Soul Urn,
@@ -1110,7 +1113,7 @@ without its ability and item lists the card shows the ultimate as text and no it
 1. Control room, Clips card, Overlay: **Copy OBS link** (this PC only).
 2. OBS on the same PC: add a **Browser** source, paste the link, width 1920, height 1080, above the game capture. Turn on "Refresh browser
    when scene becomes active": a source loaded before the spectator ran stays empty until it's refreshed.
-3. **Team bar**, **Player card** and **Pop-ups** turn each piece on and off (`:overlay bar|card|popups on|off`, host only). The choice is kept.
+3. **Team bar**, **Player card**, **Pop-ups** and **Kill feed** turn each piece on and off (`:overlay bar|card|popups|feed on|off`, host only). The choice is kept.
 
 **Match setup** (Clips card, Overlay; host only) sets each side's team name, logo and games won, and the series length (best of 1, 3, 5 or 7).
 Nothing changes on stream until **Update stream**. **Swap sides** is for teams that change sides between games. Without a name the side's own
@@ -1138,7 +1141,7 @@ can't reach it. It stays the same across starts: the launcher keeps the key (`ov
 uses port 41730 (`overlayPort`) unless `controlPort` is set. If another program has that port, the app takes a free one for that start and says so.
 With `spectate --control` the key is new each run. Crash reports have the key removed.
 
-Tested in `observer.overlay.test.ts` and `observer.objectives.test.ts`, with a whole run on the synthetic match. The first team bar and card were seen in a real OBS (browser source) on a made-up match; the pop-ups, the marker and the fuller card only in a browser.
+Tested in `observer.overlay.test.ts` and `observer.objectives.test.ts`, with a whole run on the synthetic match. The first team bar and card were seen in a real OBS (browser source) on a made-up match; the pop-ups, the marker, the kill feed and the fuller card only in a browser.
 **Not yet on a live match**: where the pieces sit against Deadlock's own spectator display is unchecked, and so is the timing against a real
 picture.
 
