@@ -91,6 +91,7 @@ export interface ObserverSettings {
   /** The stream overlay's pieces that are on (overlay.ts). */
   overlayTeamBar: boolean;
   overlayCard: boolean;
+  overlayPopups: boolean;
   /** The key in the overlay's link, made once and kept so the browser source in OBS keeps working. Null: made at the next start. */
   overlayKey: string | null;
   /**
@@ -119,7 +120,7 @@ export const DEFAULT_SETTINGS: ObserverSettings = {
   liveEventsUrl: 'http://localhost:3000', downloadAhead: 3, aheadLiveEventsUrl: 'http://localhost:3002', proxyPort: 3129, port: 2121, target: 'entity', slotOffset: 0, anticipationSec: 1.5, leadSec: null, plan: true,
   framing: false, overview: false, cleanFeed: false, controlPort: null,
   obsAddress: null, obsPassword: null, autoClips: true, clipKills: 2,
-  overlayTeamBar: true, overlayCard: true, overlayKey: null, overlayPort: 41730,
+  overlayTeamBar: true, overlayCard: true, overlayPopups: true, overlayKey: null, overlayPort: 41730,
   watch: 'playcast', lastMatch: null, outDir: 'recordings', profile: null, matchFrom: 'client', deadlockDir: null,
 };
 
@@ -163,6 +164,7 @@ export function loadSettings(path: string): { settings: ObserverSettings; existe
   take('clipKills', int(1, 12), 'a whole number from 1 to 12');
   take('overlayTeamBar', (v) => typeof v === 'boolean', 'true or false');
   take('overlayCard', (v) => typeof v === 'boolean', 'true or false');
+  take('overlayPopups', (v) => typeof v === 'boolean', 'true or false');
   take('overlayKey', (v) => v === null || (typeof v === 'string' && /^[\w-]{16,100}$/.test(v)), 'at least 16 letters and digits, or null');
   take('overlayPort', int(1024, 65535), 'a port number (1024-65535)');
   // "spectator" (before broadcast and lobby were told apart) meant a slot in the lobby, the safe reading: cuts are held.
@@ -645,8 +647,8 @@ async function launch(o: StartOptions, s: ObserverSettings, feed: Feed): Promise
     obs: s.obsAddress ? { address: s.obsAddress, password: s.obsPassword } : null, autoClips: s.autoClips, clipKills: s.clipKills,
     onObs: (login) => { s.obsAddress = login?.address ?? null; s.obsPassword = login?.password ?? null; saveSettings(o.settingsPath, s); },
     onAutoClips: (on) => { s.autoClips = on; saveSettings(o.settingsPath, s); },
-    overlayKey: s.overlayKey ?? undefined, overlay: { teamBar: s.overlayTeamBar, card: s.overlayCard },
-    onOverlay: (on) => { s.overlayTeamBar = on.teamBar; s.overlayCard = on.card; saveSettings(o.settingsPath, s); },
+    overlayKey: s.overlayKey ?? undefined, overlay: { teamBar: s.overlayTeamBar, card: s.overlayCard, popups: s.overlayPopups }, objectives: true,
+    onOverlay: (on) => { s.overlayTeamBar = on.teamBar; s.overlayCard = on.card; s.overlayPopups = on.popups; saveSettings(o.settingsPath, s); },
     show, onShow: (next) => { saveShow(showPath, next); show = next; },
     playcast, picture, tvDebug: true, signal, thisPc, cutCfg,
     gameLog: dry || !deadlockDir ? null : consoleLogPath(deadlockDir),

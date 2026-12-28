@@ -9,7 +9,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { PortraitSize, PortraitSource } from './portraits.js';
+import type { Portrait, PortraitSize, PortraitSource } from './portraits.js';
 import { RemoteSessions, type RemoteGuest, type RemoteTransport } from './remoteSessions.js';
 import { startRemoteTunnel, TUNNEL_HOST, type RemoteTunnel, type TunnelFactory } from './tunnel.js';
 
@@ -44,6 +44,8 @@ export interface ControlOptions {
   pages?: string | null;
   /** Hero portraits for the page (`portraits.ts`); null or unset serves none, and the page shows letters instead. */
   portraits?: PortraitSource | null;
+  /** Ability and item icons for the overlay's player card, by live-events ID; unset serves none. */
+  icons?: (id: number) => Promise<Portrait | null>;
   tunnelFactory?: TunnelFactory;
 }
 
@@ -70,6 +72,9 @@ const PAGES: Record<string, { file: string; type: string }> = {
 const PAGE_POLICY = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 /** A hero's portrait: `/hero/<hero id>/icon` or `/hero/<hero id>/card`. */
 const PORTRAIT_PATH = /^\/hero\/(\d{1,4})\/(icon|card)$/;
+
+/** An ability's or item's icon: `/icon/<id>`. */
+const ICON_PATH = /^\/icon\/(\d{1,10})$/;
 
 /** The desktop API stays local even when the separate phone listener is enabled. */
 export const CONTROL_HOST = '127.0.0.1';
@@ -110,6 +115,7 @@ function lanAddresses(): string[] {
  * - `GET /overlay`: the stream overlay's page, for OBS on this PC, and `GET /api/overlay` what it draws. That takes the
  *   overlay's own key instead of the token, and the key opens nothing else. `GET /api/overlay/link`: its address (token).
  * - `GET /api/overlay/show` (the overlay's key), `GET` and `POST /api/show` (token, this PC only): the match setup, show.ts.
+ * - `GET /icon/<id>`: an ability's or item's icon (`icons`), without the token like the portraits below; this PC only.
  * - `GET /hero/<id>/icon|card`: a hero's portrait (`portraits`), also without the token. An `<img>` can't send one, and
  *   a portrait is the same public art for everyone.
  */
@@ -285,7 +291,7 @@ export class ControlServer {
     const origins = remote === 'internet' ? [this.tunnel?.url] : local.map((h) => `http://${h}`);
     if (origin !== undefined && !origins.includes(origin)) return this.json(res, 403, { error: 'requests from other sites are refused' });
     const path = (req.url ?? '/').split('?')[0] ?? '/';
-    if (remote && (path.startsWith('/api/remote') || path === '/api/internet' || path === '/api/participants' || path === '/api/obs' || path === '/api/show' || path.startsWith('/overlay') || path.startsWith('/api/overlay'))) return this.json(res, 403, { error: 'Only the host PC can change this.' });
+    if (remote && (path.startsWith('/api/remote') || path === '/api/internet' || path === '/api/participants' || path === '/api/obs' || path === '/api/show' || path.startsWith('/overlay') || path.startsWith('/icon/') || path.startsWith('/api/overlay'))) return this.json(res, 403, { error: 'Only the host PC can change this.' });
     if (remote && path === '/api/pair' && req.method === 'POST') {
       if (Date.now() > this.pairUntil || this.pairAttempts >= 10) return this.json(res, 429, { error: 'Join code expired or locked. Ask the host for a new code.' });
       if (!this.pairCode || req.headers.authorization !== `Bearer ${this.pairCode}`) { this.pairAttempts++; return this.json(res, 401, { error: 'Incorrect pairing code.' }); }
@@ -301,7 +307,12 @@ export class ControlServer {
     const page = PAGES[path];
     if (page && this.o.pages && req.method === 'GET') return this.page(res, this.o.pages, page);
     const hero = PORTRAIT_PATH.exec(path);
-    if (hero && req.method === 'GET') return this.portrait(res, Number(hero[1]), hero[2] as PortraitSize);
+    if (hero && req.method === 'GET') {
+      const source = this.o.portraits;
+      return this.picture(res, source ? source(Number(hero[1]), hero[2] as PortraitSize) : null, `portrait for hero ${hero[1]}`);
+    }
+    const icon = ICON_PATH.exec(path);
+    if (icon && req.method === 'GET') return this.picture(res, this.o.icons?.(Number(icon[1])) ?? null, `icon ${icon[1]}`);
     if (path === '/api/overlay' && this.o.handlers.overlay) {
       if (req.method !== 'GET') return this.json(res, 405, { error: `not with ${req.method}` });
       if (!this.authorized(req.headers.authorization, this.overlayKey)) return this.json(res, 401, { error: "send the overlay's key" });
@@ -418,11 +429,10 @@ export class ControlServer {
     res.end(body);
   }
 
-  private portrait(res: ServerResponse, heroId: number, size: PortraitSize) {
-    const source = this.o.portraits;
-    if (!source) return this.json(res, 404, { error: 'no hero portraits on this server' });
-    source(heroId, size).then((p) => {
-      if (!p) return this.json(res, 404, { error: `no portrait for hero ${heroId}` });
+  private picture(res: ServerResponse, from: Promise<Portrait | null> | null, what: string) {
+    if (!from) return this.json(res, 404, { error: 'no pictures on this server' });
+    from.then((p) => {
+      if (!p) return this.json(res, 404, { error: `no ${what}` });
       if (res.headersSent) return;
       // The browser keeps it for the run, so a log full of heroes doesn't ask again for each line.
       res.writeHead(200, {

@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { PORTRAIT_RETRY_MS, portraitSource } from '../src/observer/portraits.js';
+import { describe, expect, it, vi } from 'vitest';
+import { gameArt, PORTRAIT_RETRY_MS, portraitSource } from '../src/observer/portraits.js';
 
 // SYNTHETIC TEST DATA only: a fake hero assets API with made-up addresses and bytes.
 
@@ -32,6 +32,43 @@ function fakeApi(o: { listFails?: number } = {}) {
   }) as typeof fetch;
   return { calls, fetchImpl };
 }
+
+describe('abilities and items (portraits.ts)', () => {
+  const ability = (id: number, n: number) => ({ type: 'ability', id, class_name: `ab_${n}`, image_webp: `https://img.test/ab${n}.webp` });
+  const api = (fails = 0) => {
+    const calls: string[] = [];
+    const fetchImpl = (async (url: string) => {
+      calls.push(url);
+      if (url.endsWith('/assets/heroes')) return fails-- > 0 ? new Response('busy', { status: 503 }) : Response.json([{ id: 7, items: { signature1: 'ab_1', signature2: 'ab_2', signature3: 'ab_3', signature4: 'ab_4' } }, { id: 8, items: { signature1: 'ab_1' } }, null]);
+      if (url.endsWith('/assets/items')) return Response.json([ability(14, 4), ability(11, 1), ability(13, 3), ability(12, 2), { type: 'upgrade', id: 50, class_name: 'up', item_slot_type: 'spirit', shop_image_webp: 'https://img.test/shop.webp', image_webp: 'https://img.test/plain.webp' }, { type: 'upgrade', id: 51, image_webp: 'http://img.test/no.webp' }, null]);
+      return new Response('RIFF', { headers: { 'content-type': 'image/webp' } });
+    }) as typeof fetch;
+    return { calls, fetchImpl };
+  };
+
+  it('gives a hero\'s abilities in key order and an item\'s kind once the lists have loaded', async () => {
+    const a = api(); const art = gameArt('https://api.test/', a.fetchImpl);
+    expect(a.calls).toEqual([]);
+    expect(art.kit(7)).toBeNull();
+    await vi.waitFor(() => expect(art.kit(7)).toEqual([11, 12, 13, 14]));
+    expect(art.kit(8)).toBeNull(); // not all four are known
+    expect([art.itemKind(50), art.itemKind(51), art.itemKind(11)]).toEqual(['spirit', null, null]);
+    expect((await art.icon(50))?.type).toBe('image/webp');
+    await art.icon(50); await art.icon(11);
+    expect(await art.icon(51)).toBeNull(); // not https: never fetched
+    expect(await art.icon(999)).toBeNull();
+    expect(a.calls).toEqual(['https://api.test/v1/assets/heroes', 'https://api.test/v1/assets/items', 'https://img.test/shop.webp', 'https://img.test/ab1.webp']);
+  });
+
+  it('tries the lists again a minute after a failure', async () => {
+    let now = 0; const a = api(1); const art = gameArt('https://api.test', a.fetchImpl, () => now);
+    expect(await art.icon(50)).toBeNull();
+    expect(await art.icon(50)).toBeNull();
+    expect(a.calls).toHaveLength(2);
+    now = PORTRAIT_RETRY_MS;
+    expect(await art.icon(50)).not.toBeNull();
+  });
+});
 
 describe('hero portraits (portraits.ts)', () => {
   it('serves the icon and card a hero has, WebP first, and fetches each once', async () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { fadedMargin } from '../src/observer/director.js';
-import { WorldModel, type HeroFrame, type KillEvent, type ObjectiveFrame, type WorldFrame } from '../src/observer/frames.js';
+import { noStats, WorldModel, type HeroFrame, type KillEvent, type ObjectiveFrame, type WorldFrame } from '../src/observer/frames.js';
 import { FightLog, timingMetrics, type KillCheck, type Segment } from '../src/observer/metrics.js';
 import { Planner, planReplay, type PlanSlot } from '../src/observer/planner.js';
 import { DEFAULT_PROFILE, resolveProfile, type DirectorConfig } from '../src/observer/profiles.js';
@@ -16,7 +16,7 @@ function hero(controller: number, team: number, x: number, y = 0, o: Partial<Her
   return {
     controller, slot: controller, name: `p${controller}`, team, heroId: null, alive: true, diedAt: null, killedBy: null,
     position: [x, y, 0], velocity: [0, 0, 0], health: 1000, maxHealth: 1000, hpRatio: 1, damageTaken: 0, damageDealt: 0, netWorth: null,
-    ultReady: null, ultCastAt: null, ...o,
+    ultReady: null, ultCastAt: null, stats: noStats(), ...o,
   };
 }
 const frame = (time: number, heroes: HeroFrame[], extra: Partial<WorldFrame> = {}): WorldFrame => ({

@@ -1,8 +1,10 @@
-import type { WorldFrame } from './frames.js';
+import type { HeroStats, WorldFrame } from './frames.js';
+import type { ObjectiveLog, Popup, Rejuv } from './objectives.js';
+import type { AbilityKit, ItemKind } from './portraits.js';
 import type { SyncSource } from './sync.js';
 
 /**
- * The stream overlay's data: the team bar and the player card (the page is `web/control/overlay.html`, a browser source in
+ * The stream overlay's data: the team bar, the player card and the pop-ups for objective wins (the page is `web/control/overlay.html`, a browser source in
  * OBS). Telemetry runs ahead of the picture, so everything here comes from the moment the picture has reached, never from
  * the newest telemetry: a viewer must not see a death or a health bar move before it happens on screen. When that moment
  * isn't known, nothing is shown.
@@ -22,24 +24,24 @@ export const BEHIND_LOG_SEC = 1.5;
 
 export interface OverlayHero {
   controller: number; slot: number | null; name: string | null; team: number; heroId: number | null;
-  alive: boolean; hpRatio: number | null; netWorth: number | null; ultReady: boolean | null;
+  alive: boolean; health: number | null; netWorth: number | null; ultReady: boolean | null; stats: HeroStats;
 }
-export interface OverlayMoment { time: number; heroes: OverlayHero[] }
+export interface OverlayMoment { time: number; tick: number; heroes: OverlayHero[] }
 
 /** The heroes' recent state by game time. */
 export class OverlayHistory {
   private kept: OverlayMoment[] = [];
 
-  add(frame: Pick<WorldFrame, 'time' | 'heroes'>) {
+  add(frame: Pick<WorldFrame, 'time' | 'tick' | 'heroes'>) {
     // Time went back (another match on the same stream): what was kept after this moment never happens.
     while (this.kept.length && this.kept[this.kept.length - 1]!.time > frame.time) this.kept.pop();
     const last = this.kept[this.kept.length - 1];
     if (last && frame.time - last.time < STEP_SEC) return;
     this.kept.push({
-      time: frame.time,
+      time: frame.time, tick: frame.tick,
       heroes: frame.heroes.map((h) => ({
         controller: h.controller, slot: h.slot, name: h.name, team: h.team, heroId: h.heroId,
-        alive: h.alive, hpRatio: h.hpRatio, netWorth: h.netWorth, ultReady: h.ultReady,
+        alive: h.alive, health: h.health, netWorth: h.netWorth, ultReady: h.ultReady, stats: h.stats,
       })),
     });
     const from = this.kept.findIndex((m) => m.time >= frame.time - KEEP_SEC);
@@ -72,12 +74,33 @@ export interface OverlayInput {
   /** The hero the camera is on; null when unknown, or when it shows no single hero. */
   onAir: number | null;
 }
-export interface OverlaySwitches { teamBar: boolean; card: boolean }
+export interface OverlaySwitches { teamBar: boolean; card: boolean; popups: boolean }
 
-export interface OverlayTeam { souls: number | null; heroes: Array<{ controller: number; heroId: number | null; hero: string | null; alive: boolean }> }
+export interface OverlayTeam {
+  /** The heroes' sums; null while one hero's is unknown. */
+  souls: number | null; kills: number | null;
+  /** The team's Rejuvenator; null without one, or when it isn't known. */
+  rejuv: Rejuv | null;
+  heroes: Array<{ controller: number; heroId: number | null; hero: string | null; alive: boolean; hpRatio: number | null; ultReady: boolean }>;
+}
+/** `tier` null: not trained yet. The fourth is the ultimate. */
+export interface OverlayAbility { id: number; tier: number | null }
+export interface OverlayCard {
+  controller: number; team: number; heroId: number | null; hero: string | null; name: string | null; alive: boolean;
+  hpRatio: number | null; health: number | null; level: number | null; souls: number | null;
+  kills: number | null; deaths: number | null; assists: number | null; heroDamage: number | null; lastHits: number | null;
+  ultReady: boolean; ultIn: number | null;
+  /** The hero's four abilities in key order; null while it isn't known which they are. */
+  abilities: OverlayAbility[] | null;
+  items: Array<{ id: number; kind: ItemKind }>;
+}
+/** The public game data the card needs (portraits.ts); null for what isn't loaded or known. */
+export interface OverlayCatalog { kit(heroId: number): AbilityKit | null; itemKind(id: number): ItemKind | null }
 export interface OverlayView {
   bar: { time: number; amber: OverlayTeam; sapphire: OverlayTeam } | null;
-  card: { controller: number; team: number; heroId: number | null; hero: string | null; name: string | null; alive: boolean; hpRatio: number | null; souls: number | null; ultReady: boolean } | null;
+  card: OverlayCard | null;
+  /** Objectives just won, newest first. */
+  popups: Popup[];
 }
 
 /** Why the overlay has nothing to show, or null when it does. */
@@ -97,22 +120,43 @@ export function overlayMoment(history: OverlayHistory, i: OverlayInput): Overlay
   return history.at(i.clientTime! - behind);
 }
 
-/** What the overlay page draws. `heroName`: a hero's name by id. */
-export function overlayView(m: OverlayMoment | null, onAir: number | null, on: OverlaySwitches, heroName: (id: number) => string): OverlayView {
-  if (!m) return { bar: null, card: null };
+/** What the overlay page draws. `heroName`: a hero's name by id. `wins`: the objectives (objectives.ts), when they're read. */
+export function overlayView(m: OverlayMoment | null, onAir: number | null, on: OverlaySwitches, heroName: (id: number) => string, catalog: OverlayCatalog, wins: ObjectiveLog | null = null): OverlayView {
+  if (!m) return { bar: null, card: null, popups: [] };
+  const rejuv = wins?.rejuv(m.tick, m.time);
   const named = (id: number | null) => (id === null ? null : heroName(id));
-  const team = (n: number): OverlayTeam => {
+  const team = (n: number, rejuv: Rejuv | null): OverlayTeam => {
     const heroes = m.heroes.filter((h) => h.team === n).sort((a, b) => (a.slot ?? 99) - (b.slot ?? 99) || a.controller - b.controller);
     // A sum with a hero missing would be a wrong number, not an old one.
-    const souls = heroes.length && heroes.every((h) => h.netWorth !== null) ? heroes.reduce((a, h) => a + h.netWorth!, 0) : null;
-    return { souls, heroes: heroes.map((h) => ({ controller: h.controller, heroId: h.heroId, hero: named(h.heroId), alive: h.alive })) };
+    const sum = (of: (h: OverlayHero) => number | null) => heroes.reduce<number | null>((a, h) => { const v = of(h); return a === null || v === null ? null : a + v; }, heroes.length ? 0 : null);
+    return {
+      souls: sum((h) => h.netWorth), kills: sum((h) => h.stats.kills), rejuv,
+      heroes: heroes.map((h) => ({ controller: h.controller, heroId: h.heroId, hero: named(h.heroId), alive: h.alive, hpRatio: life(h).hpRatio, ultReady: ultUp(h) })),
+    };
   };
   const h = on.card && onAir !== null ? m.heroes.find((x) => x.controller === onAir) : undefined;
   return {
-    bar: on.teamBar && m.heroes.length ? { time: m.time, amber: team(2), sapphire: team(3) } : null,
-    card: h ? {
-      controller: h.controller, team: h.team, heroId: h.heroId, hero: named(h.heroId), name: h.name,
-      alive: h.alive, hpRatio: h.alive ? h.hpRatio : 0, souls: h.netWorth, ultReady: h.alive && h.ultReady === true,
-    } : null,
+    bar: on.teamBar && m.heroes.length ? { time: m.time, amber: team(2, rejuv?.amber ?? null), sapphire: team(3, rejuv?.sapphire ?? null) } : null,
+    card: h ? card(h, named(h.heroId), catalog) : null,
+    popups: on.popups && wins ? wins.popups(m.tick, (c) => m.heroes.find((x) => x.controller === c)?.team ?? null) : [],
+  };
+}
+
+const ultUp = (h: OverlayHero) => h.alive && h.ultReady === true;
+/** Health, and its share of the highest seen (`healthPeak`). A dead hero's pawn can still report some. */
+function life(h: OverlayHero) {
+  const health = h.alive ? h.health : 0; const peak = h.stats.healthPeak;
+  return { health, hpRatio: health === null || !peak ? null : Math.max(0, Math.min(1, health / peak)) };
+}
+
+function card(h: OverlayHero, hero: string | null, catalog: OverlayCatalog): OverlayCard {
+  const { level, kills, deaths, assists, heroDamage, lastHits, ultIn } = h.stats;
+  const kit = h.heroId === null ? null : catalog.kit(h.heroId);
+  return {
+    controller: h.controller, team: h.team, heroId: h.heroId, hero, name: h.name, alive: h.alive,
+    ...life(h), level, souls: h.netWorth,
+    kills, deaths, assists, heroDamage, lastHits, ultReady: ultUp(h), ultIn,
+    abilities: kit && kit.map((id) => ({ id, tier: h.stats.abilities.find((a) => a.id === id)?.tier ?? null })),
+    items: h.stats.items.flatMap((id) => { const kind = catalog.itemKind(id); return kind ? [{ id, kind }] : []; }),
   };
 }

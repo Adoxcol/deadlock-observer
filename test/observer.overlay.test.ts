@@ -4,8 +4,8 @@ import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CONTROL_ROOM, ControlServer } from '../src/observer/control.js';
-import type { HeroFrame } from '../src/observer/frames.js';
-import { OverlayHistory, overlayHidden, overlayMoment, overlayView, type OverlayInput, type OverlaySwitches } from '../src/observer/overlay.js';
+import { noStats, WorldModel, type HeroFrame } from '../src/observer/frames.js';
+import { OverlayHistory, overlayHidden, overlayMoment, overlayView, type OverlayCatalog, type OverlayInput, type OverlaySwitches } from '../src/observer/overlay.js';
 import { DEFAULT_PROFILE } from '../src/observer/profiles.js';
 import { runSpectate } from '../src/observer/spectate.js';
 import { emptyShow, loadShow, MAX_LOGO, parseShow, saveShow, showVersion, type Show } from '../src/observer/show.js';
@@ -15,15 +15,16 @@ import { syntheticRecording } from './fixtures/observerSynthetic.js';
 
 const hero = (controller: number, team: number, o: Partial<HeroFrame> = {}): HeroFrame => ({
   controller, slot: controller, name: `P${controller}`, team, heroId: null, alive: true, diedAt: null, killedBy: null, position: null, velocity: [0, 0, 0],
-  health: 1000, maxHealth: 1000, hpRatio: 1, damageTaken: 0, damageDealt: 0, netWorth: 1000, ultReady: null, ultCastAt: null, ...o,
+  health: 1000, maxHealth: 1000, hpRatio: 1, damageTaken: 0, damageDealt: 0, netWorth: 1000, ultReady: null, ultCastAt: null, stats: noStats(), ...o,
 });
 const input = (o: Partial<OverlayInput> = {}): OverlayInput => ({ gated: false, lobby: false, clientTime: 100, source: 'playback', unsure: false, coarse: false, stopped: false, stale: false, onAir: null, ...o });
-const both = { teamBar: true, card: true };
+const both = { teamBar: true, card: true, popups: true };
 const name = (id: number) => `hero ${id}`;
+const none: OverlayCatalog = { kit: () => null, itemKind: () => null };
 
 /** Hero 1's net worth is the game second, so a moment says when it is from. */
 const seconds = (from: number, to: number, h = new OverlayHistory()) => {
-  for (let t = from; t <= to; t++) h.add({ time: t, heroes: [hero(1, 2, { netWorth: t }), hero(7, 3)] });
+  for (let t = from; t <= to; t++) h.add({ time: t, tick: t * 64, heroes: [hero(1, 2, { netWorth: t }), hero(7, 3)] });
   return h;
 };
 
@@ -63,29 +64,78 @@ describe('overlay state at the picture (overlay.ts)', () => {
     expect(overlayHidden(input())).toBeNull();
     for (const o of [{ gated: true }, { lobby: true }, { clientTime: null, source: null }, { source: 'assumed' as const }, { stopped: true }, { stale: true }]) {
       expect(overlayHidden(input(o))).toEqual(expect.any(String));
-      expect(overlayView(overlayMoment(h, input(o)), 1, both, name)).toEqual({ bar: null, card: null });
+      expect(overlayView(overlayMoment(h, input(o)), 1, both, name, none)).toEqual({ bar: null, card: null, popups: [] });
     }
   });
 
-  it('sums the teams in slot order, and gives no total with a hero\'s souls missing', () => {
-    const m = { time: 60, heroes: [hero(3, 2, { slot: 1, netWorth: 500, heroId: 7, alive: false }), hero(2, 2, { slot: 2, netWorth: 700 }), hero(7, 3, { netWorth: null })] };
-    const { bar } = overlayView(m, null, both, name);
+  it('sums the teams in slot order, and gives no total with a hero\'s souls or kills missing', () => {
+    const m = { time: 60, tick: 3840, heroes: [hero(3, 2, { slot: 1, netWorth: 500, heroId: 7, alive: false, ultReady: true, stats: { ...noStats(), kills: 4, healthPeak: 1000 } }), hero(2, 2, { slot: 2, netWorth: 700, health: 250, ultReady: true, stats: { ...noStats(), kills: 0, healthPeak: 1000 } }), hero(7, 3, { netWorth: null })] };
+    const { bar } = overlayView(m, null, both, name, none);
     expect(bar).toEqual({
       time: 60,
-      amber: { souls: 1200, heroes: [{ controller: 3, heroId: 7, hero: 'hero 7', alive: false }, { controller: 2, heroId: null, hero: null, alive: true }] },
-      sapphire: { souls: null, heroes: [{ controller: 7, heroId: null, hero: null, alive: true }] },
+      amber: { souls: 1200, kills: 4, rejuv: null, heroes: [{ controller: 3, heroId: 7, hero: 'hero 7', alive: false, hpRatio: 0, ultReady: false }, { controller: 2, heroId: null, hero: null, alive: true, hpRatio: 0.25, ultReady: true }] },
+      sapphire: { souls: null, kills: null, rejuv: null, heroes: [{ controller: 7, heroId: null, hero: null, alive: true, hpRatio: null, ultReady: false }] },
     });
   });
 
   it('puts the hero on camera on the card, and each piece has its own switch', () => {
-    const m = { time: 60, heroes: [hero(1, 2, { hpRatio: 0.4, ultReady: true }), hero(7, 3, { alive: false, hpRatio: 0.2, ultReady: true })] };
-    expect(overlayView(m, 1, both, name).card).toMatchObject({ controller: 1, name: 'P1', alive: true, hpRatio: 0.4, souls: 1000, ultReady: true });
+    const m = { time: 60, tick: 3840, heroes: [hero(1, 2, { health: 400, ultReady: true, stats: { ...noStats(), healthPeak: 1000 } }), hero(7, 3, { alive: false, health: 200, ultReady: true, stats: { ...noStats(), healthPeak: 1000 } })] };
+    expect(overlayView(m, 1, both, name, none).card).toMatchObject({ controller: 1, name: 'P1', alive: true, hpRatio: 0.4, souls: 1000, ultReady: true });
     // Dead: a pawn can still report health.
-    expect(overlayView(m, 7, both, name).card).toMatchObject({ alive: false, hpRatio: 0, ultReady: false });
-    expect(overlayView(m, null, both, name).card).toBeNull();
-    expect(overlayView(m, 99, both, name).card).toBeNull();
-    expect(overlayView(m, 1, { teamBar: false, card: true }, name)).toMatchObject({ bar: null, card: { controller: 1 } });
-    expect(overlayView(m, 1, { teamBar: true, card: false }, name)).toMatchObject({ bar: { time: 60 }, card: null });
+    expect(overlayView(m, 7, both, name, none).card).toMatchObject({ alive: false, hpRatio: 0, health: 0, ultReady: false });
+    expect(overlayView(m, null, both, name, none).card).toBeNull();
+    expect(overlayView(m, 99, both, name, none).card).toBeNull();
+    expect(overlayView(m, 1, { teamBar: false, card: true }, name, none)).toMatchObject({ bar: null, card: { controller: 1 } });
+    expect(overlayView(m, 1, { teamBar: true, card: false }, name, none)).toMatchObject({ bar: { time: 60 }, card: null });
+  });
+});
+
+describe('the player card\'s stats (frames.ts, overlay.ts)', () => {
+  /** One hero's updates through the world model, at game second `t` (server clock 100 s ahead of it). */
+  const world = () => {
+    const w = new WorldModel(DEFAULT_PROFILE.world);
+    const send = (event: string, t: number, d: object) => w.apply(event, { tick: (t + 100) * 64, game_time: t, ...d }, t * 1000);
+    return {
+      w,
+      ctl: (t: number, d: object = {}) => send('player_controller_entity_update', t, { entity_index: 1, team: 2, player_slot: 1, pawn: 101, hero_id: 7, steam_name: 'Ana', ...d }),
+      pawn: (t: number, d: object = {}) => send('player_pawn_entity_update', t, { entity_index: 101, controller: 1, health: 500, max_health: 1000, ...d }),
+    };
+  };
+  const catalog: OverlayCatalog = { kit: (id) => (id === 7 ? [11, 12, 13, 14] : null), itemKind: (id) => (id === 50 ? 'spirit' : null) };
+  const cardOf = (w: WorldModel) => { const f = w.frame()!; return overlayView({ time: f.time, heroes: f.heroes }, 1, both, name, catalog).card!; };
+
+  it('shows abilities in key order, with their upgrades and the ultimate\'s countdown', () => {
+    const { w, ctl, pawn } = world();
+    pawn(10, { level: 12 });
+    ctl(10, {
+      kills: 7, deaths: 2, assists: 4, last_hits: 83, hero_damage: 14853, net_worth: 16863, ultimate_trained: true, ultimate_cooldown_end: 152,
+      upgrades: [50, 999], ability_upgrades: [{ ability_id: 14, unlocked: true, tier: 1 }, { ability_id: 11, unlocked: true, tier: 3 }, { ability_id: 12, unlocked: false, tier: 2 }, { ability_id: 77, unlocked: true, tier: 0 }],
+    });
+    expect(cardOf(w)).toMatchObject({
+      level: 12, kills: 7, deaths: 2, assists: 4, lastHits: 83, heroDamage: 14853, souls: 16863, health: 500, hpRatio: 0.5, ultReady: false, ultIn: 42,
+      abilities: [{ id: 11, tier: 3 }, { id: 12, tier: null }, { id: 13, tier: null }, { id: 14, tier: 1 }],
+      items: [{ id: 50, kind: 'spirit' }], // one the item list doesn't know is left out
+    });
+    pawn(52);
+    expect(cardOf(w)).toMatchObject({ ultReady: true, ultIn: 0 });
+  });
+
+  it('keeps the health bar right when the reported maximum lags', () => {
+    const { w, ctl, pawn } = world();
+    ctl(1); pawn(1, { health: 1000 });
+    expect(cardOf(w).hpRatio).toBe(1);
+    pawn(2, { health: 2000 });
+    expect(cardOf(w).hpRatio).toBe(1);
+    // Against the reported 1000 this would still be a full bar.
+    pawn(3, { health: 1500 });
+    expect(cardOf(w)).toMatchObject({ health: 1500, hpRatio: 0.75 });
+    pawn(4, { health: 1500, max_health: 3000 });
+    expect(cardOf(w).hpRatio).toBe(0.5);
+  });
+
+  it('says nothing it has not been told', () => {
+    const { w, pawn } = world(); pawn(1, { team: 2, hero_id: 9, health: null, max_health: null });
+    expect(cardOf(w)).toMatchObject({ level: null, kills: null, heroDamage: null, health: null, hpRatio: null, ultIn: null, abilities: null, items: [] });
   });
 });
 
@@ -153,6 +203,14 @@ describe('the overlay\'s link (control.ts)', () => {
     }
   });
 
+  it('serves ability and item icons', async () => {
+    const s = await make({ icons: async (id) => (id === 50 ? { type: 'image/webp', body: Buffer.from('RIFF') } : null) });
+    const r = await fetch(`${s.url}/icon/50`);
+    expect([r.status, r.headers.get('content-type'), await r.text()]).toEqual([200, 'image/webp', 'RIFF']);
+    expect((await fetch(`${s.url}/icon/51`)).status).toBe(404);
+    expect((await fetch(`${(await make()).url}/icon/50`)).status).toBe(404);
+  });
+
   it('lets the control room change the match setup, and the overlay only read it', async () => {
     let show: Show = emptyShow();
     const s = await make({ handlers: { state: () => ({}), command: () => [], overlay: () => ({}), show: { get: () => show, set: (b) => { show = parseShow(b); } } } });
@@ -182,7 +240,7 @@ describe('the overlay\'s link (control.ts)', () => {
       const r = request({ host: '127.0.0.1', port, path, headers: { host: 'observer-remote.local', authorization: `Bearer ${auth}` } }, (res) => { res.resume(); resolve(res.statusCode); });
       r.on('error', reject); r.end();
     });
-    for (const path of ['/overlay', '/overlay.js', '/api/overlay', '/api/overlay/link', '/api/overlay/show', '/api/show']) for (const auth of [KEY, TOKEN]) expect(await status(path, auth)).toBe(403);
+    for (const path of ['/overlay', '/overlay.js', '/api/overlay', '/api/overlay/link', '/api/overlay/show', '/api/show', '/icon/50']) for (const auth of [KEY, TOKEN]) expect(await status(path, auth)).toBe(403);
   });
 });
 
@@ -215,14 +273,14 @@ describe('the overlay on a whole run (spectate.ts)', () => {
       expect(alive(view)).toBe(true);
       expect(view.bar.time).toBeLessThanOrEqual(state.picture.showing);
       expect(view.card).toMatchObject({ controller: 1, name: 'Ana', alive: true });
-      expect(state.overlay).toEqual({ teamBar: true, card: true, hidden: null, estimated: false });
+      expect(state.overlay).toEqual({ teamBar: true, card: true, popups: true, hidden: null, estimated: false });
       // It dies on the overlay once the picture gets there.
       await vi.waitFor(async () => { const v = await get('/api/overlay', key); expect(alive(v)).toBe(false); expect(v.bar.time).toBeGreaterThanOrEqual(9.3); }, { timeout: 6000, interval: 50 });
 
       expect(await cmd(':overlay bar off')).toMatch(/overlay: team bar off/);
       expect((await get('/api/overlay', key)).bar).toBeNull();
       expect(await cmd(':overlay nope')).toMatch(/usage: :overlay bar on\|off/);
-      expect(kept).toEqual([{ teamBar: false, card: true }]);
+      expect(kept).toEqual([{ teamBar: false, card: true, popups: true }]);
       // With a person on the camera nobody knows whose view it is; a lobby slot's picture is ahead of telemetry.
       await cmd(':pause');
       expect((await get('/api/overlay', key)).card).toBeNull();

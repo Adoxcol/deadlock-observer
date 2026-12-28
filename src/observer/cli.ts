@@ -272,7 +272,7 @@ async function spectate(args: string[]) {
     leadSec: num('lead', values.lead, null), anticipationSec: anticipation, plan: !values['no-plan'],
     framing: !!values.framing, overview: !!values.overview, cleanFeed: !!values['clean-feed'],
     restoreCfg: values['clean-feed'] && port !== null ? restoreCfgPath() : null,
-    controlPort: control,
+    controlPort: control, objectives: true,
     obs: obs ? { address: obs, password: env('OBS_PASSWORD') ?? null } : null, autoClips: !values['no-auto-clips'], clipKills,
     playcast: !!values.playcast, picture: watch, tvDebug: !values['no-tv-debug'], signal: stopSignal(),
     thisPc: pcAccounts(systemSteamReader()),

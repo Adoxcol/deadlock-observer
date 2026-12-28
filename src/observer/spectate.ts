@@ -12,9 +12,10 @@ import { cueHeldAt, cueStep, deadInPicture, upcomingFights, type Cue } from './u
 import { formatReplay, heroName } from './replay.js';
 import { NetconLink, type NetconState } from './netcon.js';
 import { ObsClient, obsAddress } from './obs.js';
+import { ObjectiveLog, readObjectives } from './objectives.js';
 import { OverlayHistory, overlayHidden, overlayMoment, overlayView, type OverlayInput, type OverlaySwitches } from './overlay.js';
 import { emptyShow, parseShow, showVersion, type Show } from './show.js';
-import { portraitSource } from './portraits.js';
+import { gameArt, portraitSource } from './portraits.js';
 import { ProbeLog } from './probe.js';
 import type { DirectorConfig } from './profiles.js';
 import { runRecord, type RecordOptions } from './record.js';
@@ -106,7 +107,9 @@ export interface SpectateOptions {
   onAutoClips?: (on: boolean) => void;
   /** The stream overlay's key (control.ts); a fresh random one per run when unset, so its link then changes each run. */
   overlayKey?: string;
-  /** The overlay's pieces that are on (overlay.ts). Both, when unset. */
+  /** Read objective wins from deadlock-api for the overlay (objectives.ts). Off unless set; needs the control API and a broadcast URL. */
+  objectives?: boolean;
+  /** The overlay's pieces that are on (overlay.ts). All, when unset. */
   overlay?: OverlaySwitches;
   /** Called when `:overlay` changes them, to keep them for the next match. */
   onOverlay?: (on: OverlaySwitches) => void;
@@ -211,7 +214,7 @@ export const SPECTATE_KEYS = `Keys (type, then Enter):
   :cue <fight>|off     show a coming fight when it reaches the picture, then back to the director (fight numbers: the control room)
   :clip [title]        save what OBS's replay buffer holds now   :clips auto on|off   save each fight on camera by itself
   :clips               the clips saved so far                    :scene <name>        switch OBS to that scene
-  :overlay bar|card on|off   the stream overlay's team bar and player card (its link for OBS: the control room)
+  :overlay bar|card|popups on|off   the stream overlay's pieces: team bar, player card, objective pop-ups (its link: the control room)
   :status   :roster    :playcast    !<console command>     :quit (or Ctrl+C)`;
 
 /** Commands the agent sends, logged from its notes (with what they mean) rather than as they go out. */
@@ -373,6 +376,13 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
   cut?.(null);
   const agentLink: AgentLink = dry ? new DryLink(log, cut) : { get verified() { return link?.verified ?? false; }, send: (c) => sendRaw(c) };
   const history = new OverlayHistory();
+  const wins = new ObjectiveLog(); let readingWins = false;
+  /** Once the broadcast is known and the roster check has passed. */
+  const openWins = () => {
+    if (!o.objectives || o.controlPort == null || readingWins || !broadcastUrl || agent.gate) return;
+    readingWins = true;
+    void readObjectives({ apiUrl: o.stream.apiUrl, broadcastUrl, into: wins, signal: stop.signal, fetchImpl: o.stream.fetchImpl, log: (s) => log(`${wall()}  ${s}`) });
+  };
   const agent = new SpectatorAgent({
     profile: o.profile, link: agentLink, targeting: o.targeting, anticipationSec: o.anticipationSec, plan: o.plan, onNote,
     onFrame: (f) => history.add(f),
@@ -495,7 +505,7 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
   });
 
   // The stream overlay (overlay.ts): what the picture has reached, for a browser source in OBS.
-  const pieces: OverlaySwitches = { teamBar: o.overlay?.teamBar ?? true, card: o.overlay?.card ?? true };
+  const pieces: OverlaySwitches = { teamBar: o.overlay?.teamBar ?? true, card: o.overlay?.card ?? true, popups: o.overlay?.popups ?? true };
   const overlayInput = (now: number): OverlayInput => {
     const s = agent.status(now);
     // The card needs to know whose view it is: not while a person has the camera, in free cam, or with the console gone.
@@ -507,8 +517,9 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
       stopped: agent.pictureStopped(now), stale: agent.run.isStale(now), onAir: known ? s.onAir?.controller ?? null : null,
     };
   };
+  const art = gameArt(o.stream.apiUrl);
   let show = o.show ?? emptyShow(); let showIs = showVersion(show);
-  const overlayNow = () => { const i = overlayInput(Date.now()); return { ...overlayView(overlayMoment(history, i), i.onAir, pieces, heroName), show: showIs }; };
+  const overlayNow = () => { const i = overlayInput(Date.now()); return { ...overlayView(overlayMoment(history, i), i.onAir, pieces, heroName, art, wins), show: showIs }; };
   const overlayState = (now: number) => {
     const i = overlayInput(now); const why = overlayHidden(i);
     return { ...pieces, hidden: why ?? (overlayMoment(history, i) ? null : "there is no telemetry for the picture's moment yet"), estimated: i.source === 'estimated' };
@@ -536,7 +547,7 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
     });
     link.start();
   };
-  if (!guard) { openConsole(); openObs(); }
+  if (!guard) { openConsole(); openObs(); openWins(); }
 
   log([
     `Smart Observer spectator. Profile "${o.profile.name}"${o.profile.untuned ? ' (UNTUNED: placeholder numbers until tuned on real recordings)' : ''}.`,
@@ -778,11 +789,11 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
           break;
         }
         case 'overlay': {
-          const m = /^(bar|card) (on|off)$/.exec(arg);
-          if (!m) { out(`usage: :overlay bar on|off  or  :overlay card on|off (now: team bar ${pieces.teamBar ? 'on' : 'off'}, player card ${pieces.card ? 'on' : 'off'})`); break; }
-          pieces[m[1] === 'bar' ? 'teamBar' : 'card'] = m[2] === 'on';
+          const m = /^(bar|card|popups) (on|off)$/.exec(arg); const is = (on: boolean) => (on ? 'on' : 'off');
+          if (!m) { out(`usage: :overlay bar on|off, :overlay card on|off  or  :overlay popups on|off (now: team bar ${is(pieces.teamBar)}, player card ${is(pieces.card)}, pop-ups ${is(pieces.popups)})`); break; }
+          pieces[m[1] === 'bar' ? 'teamBar' : m[1] === 'card' ? 'card' : 'popups'] = m[2] === 'on';
           o.onOverlay?.({ ...pieces });
-          out(`${wall()}  overlay: ${m[1] === 'bar' ? 'team bar' : 'player card'} ${m[2]}`);
+          out(`${wall()}  overlay: ${m[1] === 'bar' ? 'team bar' : m[1] === 'card' ? 'player card' : 'pop-ups'} ${m[2]}`);
           break;
         }
         case 'scene': {
@@ -845,6 +856,7 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
       port: o.controlPort, token: o.controlToken, overlayKey: o.overlayKey, pages: CONTROL_ROOM,
       // Fetched from deadlock-api only when a screen shows a hero (not o.stream.fetchImpl, which is the telemetry feed).
       portraits: portraitSource(o.stream.apiUrl),
+      icons: art.icon,
       handlers: {
         state: controlState,
         overlay: overlayNow,
@@ -903,11 +915,11 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
         if (g?.verdict === 'spectator') log(`${wall(at)}  "${g.who}", a Steam account that uses this PC, is in this match on team ${g.team}, which doesn't play (a spectator slot). Allowed.`);
         if (g?.verdict === 'pass') {
           agent.gate = null; log(`${wall(at)}  roster checked: none of this PC's Steam accounts plays in this match.`);
-          openConsole(); openObs();
+          openConsole(); openObs(); openWins();
         }
         agent.event(name, data, at);
       },
-      onBroadcastUrl: (url) => { broadcastUrl = url; if (o.playcast && link?.verified && !playcastSent) playcast(); },
+      onBroadcastUrl: (url) => { broadcastUrl = url; openWins(); if (o.playcast && link?.verified && !playcastSent) playcast(); },
       onSync: (body, at) => agent.clock.broadcastSync(body, at),
     });
     recording = r.path;

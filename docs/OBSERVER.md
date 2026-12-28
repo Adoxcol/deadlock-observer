@@ -1013,6 +1013,7 @@ commands above, so a screen can do what the terminal does and nothing the agent 
 - `GET /api/events`: server-sent events, `state` (the snapshot above) every second and `log` (`{at, line}`) for each line
   the run prints. Send the token as a header: read it with `fetch`, not `EventSource`, which can't send one. At most 8 at once.
 - `GET /overlay` (with its two files), `GET /api/overlay` and `GET /api/overlay/show`: the stream overlay (below), with its own key.
+- `GET /icon/<id>`: an ability's or item's icon for the overlay, without a key, this PC only.
 - `GET` and `POST /api/show`: the match setup for the overlay (below), this PC only.
 - `GET /`, `/app.js`, `/style.css`: the control room page (below), without the token. It holds no data. Nothing else in its
   folder is served.
@@ -1081,14 +1082,35 @@ back. Not yet with a real OBS: a refused password, reconnecting, a buffer of 45 
 
 ### Stream overlay
 
-A transparent page for OBS with two pieces: the **team bar** (teams, heroes with the dead ones struck out, souls, the match clock and
-the souls lead) at the top, and the **player card** (the hero on camera: player, hero, health, souls, ultimate ready) at the bottom left.
-There is no kill feed yet.
+A transparent page for OBS with three pieces: the **team bar** (teams, heroes, kills, souls, the match clock and the souls lead) at the top, **pop-ups** under it when a team wins an objective, and the **player card** (the hero on camera) at the bottom left. There is no kill feed yet.
+
+In the team bar the dead are struck out, a small bar under each hero is their health, and a red diamond on one means their ultimate is ready.
+A team's kills are its heroes' kills added up. The souls lead is in the colour of the team that's ahead.
+
+**Objectives** (`objectives.ts`). While a team has the Rejuvenator, a marker under its half of the bar shows the charges left and the time.
+A pop-up in the winner's colour stays 7 s for the Rejuvenator (taken, or stolen from the team that killed the Mid-Boss), the Rift, the Soul Urn,
+guardians, walkers, base guardians, shrines and the Patron; the Mid-Boss's death has no team. At most three show at once, and wins of one kind
+within 10 s are counted in one. live-events doesn't say who won the first three, so all of this comes from deadlock-api's live SQL endpoint
+([evidence](API_FEASIBILITY.md); the urn's winner is inferred from its payout). It opens four streams on the same public broadcast after the
+roster check, and needs the broadcast's address. If it fails, the log says so and only the marker and pop-ups are missing. The camera never uses it.
+
+The card shows the player, hero, level, souls, health, kills / deaths / assists, hero damage (DMG), last hits (LH), the four abilities with a
+mark for each of their three upgrades, and the items, underlined by kind (orange weapon, green vitality, purple spirit). The ultimate counts
+down its cooldown and turns red when it's ready; an ability not trained yet is faded. What the telemetry doesn't have isn't there: cooldowns
+of the other three abilities and of items, unspent souls, and the respawn time. Healing is left out, since what the stream's two healing
+totals count is unclear.
+
+The health bars are measured against the highest health seen since the stream last changed `max_health`, because that figure lags: in two
+recordings a hero's health was above it in 23–95 % of updates, up to three times as high, and the bar would have stayed full while they were
+hurt. So the bar can still be a little off, and the number is the health itself. The director still uses the reported maximum.
+
+Icons come from deadlock-api while the spectator runs (`portraits.ts`); none are in the repository. Without them the tiles stay dark, and
+without its ability and item lists the card shows the ultimate as text and no items.
 
 1. Control room, Clips card, Overlay: **Copy OBS link** (this PC only).
 2. OBS on the same PC: add a **Browser** source, paste the link, width 1920, height 1080, above the game capture. Turn on "Refresh browser
    when scene becomes active": a source loaded before the spectator ran stays empty until it's refreshed.
-3. **Team bar** and **Player card** turn each piece on and off (`:overlay bar|card on|off`, host only). The choice is kept.
+3. **Team bar**, **Player card** and **Pop-ups** turn each piece on and off (`:overlay bar|card|popups on|off`, host only). The choice is kept.
 
 **Match setup** (Clips card, Overlay; host only) sets each side's team name, logo and games won, and the series length (best of 1, 3, 5 or 7).
 Nothing changes on stream until **Update stream**. **Swap sides** is for teams that change sides between games. Without a name the side's own
@@ -1097,7 +1119,7 @@ browser opens; the page makes it a PNG of at most 256 px, and it shows at 46 px 
 suits best. It's all kept in `observer-match.json` beside the settings (not committed), for the next match and start; with `spectate
 --control` it lasts for the run. The control room is only there while a match is observed, so between games the setup waits for the next one.
 
-**Nothing runs ahead of the picture** (`overlay.ts`). Telemetry does, so the spectator keeps the heroes' last 5 minutes and the overlay gets the
+**Nothing runs ahead of the picture** (`overlay.ts`). Telemetry does, so the spectator keeps the heroes' last 5 minutes and the objective wins, and the overlay gets the
 state at the game time the picture has reached, or up to 0.25 s before it. It never gets a later one.
 
 | Picture delay | Overlay |
@@ -1108,7 +1130,7 @@ state at the game time the picture has reached, or up to 0.25 s before it. It ne
 | Unknown or assumed, a lobby spectator slot, a stopped picture, stopped telemetry, the roster check | Hidden; the control room says why |
 
 The card is also hidden while the camera is paused, during an overview, and with the game's console disconnected, since whose view it is
-isn't known then. It follows the spectator's own commands: a hero picked by hand in the game isn't noticed. A team's souls show as "–" while
+isn't known then. It follows the spectator's own commands: a hero picked by hand in the game isn't noticed. A team's souls or kills show as "–" while
 one hero's are unknown.
 
 **The link** has its own key after `#`. It reads `/api/overlay` and nothing else: it can't send commands or see the state or log. Remote guests
@@ -1116,7 +1138,7 @@ can't reach it. It stays the same across starts: the launcher keeps the key (`ov
 uses port 41730 (`overlayPort`) unless `controlPort` is set. If another program has that port, the app takes a free one for that start and says so.
 With `spectate --control` the key is new each run. Crash reports have the key removed.
 
-Tested in `observer.overlay.test.ts`, with a whole run on the synthetic match. Both pieces were seen in a real OBS (browser source) on a made-up match.
+Tested in `observer.overlay.test.ts` and `observer.objectives.test.ts`, with a whole run on the synthetic match. The first team bar and card were seen in a real OBS (browser source) on a made-up match; the pop-ups, the marker and the fuller card only in a browser.
 **Not yet on a live match**: where the pieces sit against Deadlock's own spectator display is unchecked, and so is the timing against a real
 picture.
 

@@ -1,4 +1,4 @@
-// Hero portraits for the control room. They are fetched from deadlock-api while the spectator runs and kept in memory
+// Hero portraits for the control room, and ability and item icons for the stream overlay. They are fetched from deadlock-api while the spectator runs and kept in memory
 // for the run, and only when a screen asks for one. None are in the repository (no Valve artwork). Without them
 // (offline, or the API is down) the page shows its lettered badges instead.
 
@@ -42,15 +42,6 @@ export function portraitSource(apiUrl: string, fetchImpl: typeof fetch = fetch, 
     return out.size ? out : null;
   }, now);
 
-  const image = async (url: string): Promise<Portrait | null> => {
-    const res = await fetchImpl(url, { signal: AbortSignal.timeout(15_000) });
-    if (!res.ok) return null;
-    const type = (res.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase();
-    if (!TYPES.test(type)) return null;
-    const body = Buffer.from(await res.arrayBuffer());
-    return body.length && body.length <= MAX_IMAGE ? { type, body } : null;
-  };
-
   const images = new Map<string, () => Promise<Portrait | null>>();
   return (heroId, size) => {
     const key = `${heroId}/${size}`;
@@ -58,11 +49,81 @@ export function portraitSource(apiUrl: string, fetchImpl: typeof fetch = fetch, 
     if (!get) {
       get = retrying(async () => {
         const url = (await list())?.get(heroId)?.[size] ?? null;
-        return url ? image(url) : null;
+        return url ? image(url, fetchImpl) : null;
       }, now);
       images.set(key, get);
     }
     return get();
+  };
+}
+
+async function image(url: string, fetchImpl: typeof fetch): Promise<Portrait | null> {
+  const res = await fetchImpl(url, { signal: AbortSignal.timeout(15_000) });
+  if (!res.ok) return null;
+  const type = (res.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase();
+  if (!TYPES.test(type)) return null;
+  const body = Buffer.from(await res.arrayBuffer());
+  return body.length && body.length <= MAX_IMAGE ? { type, body } : null;
+}
+
+/** A hero's four abilities in key order, the ultimate last, by the IDs live-events uses. */
+export type AbilityKit = readonly [number, number, number, number];
+export const ITEM_KINDS = ['weapon', 'vitality', 'spirit'] as const;
+export type ItemKind = (typeof ITEM_KINDS)[number];
+/** Abilities and items for the overlay's player card. The first two answer null until the lists have loaded, which the first question starts. */
+export interface GameArt {
+  kit(heroId: number): AbilityKit | null;
+  itemKind(id: number): ItemKind | null;
+  icon(id: number): Promise<Portrait | null>;
+}
+
+/**
+ * Abilities and items from `GET {apiUrl}/v1/assets/heroes` (`items.signature1` to `signature4`, class names) and
+ * `/v1/assets/items` (about 7 MB; only IDs, kinds and icon addresses are kept). Checked 2026-12-28 against two
+ * recordings: every hero's four and every item in them resolved.
+ */
+export function gameArt(apiUrl: string, fetchImpl: typeof fetch = fetch, now: () => number = Date.now): GameArt {
+  const base = apiUrl.replace(/\/+$/, '');
+  interface Loaded { kits: Map<number, AbilityKit>; kinds: Map<number, ItemKind>; urls: Map<number, string> }
+  let loaded: Loaded | null = null;
+  const get = async (path: string) => {
+    const res = await fetchImpl(`${base}/v1/assets/${path}`, { signal: AbortSignal.timeout(30_000) });
+    const raw = res.ok ? (await res.json()) as unknown : null;
+    return Array.isArray(raw) ? raw as Array<Record<string, unknown> | null> : null;
+  };
+  const load = retrying(async () => {
+    const [heroes, items] = await Promise.all([get('heroes'), get('items')]);
+    if (!heroes || !items) return null;
+    const out: Loaded = { kits: new Map(), kinds: new Map(), urls: new Map() };
+    const byClass = new Map<unknown, number>();
+    for (const x of items) {
+      if (typeof x?.id !== 'number') continue;
+      if (x.type === 'ability') byClass.set(x.class_name, x.id);
+      const kind = ITEM_KINDS.find((k) => k === x.item_slot_type);
+      if (x.type === 'upgrade' && kind) out.kinds.set(x.id, kind);
+      const url = [x.shop_image_webp, x.shop_image, x.image_webp, x.image].find((u) => typeof u === 'string' && /^https:\/\//i.test(u));
+      if (url) out.urls.set(x.id, url as string);
+    }
+    for (const h of heroes) {
+      const own = h?.items as Record<string, unknown> | null | undefined;
+      const kit = [1, 2, 3, 4].map((n) => byClass.get(own?.[`signature${n}`]));
+      if (typeof h?.id === 'number' && kit.every((id) => id !== undefined)) out.kits.set(h.id, kit as unknown as AbilityKit);
+    }
+    return (loaded = out);
+  }, now);
+  const ready = () => { if (!loaded) void load(); return loaded; };
+
+  const icons = new Map<number, () => Promise<Portrait | null>>();
+  return {
+    kit: (heroId) => ready()?.kits.get(heroId) ?? null,
+    itemKind: (id) => ready()?.kinds.get(id) ?? null,
+    icon: async (id) => {
+      const url = (await load())?.urls.get(id);
+      if (!url) return null;
+      let one = icons.get(id);
+      if (!one) { one = retrying(() => image(url, fetchImpl), now); icons.set(id, one); }
+      return one();
+    },
   };
 }
 

@@ -17,6 +17,8 @@ const text = (node, value) => { if (node.textContent !== value) node.textContent
 const clock = (t) => { const s = Math.floor(Math.abs(t)); return `${t < 0 ? '-' : ''}${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 const souls = (n) => (n === null ? '–' : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(Math.round(n)));
 
+const whole = (n) => (n === null ? '–' : String(n));
+
 /** A hero's badge: the portrait the spectator serves, with the hero's letter until it loads or when there is none. */
 function badge(node, h, size) {
   node.classList.toggle('dead', !h.alive);
@@ -28,17 +30,30 @@ function badge(node, h, size) {
   const img = new Image();
   img.alt = '';
   // Only once it has loaded: a broken picture must not show on stream.
-  img.addEventListener('load', () => { if (node.dataset.hero === id) node.append(img); });
+  img.addEventListener('load', () => { if (node.dataset.hero === id) node.replaceChildren(img); }); // the letter would show through a dead hero's faded portrait
   img.addEventListener('error', () => { if (node.dataset.hero === id) node.dataset.retryAt = String(Date.now() + PORTRAIT_RETRY_MS); });
   img.src = `/hero/${id}/${size}`;
 }
 
+/** Exactly `n` children in `row`, each made by `create`. */
+function resize(row, n, create) {
+  while (row.children.length > n) row.lastChild.remove();
+  while (row.children.length < n) row.append(create());
+}
+const make = (tag, cls, ...kids) => { const e = document.createElement(tag); e.className = cls; e.append(...kids); return e; };
+
 function drawTeam(name, t) {
-  text($(`souls-${name}`), souls(t.souls));
+  text($(`souls-${name}`), souls(t.souls)); text($(`kills-${name}`), whole(t.kills));
+  const rejuv = $(`rejuv-${name}`); rejuv.hidden = !t.rejuv;
+  if (t.rejuv) text(rejuv, `REJUV ×${t.rejuv.count}${t.rejuv.left === null ? '' : `  ${clock(t.rejuv.left)}`}`);
   const row = $(`heroes-${name}`);
-  while (row.children.length > t.heroes.length) row.lastChild.remove();
-  while (row.children.length < t.heroes.length) { const b = document.createElement('span'); b.className = 'badge'; row.append(b); }
-  t.heroes.forEach((h, i) => badge(row.children[i], h, 'icon'));
+  resize(row, t.heroes.length, () => make('span', 'unit', make('span', 'badge'), make('span', 'life', make('b', '')), make('i', 'up')));
+  t.heroes.forEach((h, i) => {
+    const [face, life, up] = row.children[i].children;
+    badge(face, h, 'icon');
+    life.firstChild.style.transform = `scaleX(${h.hpRatio ?? 0})`;
+    up.hidden = !h.ultReady;
+  });
 }
 
 /** Text in one line, made smaller until it fits (from `max` px down to `min`). */
@@ -81,9 +96,70 @@ function drawBar(b) {
   // The arrow points at the team that leads: Amber is always on the left.
   const lead = b.amber.souls === null || b.sapphire.souls === null ? 0 : b.amber.souls - b.sapphire.souls;
   text($('lead'), Math.abs(lead) < 50 ? '' : lead > 0 ? `◀ +${souls(lead)}` : `+${souls(-lead)} ▶`);
+  $('lead').className = `lead ${lead > 0 ? 'amber' : 'sapphire'}`;
+}
+
+/** What a team did, after its name; the Mid-Boss has no team yet. */
+const WINS = {
+  rejuv: (n) => (n > 1 ? `Took Rejuvenator ×${n}` : 'Took Rejuvenator'), steal: (n) => (n > 1 ? `Stole Rejuvenator ×${n}` : 'Stole Rejuvenator'),
+  midboss: () => 'Mid-Boss down', rift: () => 'Won the Rift', urn: () => 'Delivered the Soul Urn',
+  guardian: (n) => (n > 1 ? `Destroyed ${n} Guardians` : 'Destroyed a Guardian'), walker: (n) => (n > 1 ? `Destroyed ${n} Walkers` : 'Destroyed a Walker'),
+  base: (n) => (n > 1 ? `Destroyed ${n} Base Guardians` : 'Destroyed a Base Guardian'), shrine: (n) => (n > 1 ? `Destroyed ${n} Shrines` : 'Destroyed a Shrine'),
+  patron: () => 'Broke the Patron',
+};
+function drawPopups(list) {
+  const box = $('popups'); const known = list.filter((p) => WINS[p.kind]);
+  for (const node of [...box.children]) if (!known.some((p) => p.id === node.dataset.id)) node.remove();
+  known.forEach((p, i) => {
+    let node = [...box.children].find((x) => x.dataset.id === p.id);
+    if (!node) {
+      const side = p.team === 2 ? 'amber' : p.team === 3 ? 'sapphire' : '';
+      node = make('div', `popup ${side}`, make('b', ''), make('span', '')); node.dataset.id = p.id;
+      text(node.firstChild, side ? setup?.[side].name ?? (side === 'amber' ? 'Amber' : 'Sapphire') : '');
+    }
+    text(node.lastChild, WINS[p.kind](p.count));
+    // Only when it isn't there already: moving a pop-up would play its entrance again.
+    if (box.children[i] !== node) box.insertBefore(node, box.children[i] ?? null);
+  });
 }
 
 let shown = null;
+/** An ability's or item's icon in `node`; its dark tile until it loads, or when there is none. */
+function icon(node, id) {
+  if (node.dataset.id === String(id) && !(Number(node.dataset.retryAt) < Date.now())) return;
+  node.dataset.id = String(id); delete node.dataset.retryAt;
+  node.replaceChildren();
+  const img = new Image(); img.alt = '';
+  img.addEventListener('load', () => { if (node.dataset.id === String(id)) node.replaceChildren(img); });
+  img.addEventListener('error', () => { if (node.dataset.id === String(id)) node.dataset.retryAt = String(Date.now() + PORTRAIT_RETRY_MS); });
+  img.src = `/icon/${id}`;
+}
+
+/** The four abilities with their upgrades; only the ultimate has a cooldown in the data. */
+function drawAbilities(c) {
+  const row = $('card-abilities'); const list = c.abilities ?? [];
+  resize(row, list.length, () => make('span', 'ability', make('span', 'icon'), make('span', 'left'), make('span', 'tiers', ...[1, 2, 3].map(() => make('i', '')))));
+  list.forEach((a, i) => {
+    const node = row.children[i]; const [art, left, tiers] = node.children;
+    const ult = i === 3 && a.tier !== null; const wait = ult && c.ultIn > 0;
+    icon(art, a.id);
+    node.className = `ability${a.tier === null ? ' off' : ''}${wait ? ' wait' : ''}${ult && c.ultReady ? ' ready' : ''}`;
+    text(left, wait ? String(Math.ceil(c.ultIn)) : '');
+    [...tiers.children].forEach((t, k) => { t.className = k < (a.tier ?? 0) ? 'on' : ''; });
+  });
+  // Without the ability list, the ultimate is still known.
+  $('card-chip').hidden = list.length > 0 || !(c.ultReady || c.ultIn > 0);
+  text($('card-chip'), c.ultReady ? 'Ult ready' : `Ult ${Math.ceil(c.ultIn ?? 0)} s`);
+}
+
+/** As many as the row holds: the newest, if a hero ever has more. */
+const MAX_ITEMS = 12;
+function drawItems(items) {
+  const row = $('card-items'); const list = items.slice(-MAX_ITEMS);
+  resize(row, list.length, () => make('span', 'item'));
+  list.forEach((it, i) => { row.children[i].className = `item ${it.kind}`; icon(row.children[i], it.id); });
+}
+
 function drawCard(c) {
   const card = $('card');
   card.hidden = !c;
@@ -98,12 +174,16 @@ function drawCard(c) {
   if (shown !== who) {
     shown = who;
     text($('card-hero'), c.name && c.hero ? c.hero : '');
-    // A long name gets smaller before it's cut short.
-    fitText($('card-name'), name, 48, 30);
+    text($('card-souls'), souls(c.souls));
+    // A long name gets smaller, then takes the hero's place (the portrait shows the hero), and only then is cut short.
+    if (!fitText($('card-name'), name, 38, 26)) { text($('card-hero'), ''); fitText($('card-name'), name, 38, 22); }
   }
   text($('card-souls'), souls(c.souls));
-  $('card-chip').hidden = c.alive && !c.ultReady;
-  text($('card-chip'), c.alive ? 'Ult ready' : 'Dead');
+  text($('card-level'), c.level === null ? '' : String(c.level));
+  text($('card-health'), c.alive ? whole(c.health) : 'DEAD');
+  text($('card-kda'), `${whole(c.kills)} / ${whole(c.deaths)} / ${whole(c.assists)}`);
+  text($('card-damage'), souls(c.heroDamage)); text($('card-lh'), whole(c.lastHits));
+  drawAbilities(c); drawItems(c.items);
 }
 
 let freshAt = 0;
@@ -117,11 +197,11 @@ async function poll() {
     const view = await get('/api/overlay');
     // Before anything is drawn: the bar must not start with the wrong names.
     if (view.show !== setupIs) { setup = await get('/api/overlay/show'); setupIs = view.show; }
-    drawBar(view.bar); drawCard(view.card);
+    drawBar(view.bar); drawCard(view.card); drawPopups(view.popups ?? []);
     freshAt = Date.now();
   } catch {
     // The spectator is off between matches, and comes back on the same address.
-    if (Date.now() - freshAt > STALE_MS) { drawBar(null); drawCard(null); }
+    if (Date.now() - freshAt > STALE_MS) { drawBar(null); drawCard(null); drawPopups([]); }
   }
   setTimeout(poll, POLL_MS);
 }
