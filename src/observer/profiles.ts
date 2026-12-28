@@ -105,6 +105,13 @@ export interface PlanConfig {
   longShotCost: number;
   /** Fight members other than their side's focus are worth this share of the side's score. */
   memberShare: number;
+  /**
+   * Added to the value of heroes in the Mid-Boss pit while the boss is under attack (all of it once the boss lost
+   * `score.objectiveDamageScale` of its health over the damage window) and for `pitAfterSec` after it dies, when the Rejuvenator
+   * is there to take. A team alone with the boss otherwise scores as a quiet moment, and any small fight elsewhere wins.
+   */
+  pitBonus: number;
+  pitAfterSec: number;
   /** A kill on camera: the full reward with `leadInSec` of lead-in or more, less with less. */
   killReward: number;
   /**
@@ -258,7 +265,7 @@ export const DEFAULT_PROFILE: DirectorConfig = {
   },
   plan: {
     slotSec: 0.5, marginSec: 2.5, minLeadSec: 6, horizonSec: 30, minShotSec: 5, shortShotCost: 4,
-    medianShotSec: 10, shotSigma: 0.7, rhythmWeight: 1, cutCost: 2, longShotSec: 25, longShotCost: 1, memberShare: 0.85,
+    medianShotSec: 10, shotSigma: 0.7, rhythmWeight: 1, cutCost: 2, longShotSec: 25, longShotCost: 1, memberShare: 0.85, pitBonus: 3, pitAfterSec: 10,
     killReward: 8, killSeenReward: 4, leadInSec: 3.5, fightKillShare: 0.5, aftermathSec: 2, aftermathShare: 0.25, deathValueShare: 0.25,
     pingPongSec: 20, pingPongCost: 4, cutAwaySec: 1.5, cutAwayCost: 6, arriveDeathSec: 2, arriveDeathCost: 3, replanMargin: 1,
   },

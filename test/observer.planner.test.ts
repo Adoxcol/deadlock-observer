@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { fadedMargin } from '../src/observer/director.js';
+import { fadedMargin, type Decision } from '../src/observer/director.js';
 import { noStats, WorldModel, type HeroFrame, type KillEvent, type ObjectiveFrame, type WorldFrame } from '../src/observer/frames.js';
 import { FightLog, timingMetrics, type KillCheck, type Segment } from '../src/observer/metrics.js';
-import { Planner, planReplay, type PlanSlot } from '../src/observer/planner.js';
+import { Planner, planReplay, slotFrom, type PlanSlot } from '../src/observer/planner.js';
 import { DEFAULT_PROFILE, resolveProfile, type DirectorConfig } from '../src/observer/profiles.js';
 import { formatReplay, replayRecording } from '../src/observer/replay.js';
 import { ambientCandidates, fightStakes } from '../src/observer/scoring.js';
@@ -66,6 +66,20 @@ describe('observer P2: Deadlock moments from telemetry (synthetic events)', () =
     ev(w, 'mid_boss_entity_update', 200, { entity_index: 600, health: 0 });
     ev(w, 'music_queue', 210, { queue_name: 'idol_announce' });
     expect(w.frame()!.schedule).toEqual({ midBossKills: [200], midBossSpawnAt: 620, midBossPit: [1, 2, 3], cues: { idol_announce: 210 } });
+  });
+
+  it('values heroes in the Mid-Boss pit while the boss is taken and just after, not those on the floor above', () => {
+    const inside = hero(1, 2, 200, 0, { position: [200, 0, -830] }); const above = hero(2, 2, 200, 0, { position: [200, 0, -96] });
+    const d = { action: 'hold', engagements: [], candidates: [1, 2].map((c) => ({ key: `h:${c}`, target: c, engagementId: null, score: 0.4 })) } as unknown as Decision;
+    const values = (o: Partial<ObjectiveFrame>, midBossKills: number[] = []) => slotFrom(frame(500, [inside, above], {
+      objectives: [objective({ key: 'mid_boss:600', type: 'mid_boss', team: null, position: [0, 0, -823], ...o })],
+      schedule: { midBossKills, midBossSpawnAt: null, midBossPit: [0, 0, -823], cues: {} },
+    }), d, P).values;
+    expect(values({ damage: 0 })).toEqual({ 1: 0.4, 2: 0.4 });
+    expect(values({ damage: 1000 })).toEqual({ 1: 0.4 + P.plan.pitBonus, 2: 0.4 });
+    expect(values({ damage: 1000 * P.score.objectiveDamageScale / 2 })[1]).toBeCloseTo(0.4 + P.plan.pitBonus / 2, 10);
+    expect(values({ alive: false }, [500 - P.plan.pitAfterSec])[1]).toBeCloseTo(0.4 + P.plan.pitBonus, 10);
+    expect(values({ alive: false }, [499 - P.plan.pitAfterSec])[1]).toBeCloseTo(0.4, 10);
   });
 
   it('raises a fight\'s stakes for an ultimate, the Mid-Boss pit and an Urn cue, the biggest counting', () => {

@@ -153,7 +153,10 @@ ambient score), who is dead, the fights and the kills. Over the slots between th
 the sequence of shots that scores best, by dynamic programming (exact for this score):
 
 - **gains:** value × time on camera, with the team balance factor; a dead hero, while shown (up to `aftermathSec`), is worth
-  `deathValueShare` of their value alive. Each kill in a shot earns `killReward` on the victim or the killer (`fightKillShare` of it
+  `deathValueShare` of their value alive. Heroes in the Mid-Boss pit are worth `pitBonus` (3) more while the boss is under attack and for
+  `pitAfterSec` (10 s) after it dies: a team alone with the boss scored as a quiet moment, so any small fight elsewhere won. Replayed on the
+  three December 2026 recordings with a boss kill, the pit is on camera 69 of 75.5 s instead of 40.5 s, for 1 of 54 kills fewer in the shot.
+  Heroes on the floors above the pit don't count, and the reactive director doesn't use it. Each kill in a shot earns `killReward` on the victim or the killer (`fightKillShare` of it
   on another hero of the fight), all of it with `leadInSec` of lead-in (less without), and `aftermathShare` of it when the shot
   ends less than `aftermathSec` after the kill. Each kill in a shot also earns a flat `killSeenReward` (4), whatever its lead-in or
   aftermath, except on a victim the shot reached less than `arriveDeathSec` before the death: with two kills a few seconds apart in
@@ -864,12 +867,14 @@ live client yet**, so all three are off by default and the numbers in `camera` (
   taken for a building.
 
   It opens only when all of these hold, and otherwise the cut goes to the hero as usual, with the reason printed (`no overview
-  of this fight: …`): the fight is under way, not heroes still closing in; the best sight line is open for at least
+  of this fight: …`): the fight is under way, not heroes still closing in; none of its core is in the Mid-Boss pit, which has a floor
+  over it (the ground map keeps only the lowest floor, so it took the pit for open sky; other places with one floor over another
+  aren't covered); the best sight line is open for at least
   `minOpenShare` (all) of its length; at least `minInFrame` (3) of the fight's heroes are in the picture, by a pinhole camera
   with `fov` (90°, unmeasured) across a 16:9 picture, chest height and a 10% margin; and telemetry, ahead of the picture, shows
   that fight keeping `keepInFrame` (2) or more of its heroes in the picture for at least `minHoldSec` (2 s). It is planned for as long as telemetry
   shows it staying in the picture, at most `camera.overview.maxSec` (8 s), and it ends early (`overview ends early: …`) once the
-  picture's moment shows the fight over or fewer than `keepInFrame` (2) of its heroes in the picture, or when the director
+  picture's moment shows the fight over or fewer than `keepInFrame` (2) of its heroes in the picture (those in the pit don't count), or when the director
   leaves the fight. Then the camera goes back to the director's hero with `spec_player` and close or far view (close with
   `--framing` off: the free cam has to end at a known zoom). An operator take never opens one. `:overview` ignores the
   size rule, the cooldown and whether the heroes are still closing in, but not the sight line, the heroes in the picture or
