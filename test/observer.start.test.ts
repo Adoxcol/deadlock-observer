@@ -209,6 +209,29 @@ describe('observer start: the whole launcher', () => {
     return { code, o: got as SpectateOptions | null };
   };
 
+  it("gives the desktop app's control room a fixed port and keeps the overlay's key, so its link in OBS stays the same", async () => {
+    const path = tempSettings();
+    const run = async (free: (prefer: number) => number) => {
+      const f = fake({ answers: ['41234567', ''] });
+      let got: SpectateOptions | null = null;
+      await runStart({ settingsPath: path, deps: { ...f.deps, freePort: async (p) => free(p) }, spectate: async (o) => { got = o; }, apiUrl: 'http://api.invalid', onControlRoom: () => {} });
+      return { o: got as SpectateOptions | null, text: f.text() };
+    };
+    const first = await run((p) => p);
+    expect(first.o).toMatchObject({ controlPort: 41730, overlay: { teamBar: true, card: true } });
+    expect(first.o!.overlayKey).toMatch(/^[\w-]{32}$/);
+    expect(first.o!.overlayKey).not.toBe(first.o!.controlToken);
+    expect(first.text).not.toContain(first.o!.overlayKey);
+    first.o!.onOverlay!({ teamBar: true, card: false });
+    const second = await run((p) => p);
+    expect(second.o).toMatchObject({ controlPort: 41730, overlayKey: first.o!.overlayKey, overlay: { teamBar: true, card: false } });
+    // The port is taken: another for this start, said, and not kept.
+    const third = await run(() => 50123);
+    expect(third.o!.controlPort).toBe(50123);
+    expect(third.text).toMatch(/Port 41730 is taken/);
+    expect(loadSettings(path).settings.overlayPort).toBe(41730);
+  });
+
   it('asks only for the match and how the client watches, then starts the spectator and remembers the match', async () => {
     const path = tempSettings();
     const first = fake({ answers: ['abc', '41234567', ''] });

@@ -21,6 +21,8 @@ export interface ControlHandlers {
   command(line: string): string[];
   /** Connects OBS (`address` null disconnects it); throws what's wrong with the input. Only the PC's own screen can ask. */
   obs?(login: { address: string | null; password: string | null }): void;
+  /** What the stream overlay draws (overlay.ts): only what the picture has already reached, since it goes on stream. */
+  overlay?(): unknown;
 }
 
 export interface ControlOptions {
@@ -28,6 +30,11 @@ export interface ControlOptions {
   port: number;
   /** The bearer token clients send; a fresh random one per run when unset. */
   token?: string;
+  /**
+   * The stream overlay's own key, which reads `/api/overlay` and nothing else: it sits in OBS's settings, so it mustn't
+   * drive the camera or see ahead of the picture. A fresh random one per run when unset.
+   */
+  overlayKey?: string;
   handlers: ControlHandlers;
   /** How often connected screens get the state (ms). */
   statePushMs?: number;
@@ -45,12 +52,17 @@ export interface ControlOptions {
 export const CONTROL_ROOM = process.env.OBSERVER_CONTROL_PAGES?.trim() || fileURLToPath(new URL('../../web/control/', import.meta.url));
 /** The control room's address, with the token after `#`, which the browser keeps to itself. */
 export const controlRoomUrl = (serverUrl: string, token: string) => `${serverUrl}/#token=${token}`;
+/** The stream overlay's address, for a browser source in OBS on this PC. */
+export const overlayUrl = (serverUrl: string, key: string) => `${serverUrl}/overlay#key=${key}`;
 /** The page's files: what each path serves. Nothing else in the folder is served. */
 const PAGES: Record<string, { file: string; type: string }> = {
   '/': { file: 'index.html', type: 'text/html; charset=utf-8' },
   '/app.js': { file: 'app.js', type: 'text/javascript; charset=utf-8' },
   '/qr.js': { file: 'qr.js', type: 'text/javascript; charset=utf-8' },
   '/style.css': { file: 'style.css', type: 'text/css; charset=utf-8' },
+  '/overlay': { file: 'overlay.html', type: 'text/html; charset=utf-8' },
+  '/overlay.js': { file: 'overlay.js', type: 'text/javascript; charset=utf-8' },
+  '/overlay.css': { file: 'overlay.css', type: 'text/css; charset=utf-8' },
 };
 /** The page loads only its own files and talks only to this server. */
 const PAGE_POLICY = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
@@ -91,11 +103,14 @@ function lanAddresses(): string[] {
  * - `GET /api/events`: server-sent events, `state` every `statePushMs` and `log` for each line the run prints.
  * - `GET /`: the control room page (`pages`). It holds no data and needs no token: it reads the token from the address's
  *   `#token=` part, which the browser never sends to a server, and sends it with each request.
+ * - `GET /overlay`: the stream overlay's page, for OBS on this PC, and `GET /api/overlay` what it draws. That takes the
+ *   overlay's own key instead of the token, and the key opens nothing else. `GET /api/overlay/link`: its address (token).
  * - `GET /hero/<id>/icon|card`: a hero's portrait (`portraits`), also without the token. An `<img>` can't send one, and
  *   a portrait is the same public art for everyone.
  */
 export class ControlServer {
   readonly token: string;
+  private readonly overlayKey: string;
   private server: Server | null = null;
   private streams = new Set<ServerResponse>();
   private timer: ReturnType<typeof setInterval> | null = null;
@@ -210,6 +225,8 @@ export class ControlServer {
   constructor(private o: ControlOptions) {
     this.token = o.token ?? randomBytes(24).toString('base64url');
     if (this.token.length < 16) throw new Error('control token: at least 16 characters');
+    this.overlayKey = o.overlayKey ?? randomBytes(24).toString('base64url');
+    if (this.overlayKey.length < 16 || this.overlayKey === this.token) throw new Error('overlay key: at least 16 characters, and not the control token');
   }
 
   get port(): number { return this.boundPort; }
@@ -263,7 +280,7 @@ export class ControlServer {
     const origins = remote === 'internet' ? [this.tunnel?.url] : local.map((h) => `http://${h}`);
     if (origin !== undefined && !origins.includes(origin)) return this.json(res, 403, { error: 'requests from other sites are refused' });
     const path = (req.url ?? '/').split('?')[0] ?? '/';
-    if (remote && (path.startsWith('/api/remote') || path === '/api/internet' || path === '/api/participants' || path === '/api/obs')) return this.json(res, 403, { error: 'Only the host PC can change this.' });
+    if (remote && (path.startsWith('/api/remote') || path === '/api/internet' || path === '/api/participants' || path === '/api/obs' || path.startsWith('/overlay') || path.startsWith('/api/overlay'))) return this.json(res, 403, { error: 'Only the host PC can change this.' });
     if (remote && path === '/api/pair' && req.method === 'POST') {
       if (Date.now() > this.pairUntil || this.pairAttempts >= 10) return this.json(res, 429, { error: 'Join code expired or locked. Ask the host for a new code.' });
       if (!this.pairCode || req.headers.authorization !== `Bearer ${this.pairCode}`) { this.pairAttempts++; return this.json(res, 401, { error: 'Incorrect pairing code.' }); }
@@ -280,6 +297,11 @@ export class ControlServer {
     if (page && this.o.pages && req.method === 'GET') return this.page(res, this.o.pages, page);
     const hero = PORTRAIT_PATH.exec(path);
     if (hero && req.method === 'GET') return this.portrait(res, Number(hero[1]), hero[2] as PortraitSize);
+    if (path === '/api/overlay' && this.o.handlers.overlay) {
+      if (req.method !== 'GET') return this.json(res, 405, { error: `not with ${req.method}` });
+      if (!this.authorized(req.headers.authorization, this.overlayKey)) return this.json(res, 401, { error: "send the overlay's key" });
+      return this.json(res, 200, this.o.handlers.overlay());
+    }
     const guest = remote ? this.guests.authenticate(req.headers.authorization, remote) : null;
     if (remote ? !guest : !this.authorized(req.headers.authorization, this.token)) {
       res.setHeader('WWW-Authenticate', 'Bearer');
@@ -294,6 +316,7 @@ export class ControlServer {
     }
     if (guest && !guest.approved) return this.json(res, 403, { error: 'Waiting for host approval.' });
     if (!remote && (path === '/api/remote' || path === '/api/internet')) { void this.manageRemote(req, res, path === '/api/internet'); return; }
+    if (!remote && path === '/api/overlay/link' && this.o.handlers.overlay && req.method === 'GET') return this.json(res, 200, { url: overlayUrl(this.url, this.overlayKey) });
     if (!remote && path === '/api/remote/renew' && req.method === 'POST') { this.renewPairing(); return this.json(res, 200, this.remoteInfo()); }
     if (!remote && path === '/api/participants' && req.method === 'POST') return this.readJson(req, res, (body) => {
       try { this.guests.manage(String(body.id ?? ''), String(body.action)); this.json(res, 200, this.remoteInfo()); }
@@ -355,8 +378,8 @@ export class ControlServer {
         if (this.guests.authenticate(req.headers.authorization, guest.transport) !== guest || !guest.approved) return this.json(res, 403, { error: 'Access was revoked.' });
         if (!/^:(take|cue|pause|resume|lock|unlock|release|overview|frame|mark|cuts|stay|clip|status|roster|help)(\s|$)/.test(line.trim())) return this.json(res, 403, { error: 'This command is host-only.' });
         if (!quiet && !this.guests.canControl(guest, body.epoch)) return this.json(res, 403, { error: 'Ask the host for camera control.' });
-        // Clips and scenes don't move the camera, so a guest who has it keeps it.
-      } else if (!quiet && !/^:(clips?|scene)(\s|$)/.test(line.trim())) this.guests.takeBack();
+        // Clips, scenes and the overlay don't move the camera, so a guest who has it keeps it.
+      } else if (!quiet && !/^:(clips?|scene|overlay)(\s|$)/.test(line.trim())) this.guests.takeBack();
       try { this.json(res, 200, { replies: this.o.handlers.command(line.trim()) }); } catch (e) { this.json(res, 500, { error: (e as Error).message }); }
     });
   }

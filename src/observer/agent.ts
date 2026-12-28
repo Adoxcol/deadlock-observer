@@ -1,7 +1,7 @@
 import { PLAYCAST_TICK_RE } from './analyze.js';
 import { targetCommand, type Targeting } from './camera.js';
 import { pinnedHero, type Decision, type DirectorCommand } from './director.js';
-import { StreamStartFix } from './frames.js';
+import { StreamStartFix, type WorldFrame } from './frames.js';
 import { fightOf, framingCommand, overviewEnds, planOverview, reframeTo, viewFor, wantsOverview, type AirView, type FightAhead, type FightShape, type OverviewPose, type View } from './framing.js';
 import { Planner, type PlanSlot, type PlanStep } from './planner.js';
 import type { DirectorConfig } from './profiles.js';
@@ -95,6 +95,8 @@ export interface AgentOptions {
   overview?: boolean;
   now?: () => number;
   onNote?: (n: AgentNote) => void;
+  /** Each frame the director steps on: the newest telemetry, ahead of the picture. */
+  onFrame?: (frame: WorldFrame) => void;
 }
 
 /** Console lines that mean the client's broadcast playback broke (feasibility §5: forum reports). */
@@ -171,11 +173,13 @@ export class SpectatorAgent {
   private roaming = false;
   /** The camera is (or may still be) in free cam: the clean feed leaves the HUD alone then (a reported crash). */
   get freeCam() { return this.roaming; }
+  /** The client's picture has stopped, so the clock no longer says what it shows (also while the operator has the camera). */
+  pictureStopped(now = this.now()): boolean { return this.broke !== null || this.clock.consoleStalled(now); }
 
   constructor(private o: AgentOptions) {
     // Slots between the picture and the newest telemetry; `dropSlotsBefore` trims the ones the picture has passed. Kept
     // without the planner too: an overview on air checks the slot the picture is at for where its fight's heroes are.
-    this.run = new ShadowRun(o.profile, { maxLog: 500, slots: PLAN_KEEP_SEC });
+    this.run = new ShadowRun(o.profile, { maxLog: 500, slots: PLAN_KEEP_SEC, onFrame: o.onFrame });
     this.clock = o.clock ?? new PlaybackClock();
     this.picture = o.picture ?? null;
     this.planner = o.plan ? new Planner(o.profile) : null;

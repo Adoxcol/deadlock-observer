@@ -212,9 +212,9 @@ function drawQr(text) {
 }
 async function copyText(text) {
   try { await navigator.clipboard.writeText(text); return true; } catch { /* refused or missing: the older way below */ }
-  // Inside the dialog: the rest of the page can't take focus while it's open.
+  // Inside an open dialog: the rest of the page can't take focus while it's open.
   const area = document.createElement('textarea'); area.value = text; area.className = 'sr';
-  $('phone-dialog').append(area); area.select();
+  (document.querySelector('dialog[open]') ?? document.body).append(area); area.select();
   const done = document.execCommand('copy'); area.remove();
   return done;
 }
@@ -811,7 +811,35 @@ function renderClips(s) {
     return { el: b, update({ name, on }) { b.textContent = name; b.dataset.cmd = `:scene ${name}`; b.setAttribute('aria-pressed', String(on)); b.title = `Switch OBS to ${name}`; } };
   });
   sync($('clips'), o.clips.map((c) => ({ s, c })), (x) => x.c.id, makeClip);
+  renderOverlay(s.overlay);
 }
+
+/** What the stream overlay shows now: [text, look]. */
+function overlayNote(o) {
+  if (!o.teamBar && !o.card) return ['Both pieces are off.', ''];
+  if (o.hidden) return [`Hidden on stream: ${o.hidden}.`, 'warn'];
+  if (o.estimated) return ['Timed on an estimated delay, so it can run ahead of the picture. Press Kill on screen at the next kill.', 'warn'];
+  return ['On stream, timed to the picture.', ''];
+}
+function renderOverlay(o) {
+  $('overlay-row').hidden = !localRoom || !o;
+  if (!o) return;
+  for (const [id, piece, on] of [['b-ov-bar', 'bar', o.teamBar], ['b-ov-card', 'card', o.card]]) {
+    $(id).setAttribute('aria-pressed', String(on)); $(id).dataset.cmd = `:overlay ${piece} ${on ? 'off' : 'on'}`;
+  }
+  const [note, kind] = overlayNote(o);
+  if ($('ov-note').textContent !== note) $('ov-note').textContent = note;
+  $('ov-note').dataset.kind = kind;
+}
+$('ov-copy').addEventListener('click', async () => {
+  const b = $('ov-copy');
+  let said = 'Could not copy';
+  try {
+    const res = await fetch('/api/overlay/link', { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(8000) });
+    if (res.ok && await copyText((await res.json()).url)) said = 'Copied';
+  } catch { /* said below */ }
+  b.textContent = said; setTimeout(() => { b.textContent = 'Copy OBS link'; }, 2000);
+});
 
 async function setObs(body) {
   const buttons = $('obs-form').querySelectorAll('button');

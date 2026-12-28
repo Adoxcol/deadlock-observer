@@ -507,7 +507,7 @@ the match (`matchFrom`: `client` or `typed`), Deadlock's folder (`deadlockDir`; 
 `downloadAhead` (how many fragments ahead, 0 to 8; 3 by default, 0 turns it off), `aheadLiveEventsUrl` (its live-events,
 `http://localhost:3002`) and `proxyPort` (3129), `plan` (`true` by default; `false` is `--no-plan`), and `framing`, `overview` and
 `cleanFeed` (the P3 options below; `false` by default), and `controlPort` (the control API below; `null`, off, by default), and `obsAddress`, `obsPassword`,
-`autoClips` and `clipKills` (OBS, below). A
+`autoClips` and `clipKills` (OBS, below), and `overlayTeamBar`, `overlayCard`, `overlayKey` and `overlayPort` (the stream overlay, below). A
 correction typed during a run (`:offset`, `:target`) is saved there for next time. `DEADLOCK_API_KEY` stays in `.env`.
 
 ### Following the client
@@ -1012,6 +1012,7 @@ commands above, so a screen can do what the terminal does and nothing the agent 
   which only the terminal sends, and an empty line (use `:mark` for a kill on screen).
 - `GET /api/events`: server-sent events, `state` (the snapshot above) every second and `log` (`{at, line}`) for each line
   the run prints. Send the token as a header: read it with `fetch`, not `EventSource`, which can't send one. At most 8 at once.
+- `GET /overlay` (with its two files) and `GET /api/overlay`: the stream overlay (below), with its own key.
 - `GET /`, `/app.js`, `/style.css`: the control room page (below), without the token. It holds no data. Nothing else in its
   folder is served.
 - `GET /hero/<hero id>/icon` and `/hero/<hero id>/card`: a hero's portrait for the page, also without the token. An
@@ -1076,6 +1077,40 @@ On 28 December 2026 also with a real OBS 32.2.1 on the same PC and a made-up fig
 asked for and an automatic one, both saved as whole 1080p files with sound. Then, with the keyframe allowance and a 20 s buffer, a made-up 60 s fight was saved in two
 parts, each asked for 7.5 s after its first kill, in files of 17.8 and 15.2 s; and the scene buttons switched to another scene and
 back. Not yet with a real OBS: a refused password, reconnecting, a buffer of 45 s, and a live match.
+
+### Stream overlay
+
+A transparent page for OBS with two pieces: the **team bar** (teams, heroes with the dead ones struck out, souls, the match clock and
+the souls lead) at the top, and the **player card** (the hero on camera: player, hero, health, souls, ultimate ready) at the bottom left.
+There is no kill feed yet.
+
+1. Control room, Clips card, Overlay: **Copy OBS link** (this PC only).
+2. OBS on the same PC: add a **Browser** source, paste the link, width 1920, height 1080, above the game capture. Turn on "Refresh browser
+   when scene becomes active": a source loaded before the spectator ran stays empty until it's refreshed.
+3. **Team bar** and **Player card** turn each piece on and off (`:overlay bar|card on|off`, host only). The choice is kept.
+
+**Nothing runs ahead of the picture** (`overlay.ts`). Telemetry does, so the spectator keeps the heroes' last 5 minutes and the overlay gets the
+state at the game time the picture has reached, or up to 0.25 s before it. It never gets a later one.
+
+| Picture delay | Overlay |
+|---|---|
+| Measured, your mark, or set by you | At the picture |
+| From the client's log file, or unsure after a slow buffer line or `:cuts` | 1.5 s or 3 s later |
+| Only estimated | 5 s later, with a warning in the control room: on the sixth run the picture fell to 99 s behind telemetry while the estimate stayed at 4–27 s, so it can still run ahead. A `:mark` fixes that |
+| Unknown or assumed, a lobby spectator slot, a stopped picture, stopped telemetry, the roster check | Hidden; the control room says why |
+
+The card is also hidden while the camera is paused, during an overview, and with the game's console disconnected, since whose view it is
+isn't known then. It follows the spectator's own commands: a hero picked by hand in the game isn't noticed. A team's souls show as "–" while
+one hero's are unknown.
+
+**The link** has its own key after `#`. It reads `/api/overlay` and nothing else: it can't send commands or see the state or log. Remote guests
+can't reach it. It stays the same across starts: the launcher keeps the key (`overlayKey`; set it to null for a new one), and the desktop app
+uses port 41730 (`overlayPort`) unless `controlPort` is set. If another program has that port, the app takes a free one for that start and says so.
+With `spectate --control` the key is new each run. Crash reports have the key removed.
+
+Tested in `observer.overlay.test.ts`, with a whole run on the synthetic match. Both pieces were seen in a real OBS (browser source) on a made-up match.
+**Not yet on a live match**: where the pieces sit against Deadlock's own spectator display is unchecked, and so is the timing against a real
+picture.
 
 ### Control room
 
@@ -1170,7 +1205,7 @@ app window's last five logs (`logs/app-*.log` in its data folder; ten are kept).
 Nothing is sent anywhere. Deadlock starts `console.log` afresh at every launch, so follow mode copies it to
 `match-<id>-deadlock-log-<stamp>.log` beside the recordings when the game closes during a match (ten are kept).
 
-`app.json` is never included. The API key, the OBS password, control tokens, invite links, Windows user names, Steam IDs and network addresses
+`app.json` is never included. The API key, the OBS password, control tokens, the overlay key, invite links, Windows user names, Steam IDs and network addresses
 are taken out of the logs; player names stay. Dumps are the game's memory and can't be cleaned, so the zip is for sharing privately.
 
 ### Safety
@@ -1326,7 +1361,8 @@ Settled: an `-insecure` client can't use a lobby's spectator slot (the fourth ru
 | The desktop app with a live client (built, §7) | A live run from the app: a live match through deadlock-api with download-ahead, following the client, the API key dialog. Checked on a dry run of a recording only; the whole app's memory over a real run isn't measured yet |
 | Phone remote on a live client (built) | Optional LAN listener and pairing from the control room; tested with synthetic sessions. Still needs a physical phone through Windows Firewall during a live match |
 | OBS clips in a live match (built, §7) | A live run with OBS open: that clips on a measured picture delay hold the whole fight |
-| Overlays for the stream | Hero state at the picture's moment rather than telemetry's, so nothing on stream runs ahead of the match |
+| The stream overlay in a live match (team bar and player card built, §7) | A live run with it in OBS: its place against the game's own spectator display, and its timing against the picture |
+| Overlay kill feed, fight banner and typed team names | The overlay checked live first |
 | Pressing the cut key from a program | Steam's automation clause (Subscriber Agreement 4.C); the observer account owner's decision |
 | Joining a match automatically with a bot account | Steam and game coordinator automation; not planned |
 
@@ -1334,14 +1370,14 @@ Settled: an `-insecure` client can't use a lobby's spectator slot (the fourth ru
 
 `src/observer/` — `frames.ts`, `engagements.ts`, `scoring.ts`, `director.ts`, `planner.ts`, `camera.ts`, `profiles.ts`, `metrics.ts`,
 `run.ts`, `replay.ts`, `service.ts`, `access.ts`, the spectator agent's `netcon.ts`, `sync.ts`, `agent.ts`, `framing.ts`, `spectate.ts`, its control
-API `control.ts` with `upcoming.ts` for the coming fights and the cue (the control room page is `web/control`), `obs.ts` and `clips.ts` for OBS, and its
+API `control.ts` with `upcoming.ts` for the coming fights and the cue (the control room page is `web/control`), `obs.ts` and `clips.ts` for OBS, `overlay.ts` for the stream overlay (its page is there too), and its
 launcher `start.ts` (with `gamelog.ts` for the game's log, `steam.ts` for Steam's folders and accounts, and `keybinds.ts` for the
 numpad fallback), `fetchtest.ts` for the broadcast download test, `relayproxy.ts` for download-ahead, and the `replay`,
 `spectate`, `start`, `keybinds`, `fetchtest` and `ahead` commands in `cli.ts`. `observer.cmd` at the repo root runs `start`, and `observer-fetchtest.cmd` runs `fetchtest`. The listener hook is in
 `live/ingestor.ts` (`LiveListener`), the routes and the WebSocket topic in `app.ts`, the access rule in `auth/rbac.ts`
 (`observerDenial`). Tests with synthetic, labelled fixtures in `test/observer.director.test.ts`, `observer.planner.test.ts`,
 `observer.service.test.ts`, `observer.spectator.test.ts`, `observer.framing.test.ts`, `observer.start.test.ts`, `observer.follow.test.ts`,
-`observer.keybinds.test.ts`, `observer.fetchtest.test.ts`, `observer.relayproxy.test.ts`, `observer.control.test.ts`, `observer.clips.test.ts` and `observer.upcoming.test.ts`. The console is
+`observer.keybinds.test.ts`, `observer.fetchtest.test.ts`, `observer.relayproxy.test.ts`, `observer.control.test.ts`, `observer.clips.test.ts`, `observer.overlay.test.ts` and `observer.upcoming.test.ts`. The console is
 `apps/web/src/pages/ObserverConsole.vue`.
 
 The desktop app (§7, Desktop app) is in `app/`: the window's page in `app/ui` (`index.html`, `app.js`, `activity.js` for the

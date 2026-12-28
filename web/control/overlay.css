@@ -1,0 +1,45 @@
+/* The stream overlay: a transparent 1920×1080 stage, scaled to the browser source's size (overlay.js). Only the fills are
+   see-through (--o), never the text. */
+:root {
+  --o: 85%; --ink: #0a0805; --dark: #0e0b07;
+  --display: "Archivo Black", "Arial Black", "Segoe UI Black", system-ui, sans-serif;
+  --sans: "Segoe UI Variable Text", "Segoe UI", system-ui, Roboto, sans-serif;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; }
+[hidden] { display: none !important; }
+#stage { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; transform-origin: 0 0; font-family: var(--sans); font-variant-numeric: tabular-nums; color: var(--ink); }
+/* --fill is set where --team is: set higher up it would have no colour to mix. */
+.amber { --team: #e8a33a; --fill: color-mix(in srgb, var(--team) var(--o), transparent); }
+.sapphire { --team: #7fb0f5; --fill: color-mix(in srgb, var(--team) var(--o), transparent); }
+
+.badge { position: relative; flex: none; display: grid; place-items: center; overflow: hidden; background: var(--dark); color: #fff; font: 900 24px/1 var(--display); }
+.badge img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top; }
+.badge.dead { background: #0e0b0733; color: #0a080599; }
+.badge.dead img { filter: grayscale(1); opacity: .4; }
+.badge.dead::after { content: ""; position: absolute; left: -10%; right: -10%; top: calc(50% - 2.5px); height: 5px; background: #a01818; transform: rotate(-35deg); }
+
+.bar { position: absolute; left: 0; right: 0; top: 24px; height: 62px; display: flex; justify-content: center; }
+.side { width: 700px; padding: 0 16px; display: flex; align-items: center; gap: 16px; background: var(--fill); }
+.side.sapphire { flex-direction: row-reverse; }
+.team { font: 900 28px/1 var(--display); white-space: nowrap; }
+.row { display: flex; gap: 4px; }
+.row .badge { width: 42px; height: 46px; }
+.souls { font: 900 38px/1 var(--display); margin-left: auto; }
+.sapphire .souls { margin: 0 auto 0 0; }
+.mid { width: 158px; display: grid; place-content: center; text-align: center; background: color-mix(in srgb, #fff var(--o), transparent); font: 900 34px/1 var(--display); }
+.lead { margin-top: 2px; font: 800 21px/1 var(--sans); }
+.lead:empty { display: none; }
+
+.card { position: absolute; left: 40px; bottom: 40px; width: 500px; height: 136px; display: grid; grid-template-columns: 112px minmax(0, 1fr); background: var(--fill); }
+.card > .badge { width: 112px; height: 136px; font-size: 64px; }
+.who { min-width: 0; padding: 10px 16px; display: grid; grid-template-columns: minmax(0, 1fr); align-content: space-between; }
+.top { display: flex; align-items: baseline; gap: 12px; height: 48px; }
+.name, .hero { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The line is taller than the letters, or the tails of g and y are cut off. */
+.name { font: 900 48px/1.25 var(--display); }
+.hero { flex: none; max-width: 45%; font-size: 27px; font-weight: 700; line-height: 1.2; }
+.hp { height: 13px; background: #0e0b0759; }
+.hp b { display: block; width: 100%; height: 100%; background: #fff; transform-origin: left; transition: transform .2s linear; }
+.stats { height: 34px; display: flex; justify-content: space-between; align-items: center; font: 900 32px/1 var(--display); }
+.chip { padding: 3px 11px; background: var(--dark); color: #fff; font: 800 22px/1.2 var(--sans); }

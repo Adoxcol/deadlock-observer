@@ -484,6 +484,9 @@ main.stale .program, main.stale .team, main.stale .center, main.stale .clips { o
 
 .clips { display: flex; flex-direction: column; padding: 12px; }
 .clips-tools { margin-left: auto; display: flex; gap: 6px; }
+/* The overlay's switches */
+.overlay-row { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline; gap: 6px 10px; margin-bottom: 8px; }
+.overlay-row .clips-note { grid-column: 1 / -1; margin: 0; }
 .clips .chip-btn[aria-pressed="true"] { background: var(--brass); border-color: var(--brass); color: var(--bg); }
 .clips-note { margin: 0 0 8px; font-size: 12.5px; color: var(--muted); }
 .clips-note[data-kind="warn"] { color: var(--warn); }

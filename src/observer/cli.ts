@@ -308,7 +308,7 @@ function report(args: string[]) {
   const saved = saveReport({
     dataDir, settingsPath, recordingsDir: resolve(dataDir, s.outDir), steamDir: steamRoot(steam),
     deadlockDir: s.deadlockDir ? resolve(dataDir, s.deadlockDir) : findDeadlock(steam),
-    version: values['app-version'] ?? 'run from source', secrets: [key, s.obsPassword, env('OBS_PASSWORD')].filter((x): x is string => !!x),
+    version: values['app-version'] ?? 'run from source', secrets: [key, s.overlayKey, s.obsPassword, env('OBS_PASSWORD')].filter((x): x is string => !!x),
   }, values.out ? userPath(values.out) : base);
   console.log(values.app ? appLine({ t: 'report', ...saved }) : `Saved ${saved.path} (${saved.files} files). Share it privately: crash dumps can hold personal details.`);
 }

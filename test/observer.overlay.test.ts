@@ -1,0 +1,179 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { PassThrough } from 'node:stream';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { CONTROL_ROOM, ControlServer } from '../src/observer/control.js';
+import type { HeroFrame } from '../src/observer/frames.js';
+import { OverlayHistory, overlayHidden, overlayMoment, overlayView, type OverlayInput, type OverlaySwitches } from '../src/observer/overlay.js';
+import { DEFAULT_PROFILE } from '../src/observer/profiles.js';
+import { runSpectate } from '../src/observer/spectate.js';
+import { syntheticRecording } from './fixtures/observerSynthetic.js';
+
+// SYNTHETIC TEST DATA only: made-up heroes, and the synthetic match (fixtures) for a whole run.
+
+const hero = (controller: number, team: number, o: Partial<HeroFrame> = {}): HeroFrame => ({
+  controller, slot: controller, name: `P${controller}`, team, heroId: null, alive: true, diedAt: null, killedBy: null, position: null, velocity: [0, 0, 0],
+  health: 1000, maxHealth: 1000, hpRatio: 1, damageTaken: 0, damageDealt: 0, netWorth: 1000, ultReady: null, ultCastAt: null, ...o,
+});
+const input = (o: Partial<OverlayInput> = {}): OverlayInput => ({ gated: false, lobby: false, clientTime: 100, source: 'playback', unsure: false, coarse: false, stopped: false, stale: false, onAir: null, ...o });
+const both = { teamBar: true, card: true };
+const name = (id: number) => `hero ${id}`;
+
+/** Hero 1's net worth is the game second, so a moment says when it is from. */
+const seconds = (from: number, to: number, h = new OverlayHistory()) => {
+  for (let t = from; t <= to; t++) h.add({ time: t, heroes: [hero(1, 2, { netWorth: t }), hero(7, 3)] });
+  return h;
+};
+
+describe('overlay state at the picture (overlay.ts)', () => {
+  it('never gives a moment later than the one asked for', () => {
+    const h = seconds(0, 130);
+    expect(h.at(100)?.time).toBe(100);
+    expect(h.at(100.9)?.time).toBe(100);
+    expect(h.at(-1)).toBeNull();
+    // Telemetry trails the picture: a few seconds' hole is bridged, a longer one isn't.
+    expect(h.at(134)?.time).toBe(130);
+    expect(h.at(136)).toBeNull();
+  });
+
+  it('forgets what came after when time goes back, and the oldest minutes', () => {
+    const h = seconds(0, 1000);
+    expect(h.at(699)).toBeNull();
+    expect(h.at(700)?.time).toBe(700);
+    seconds(5, 20, h);
+    expect(h.at(900)).toBeNull();
+    expect(h.at(12)?.time).toBe(12);
+  });
+
+  it('runs later the less sure the picture\'s clock is', () => {
+    const h = seconds(0, 130);
+    const time = (o: Partial<OverlayInput>) => overlayMoment(h, input(o))?.time ?? null;
+    expect(time({ source: 'playback' })).toBe(100);
+    expect(time({ source: 'marks' })).toBe(100);
+    expect(time({ source: 'fixed' })).toBe(100);
+    expect(time({ coarse: true })).toBe(98);
+    expect(time({ unsure: true })).toBe(97);
+    expect(time({ source: 'estimated' })).toBe(95);
+  });
+
+  it('shows nothing when the picture\'s moment isn\'t known', () => {
+    const h = seconds(0, 130);
+    expect(overlayHidden(input())).toBeNull();
+    for (const o of [{ gated: true }, { lobby: true }, { clientTime: null, source: null }, { source: 'assumed' as const }, { stopped: true }, { stale: true }]) {
+      expect(overlayHidden(input(o))).toEqual(expect.any(String));
+      expect(overlayView(overlayMoment(h, input(o)), 1, both, name)).toEqual({ bar: null, card: null });
+    }
+  });
+
+  it('sums the teams in slot order, and gives no total with a hero\'s souls missing', () => {
+    const m = { time: 60, heroes: [hero(3, 2, { slot: 1, netWorth: 500, heroId: 7, alive: false }), hero(2, 2, { slot: 2, netWorth: 700 }), hero(7, 3, { netWorth: null })] };
+    const { bar } = overlayView(m, null, both, name);
+    expect(bar).toEqual({
+      time: 60,
+      amber: { souls: 1200, heroes: [{ controller: 3, heroId: 7, hero: 'hero 7', alive: false }, { controller: 2, heroId: null, hero: null, alive: true }] },
+      sapphire: { souls: null, heroes: [{ controller: 7, heroId: null, hero: null, alive: true }] },
+    });
+  });
+
+  it('puts the hero on camera on the card, and each piece has its own switch', () => {
+    const m = { time: 60, heroes: [hero(1, 2, { hpRatio: 0.4, ultReady: true }), hero(7, 3, { alive: false, hpRatio: 0.2, ultReady: true })] };
+    expect(overlayView(m, 1, both, name).card).toMatchObject({ controller: 1, name: 'P1', alive: true, hpRatio: 0.4, souls: 1000, ultReady: true });
+    // Dead: a pawn can still report health.
+    expect(overlayView(m, 7, both, name).card).toMatchObject({ alive: false, hpRatio: 0, ultReady: false });
+    expect(overlayView(m, null, both, name).card).toBeNull();
+    expect(overlayView(m, 99, both, name).card).toBeNull();
+    expect(overlayView(m, 1, { teamBar: false, card: true }, name)).toMatchObject({ bar: null, card: { controller: 1 } });
+    expect(overlayView(m, 1, { teamBar: true, card: false }, name)).toMatchObject({ bar: { time: 60 }, card: null });
+  });
+});
+
+describe('the overlay\'s link (control.ts)', () => {
+  const servers: ControlServer[] = [];
+  afterEach(async () => { for (const s of servers.splice(0)) await s.stop(); });
+  const TOKEN = 'test-token-0123456789abcdef'; const KEY = 'overlay-key-0123456789abcdef';
+  const make = async (o: Partial<ConstructorParameters<typeof ControlServer>[0]> = {}) => {
+    const s = new ControlServer({ port: 0, token: TOKEN, overlayKey: KEY, pages: CONTROL_ROOM, handlers: { state: () => ({ secret: 1 }), command: () => [], overlay: () => ({ bar: null, card: null }) }, ...o });
+    servers.push(s); await s.start();
+    return s;
+  };
+
+  it('reads the overlay and opens nothing else', async () => {
+    const s = await make();
+    const get = (path: string, auth?: string, init: RequestInit = {}) => fetch(s.url + path, { ...init, headers: { ...(auth ? { authorization: `Bearer ${auth}` } : {}), 'content-type': 'application/json' } });
+    expect(await (await get('/api/overlay', KEY)).json()).toEqual({ bar: null, card: null });
+    expect((await get('/api/overlay')).status).toBe(401);
+    expect((await get('/api/overlay', TOKEN)).status).toBe(401);
+    expect((await get('/api/overlay', KEY, { method: 'POST', body: '{}' })).status).toBe(405);
+    for (const path of ['/api/state', '/api/events', '/api/remote', '/api/overlay/link']) expect((await get(path, KEY)).status).toBe(401);
+    for (const path of ['/api/command', '/api/obs', '/api/internet']) expect((await get(path, KEY, { method: 'POST', body: '{"line":":pause"}' })).status).toBe(401);
+    // The room gets the link; the key sits after #, which a browser never sends.
+    expect(await (await get('/api/overlay/link', TOKEN)).json()).toEqual({ url: `${s.url}/overlay#key=${KEY}` });
+    for (const path of ['/overlay', '/overlay.js', '/overlay.css']) {
+      const r = await get(path);
+      expect(r.status).toBe(200);
+      expect(await r.text()).not.toContain(KEY);
+    }
+  });
+
+  it('is not served to remote guests', async () => {
+    let port = 0;
+    const s = await make({ tunnelFactory: async (p) => { port = p; return { url: 'https://test.trycloudflare.com', stop: async () => {} }; } });
+    await fetch(`${s.url}/api/internet`, { method: 'POST', headers: { authorization: `Bearer ${TOKEN}` } });
+    const { request } = await import('node:http');
+    const status = (path: string, auth: string) => new Promise((resolve, reject) => {
+      const r = request({ host: '127.0.0.1', port, path, headers: { host: 'observer-remote.local', authorization: `Bearer ${auth}` } }, (res) => { res.resume(); resolve(res.statusCode); });
+      r.on('error', reject); r.end();
+    });
+    for (const path of ['/overlay', '/overlay.js', '/api/overlay', '/api/overlay/link']) for (const auth of [KEY, TOKEN]) expect(await status(path, auth)).toBe(403);
+  });
+});
+
+describe('the overlay on a whole run (spectate.ts)', () => {
+  it('shows the picture\'s moment while the control room is ahead of it, and keeps its switches', async () => {
+    // The whole match (15 s) arrives at once; the picture is 8 s behind it, where Ana (controller 1) is hurt but alive. She dies at 9.7 s.
+    const sse = syntheticRecording().filter((l) => !l.e.startsWith('_') && l.e !== 'end').map((l) => `event: ${l.e}\ndata: ${JSON.stringify(l.d)}\n\n`).join('');
+    const fetchImpl = (async (_url: string, init?: RequestInit) => new Response(new ReadableStream({
+      start(c) { c.enqueue(new TextEncoder().encode(sse)); init?.signal?.addEventListener('abort', () => c.close(), { once: true }); },
+    }), { status: 200 })) as typeof fetch;
+    const outDir = mkdtempSync(join(tmpdir(), 'observer-overlay-'));
+    const kept: OverlaySwitches[] = []; const logs: string[] = [];
+    let url = ''; let token = ''; const key = 'overlay-key-0123456789abcdef';
+    const ac = new AbortController();
+    const run = runSpectate({
+      stream: { broadcastUrl: 'https://a.steamcontent.com/tv/1', liveEventsUrl: 'http://le', apiUrl: 'https://api.test', outDir, syncPoll: false, maxReconnects: 0, fetchImpl },
+      host: '127.0.0.1', port: null, allowRemote: false, profile: DEFAULT_PROFILE, targeting: { by: 'entity', offset: 0 }, leadSec: 8, anticipationSec: 1.5,
+      playcast: false, tvDebug: false, signal: ac.signal, input: new PassThrough(), log: (l) => logs.push(l),
+      controlPort: 0, onControl: (u, t) => { url = u; token = t; }, overlayKey: key, onOverlay: (s) => kept.push(s),
+    });
+    try {
+      await vi.waitFor(() => expect(url).not.toBe(''), { timeout: 5000 });
+      const get = async (path: string, auth: string) => (await fetch(url + path, { headers: { authorization: `Bearer ${auth}` } })).json() as Promise<any>;
+      const cmd = async (line: string) => (await (await fetch(`${url}/api/command`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ line }) })).json() as { replies: string[] }).replies.join('\n');
+      const alive = (v: any) => v.bar?.amber.heroes.find((h: any) => h.controller === 1)?.alive;
+      await vi.waitFor(async () => expect((await get('/api/overlay', key)).bar).not.toBeNull(), { timeout: 5000 });
+      await cmd(':take Ana');
+      const [view, state] = await Promise.all([get('/api/overlay', key), get('/api/state', token)]);
+      expect(state.heroes.find((h: any) => h.controller === 1).alive).toBe(false); // the staff screen knows already
+      expect(alive(view)).toBe(true);
+      expect(view.bar.time).toBeLessThanOrEqual(state.picture.showing);
+      expect(view.card).toMatchObject({ controller: 1, name: 'Ana', alive: true });
+      expect(state.overlay).toEqual({ teamBar: true, card: true, hidden: null, estimated: false });
+      // It dies on the overlay once the picture gets there.
+      await vi.waitFor(async () => { const v = await get('/api/overlay', key); expect(alive(v)).toBe(false); expect(v.bar.time).toBeGreaterThanOrEqual(9.3); }, { timeout: 6000, interval: 50 });
+
+      expect(await cmd(':overlay bar off')).toMatch(/overlay: team bar off/);
+      expect((await get('/api/overlay', key)).bar).toBeNull();
+      expect(await cmd(':overlay nope')).toMatch(/usage: :overlay bar on\|off/);
+      expect(kept).toEqual([{ teamBar: false, card: true }]);
+      // With a person on the camera nobody knows whose view it is; a lobby slot's picture is ahead of telemetry.
+      await cmd(':pause');
+      expect((await get('/api/overlay', key)).card).toBeNull();
+      await cmd(':overlay bar on'); await cmd(':watch lobby');
+      expect(await get('/api/overlay', key)).toEqual({ bar: null, card: null });
+      expect((await get('/api/state', token)).overlay.hidden).toMatch(/lobby/);
+      // The key never reaches the log or the staff screens' state, which remote guests see too.
+      expect(logs.join('\n') + JSON.stringify(await get('/api/state', token))).not.toContain(key);
+    } finally { ac.abort(); await run.catch(() => {}); rmSync(outDir, { recursive: true, force: true }); }
+  }, 20_000);
+});

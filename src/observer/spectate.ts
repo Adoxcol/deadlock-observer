@@ -12,6 +12,7 @@ import { cueHeldAt, cueStep, deadInPicture, upcomingFights, type Cue } from './u
 import { formatReplay, heroName } from './replay.js';
 import { NetconLink, type NetconState } from './netcon.js';
 import { ObsClient, obsAddress } from './obs.js';
+import { OverlayHistory, overlayHidden, overlayMoment, overlayView, type OverlayInput, type OverlaySwitches } from './overlay.js';
 import { portraitSource } from './portraits.js';
 import { ProbeLog } from './probe.js';
 import type { DirectorConfig } from './profiles.js';
@@ -102,6 +103,12 @@ export interface SpectateOptions {
   onObs?: (login: ObsLogin | null) => void;
   /** Called when `:clips auto` changes it, to keep it for the next match. */
   onAutoClips?: (on: boolean) => void;
+  /** The stream overlay's key (control.ts); a fresh random one per run when unset, so its link then changes each run. */
+  overlayKey?: string;
+  /** The overlay's pieces that are on (overlay.ts). Both, when unset. */
+  overlay?: OverlaySwitches;
+  /** Called when `:overlay` changes them, to keep them for the next match. */
+  onOverlay?: (on: OverlaySwitches) => void;
 }
 
 /** `address`: `host:port`. The password stays out of logs and the control API's state. */
@@ -199,6 +206,7 @@ export const SPECTATE_KEYS = `Keys (type, then Enter):
   :cue <fight>|off     show a coming fight when it reaches the picture, then back to the director (fight numbers: the control room)
   :clip [title]        save what OBS's replay buffer holds now   :clips auto on|off   save each fight on camera by itself
   :clips               the clips saved so far                    :scene <name>        switch OBS to that scene
+  :overlay bar|card on|off   the stream overlay's team bar and player card (its link for OBS: the control room)
   :status   :roster    :playcast    !<console command>     :quit (or Ctrl+C)`;
 
 /** Commands the agent sends, logged from its notes (with what they mean) rather than as they go out. */
@@ -359,8 +367,10 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
   // A cut left from an earlier match would show the wrong player.
   cut?.(null);
   const agentLink: AgentLink = dry ? new DryLink(log, cut) : { get verified() { return link?.verified ?? false; }, send: (c) => sendRaw(c) };
+  const history = new OverlayHistory();
   const agent = new SpectatorAgent({
     profile: o.profile, link: agentLink, targeting: o.targeting, anticipationSec: o.anticipationSec, plan: o.plan, onNote,
+    onFrame: (f) => history.add(f),
     framing: o.framing, overview: o.overview,
     picture: o.picture ?? (o.playcast ? 'broadcast' : null),
     // A dry run prints each cut as its telemetry arrives; that's an assumption, so the broadcast check still applies.
@@ -478,6 +488,25 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
     ...(obs ? obs.status : { state: 'off' as const, note: '', buffer: null, bufferSec: null, scene: null, scenes: [] }),
     address: obsLogin?.address ?? null, autoClips, waiting: clipsWait(now), clips: desk.clips.slice(0, 20),
   });
+
+  // The stream overlay (overlay.ts): what the picture has reached, for a browser source in OBS.
+  const pieces: OverlaySwitches = { teamBar: o.overlay?.teamBar ?? true, card: o.overlay?.card ?? true };
+  const overlayInput = (now: number): OverlayInput => {
+    const s = agent.status(now);
+    // The card needs to know whose view it is: not while a person has the camera, in free cam, or with the console gone.
+    const known = !s.paused && !agent.freeCam && s.hold?.reason !== 'link' && s.onAir?.view !== 'overview';
+    return {
+      gated: agent.gate !== null, lobby: agent.picture === 'lobby', clientTime: s.clientTime, source: s.lead?.source ?? null,
+      unsure: agent.clock.pictureUnsure(now) || agent.clock.trimmed(now) !== 0,
+      coarse: s.lead?.source === 'playback' && agent.clock.pictureCoarse,
+      stopped: agent.pictureStopped(now), stale: agent.run.isStale(now), onAir: known ? s.onAir?.controller ?? null : null,
+    };
+  };
+  const overlayNow = () => { const i = overlayInput(Date.now()); return overlayView(overlayMoment(history, i), i.onAir, pieces, heroName); };
+  const overlayState = (now: number) => {
+    const i = overlayInput(now); const why = overlayHidden(i);
+    return { ...pieces, hidden: why ?? (overlayMoment(history, i) ? null : "there is no telemetry for the picture's moment yet"), estimated: i.source === 'estimated' };
+  };
 
   // With a roster check, the client's console is left alone until it passes: nothing reaches a game this PC may play.
   const openConsole = () => {
@@ -742,6 +771,14 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
           out(desk.clips.length ? desk.clips.map((c) => `  #${c.id}  ${c.time === null ? '?' : gameClock(c.time)}  ${c.title}  ${c.state === 'saved' ? c.file ?? 'saved' : c.state === 'failed' ? `not saved: ${c.note}` : 'saving'}`).join('\n') : 'No clips yet.');
           break;
         }
+        case 'overlay': {
+          const m = /^(bar|card) (on|off)$/.exec(arg);
+          if (!m) { out(`usage: :overlay bar on|off  or  :overlay card on|off (now: team bar ${pieces.teamBar ? 'on' : 'off'}, player card ${pieces.card ? 'on' : 'off'})`); break; }
+          pieces[m[1] === 'bar' ? 'teamBar' : 'card'] = m[2] === 'on';
+          o.onOverlay?.({ ...pieces });
+          out(`${wall()}  overlay: ${m[1] === 'bar' ? 'team bar' : 'player card'} ${m[2]}`);
+          break;
+        }
         case 'scene': {
           const scenes = obs?.status.scenes ?? [];
           // The rest of the line as typed: a scene's name may hold several spaces in a row.
@@ -794,15 +831,17 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
       upcoming: upcomingFights(agent.run.slots, s.clientTime),
       cue,
       obs: obsState(at),
+      overlay: overlayState(at),
     };
   };
   if (o.controlPort !== undefined && o.controlPort !== null) {
     const server = new ControlServer({
-      port: o.controlPort, token: o.controlToken, pages: CONTROL_ROOM,
+      port: o.controlPort, token: o.controlToken, overlayKey: o.overlayKey, pages: CONTROL_ROOM,
       // Fetched from deadlock-api only when a screen shows a hero (not o.stream.fetchImpl, which is the telemetry feed).
       portraits: portraitSource(o.stream.apiUrl),
       handlers: {
         state: controlState,
+        overlay: overlayNow,
         obs: ({ address, password }) => {
           if (agent.gate) throw new Error('Wait for the roster check.');
           if (address === null) { setObs(null); return; }

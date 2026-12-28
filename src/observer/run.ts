@@ -64,9 +64,9 @@ export class ShadowRun {
 
   /**
    * `slots`: keep planner slots, every `plan.slotSec` of game time: `'all'` (replay), or the newest this many seconds
-   * of them (live; `dropSlotsBefore` trims them too).
+   * of them (live; `dropSlotsBefore` trims them too). `onFrame`: gets the frame of each step, before the decision is returned.
    */
-  constructor(readonly profile: DirectorConfig, private opts: { maxLog?: number; slots?: 'all' | number } = {}) {
+  constructor(readonly profile: DirectorConfig, private opts: { maxLog?: number; slots?: 'all' | number; onFrame?: (frame: WorldFrame) => void } = {}) {
     this.world = new WorldModel(profile.world);
   }
 
@@ -158,6 +158,7 @@ export class ShadowRun {
     }
     this.last = d; this.lastHeroes = frame.heroes;
     this.nextStep = frame.time + 1 / this.profile.stepHz;
+    this.opts.onFrame?.(frame);
     return d;
   }
 

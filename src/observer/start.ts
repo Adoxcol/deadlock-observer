@@ -87,6 +87,16 @@ export interface ObserverSettings {
   /** With OBS connected, save a clip of each fight on camera with at least `clipKills` kills. */
   autoClips: boolean;
   clipKills: number;
+  /** The stream overlay's pieces that are on (overlay.ts). */
+  overlayTeamBar: boolean;
+  overlayCard: boolean;
+  /** The key in the overlay's link, made once and kept so the browser source in OBS keeps working. Null: made at the next start. */
+  overlayKey: string | null;
+  /**
+   * The desktop app's control API port when `controlPort` is null: fixed, since the overlay's link holds it. Taken by another
+   * program, a free port is used for that start.
+   */
+  overlayPort: number;
   /**
    * How the observer client watches: the spectator loads the broadcast (`playcast`), someone loaded the broadcast
    * (`broadcast`: the Watch tab, or playcast typed in the console), or someone took a lobby spectator slot (`lobby`,
@@ -108,6 +118,7 @@ export const DEFAULT_SETTINGS: ObserverSettings = {
   liveEventsUrl: 'http://localhost:3000', downloadAhead: 3, aheadLiveEventsUrl: 'http://localhost:3002', proxyPort: 3129, port: 2121, target: 'entity', slotOffset: 0, anticipationSec: 1.5, leadSec: null, plan: true,
   framing: false, overview: false, cleanFeed: false, controlPort: null,
   obsAddress: null, obsPassword: null, autoClips: true, clipKills: 2,
+  overlayTeamBar: true, overlayCard: true, overlayKey: null, overlayPort: 41730,
   watch: 'playcast', lastMatch: null, outDir: 'recordings', profile: null, matchFrom: 'client', deadlockDir: null,
 };
 
@@ -149,6 +160,10 @@ export function loadSettings(path: string): { settings: ObserverSettings; existe
   take('obsPassword', (v) => v === null || typeof v === 'string', 'text or null');
   take('autoClips', (v) => typeof v === 'boolean', 'true or false');
   take('clipKills', int(1, 12), 'a whole number from 1 to 12');
+  take('overlayTeamBar', (v) => typeof v === 'boolean', 'true or false');
+  take('overlayCard', (v) => typeof v === 'boolean', 'true or false');
+  take('overlayKey', (v) => v === null || (typeof v === 'string' && /^[\w-]{16,100}$/.test(v)), 'at least 16 letters and digits, or null');
+  take('overlayPort', int(1024, 65535), 'a port number (1024-65535)');
   // "spectator" (before broadcast and lobby were told apart) meant a slot in the lobby, the safe reading: cuts are held.
   if (r.watch === 'spectator') r.watch = 'lobby';
   take('watch', (v) => v === 'playcast' || v === 'broadcast' || v === 'lobby', '"playcast", "broadcast" or "lobby"');
@@ -215,8 +230,8 @@ export interface StartDeps {
   relayProxy(o: { port: number; ahead: number }): Promise<RelayProxy>;
   /** Starts a program in the background with these variables added to the environment, its output going to `logPath`. */
   background?(file: string, env: Record<string, string>, logPath: string): Background;
-  /** A port on 127.0.0.1 that nothing listens on now. */
-  freePort?(): Promise<number>;
+  /** A port on 127.0.0.1 that nothing listens on now: `prefer` if it's free, otherwise any. */
+  freePort?(prefer: number): Promise<number>;
   platform: NodeJS.Platform;
   home?: string;
 }
@@ -602,8 +617,13 @@ async function launch(o: StartOptions, s: ObserverSettings, feed: Feed): Promise
 
   // One control API token for this start, kept across the matches it follows (each run's server takes it again). The
   // desktop app always gets a control room; its port, picked once, is kept too, so the open room reconnects by itself.
+  // The stream overlay's key is kept across starts: its link is in OBS.
   const controlToken = randomBytes(24).toString('base64url');
-  const controlPort = s.controlPort ?? (o.onControlRoom && d.freePort ? await d.freePort() : null);
+  const controlPort = s.controlPort ?? (o.onControlRoom && d.freePort ? await d.freePort(s.overlayPort) : null);
+  if (s.controlPort === null && controlPort !== null && controlPort !== s.overlayPort) {
+    d.log(`Port ${s.overlayPort} is taken, so the control room is on ${controlPort} this time. A stream overlay already in OBS needs the new link from the control room.`);
+  }
+  if (controlPort !== null && !s.overlayKey) { s.overlayKey = randomBytes(24).toString('base64url'); saveSettings(o.settingsPath, s); }
   const onControl = o.onControlRoom ? (url: string, token: string) => o.onControlRoom!(controlRoomUrl(url, token)) : undefined;
   const options = (match: { matchId?: string; broadcastUrl?: string }, playcast: boolean, picture: Picture, signal: AbortSignal | undefined): SpectateOptions => ({
     stream: {
@@ -620,6 +640,8 @@ async function launch(o: StartOptions, s: ObserverSettings, feed: Feed): Promise
     obs: s.obsAddress ? { address: s.obsAddress, password: s.obsPassword } : null, autoClips: s.autoClips, clipKills: s.clipKills,
     onObs: (login) => { s.obsAddress = login?.address ?? null; s.obsPassword = login?.password ?? null; saveSettings(o.settingsPath, s); },
     onAutoClips: (on) => { s.autoClips = on; saveSettings(o.settingsPath, s); },
+    overlayKey: s.overlayKey ?? undefined, overlay: { teamBar: s.overlayTeamBar, card: s.overlayCard },
+    onOverlay: (on) => { s.overlayTeamBar = on.teamBar; s.overlayCard = on.card; saveSettings(o.settingsPath, s); },
     playcast, picture, tvDebug: true, signal, thisPc, cutCfg,
     gameLog: dry || !deadlockDir ? null : consoleLogPath(deadlockDir),
     feedNote: proxy ? (long: boolean) => aheadNote(proxy.stats(), long) : undefined,
@@ -867,11 +889,14 @@ function systemWorld(): Omit<StartDeps, 'ask' | 'endQuestions' | 'log'> {
       }).finally(() => process.off('exit', stop));
       return { exited, stop };
     },
-    freePort: () => new Promise((resolvePort, reject) => {
-      const s = createServer();
-      s.once('error', reject);
-      s.listen(0, '127.0.0.1', () => { const { port } = s.address() as AddressInfo; s.close(() => resolvePort(port)); });
-    }),
+    freePort: (prefer) => {
+      const probe = (want: number) => new Promise<number>((resolvePort, reject) => {
+        const s = createServer();
+        s.once('error', reject);
+        s.listen(want, '127.0.0.1', () => { const { port } = s.address() as AddressInfo; s.close(() => resolvePort(port)); });
+      });
+      return probe(prefer).catch(() => probe(0));
+    },
     gameRunning: () => new Promise((resolveRunning) => {
       if (process.platform !== 'win32') { resolveRunning(null); return; }
       execFile('tasklist', ['/FI', 'IMAGENAME eq deadlock.exe', '/NH', '/FO', 'CSV'], { encoding: 'utf8', windowsHide: true, timeout: 10_000 },

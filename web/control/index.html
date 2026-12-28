@@ -193,6 +193,15 @@
       </header>
       <p id="clips-note" class="clips-note" role="status"></p>
       <div id="scenes-row" class="scenes" role="group" aria-label="OBS scenes" hidden><span class="eyebrow">Scene</span><div id="scenes" class="scene-list"></div></div>
+      <div id="overlay-row" class="overlay-row" role="group" aria-label="Stream overlay" hidden>
+        <span class="eyebrow">Overlay</span>
+        <div class="scene-list">
+          <button type="button" id="b-ov-bar" class="chip-btn" aria-pressed="false" title="Team names, heroes, souls and the match clock, at the top of the stream">Team bar</button>
+          <button type="button" id="b-ov-card" class="chip-btn" aria-pressed="false" title="The hero on camera, at the bottom left of the stream">Player card</button>
+          <button type="button" id="ov-copy" class="chip-btn" title="In OBS on this PC: add a Browser source with this address, 1920 wide and 1080 high">Copy OBS link</button>
+        </div>
+        <p id="ov-note" class="clips-note" role="status"></p>
+      </div>
       <ol id="clips" class="clip-list"></ol>
     </section>
   </main>
