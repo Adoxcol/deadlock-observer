@@ -136,6 +136,21 @@ function place(n, all) {
   return at === 1 ? 'Most in the game' : `${nth(at)} of ${known.length}`;
 }
 
+/**
+ * Where each caster's picture goes, by how many there are: 16:9, on whole pixels, so a webcam in OBS can be given the same
+ * size and place.
+ */
+const SEATS = {
+  1: { w: 928, h: 522, y: 100, x: [496] }, 2: { w: 896, h: 504, y: 104, x: [48, 976] },
+  3: { w: 592, h: 333, y: 230, x: [36, 664, 1292] }, 4: { w: 448, h: 252, y: 260, x: [34, 502, 970, 1438] },
+};
+/** The see-through spaces of these casters: [{ name, x, y, w, h }] on the 1920×1080 page. */
+export function camSpaces(casters) {
+  const s = SEATS[casters.length];
+  return casters.flatMap((c, i) => (c.cam ? [{ name: c.name, x: s.x[i], y: s.y, w: s.w, h: s.h }] : []));
+}
+const at = (node, x, y, w, h) => { Object.assign(node.style, { left: `${x}px`, top: `${y}px`, width: `${w}px`, height: `${h}px` }); return node; };
+
 /** Each builds its scene and returns [what to fit: node, largest, smallest, height], and what to do with the countdown. */
 const BUILD = {
   soon(root, show) {
@@ -155,6 +170,30 @@ const BUILD = {
       if (left === null) return;
       set(clock, left > 0 ? countdown(left) : 'Any moment now', left > 0 ? 180 : 84, 300);
     } };
+  },
+  casters(root, show) {
+    const seats = SEATS[show.casters.length]; const fits = []; const crowds = []; const decorate = (cls) => { const c = crowd(cls, 1); crowds.push(c); return c.node; };
+    if (!seats) return { fits };
+    const back = el('sc-behind'); const few = show.casters.length < 3; const plate = few ? 120 : 150;
+    // Holes in everything the scene paints: what is under this source in OBS shows there.
+    const holes = camSpaces(show.casters).map((s) => `M${s.x} ${s.y}h${s.w}v${s.h}h-${s.w}z`).join('');
+    back.style.clipPath = `path(evenodd, "M0 0h1920v1080h-1920z${holes}")`;
+    const line = el('sc-line', detail(show.event, show.round, inSeries(show) && `Best of ${show.bestOf}`));
+    if (few) back.append(el('sc-desk', line)); else back.append(el('sc-desk sc-tall', el('sc-best', 'Casters'), line));
+    fits.push([line, 40, 24, few ? 60 : 56]);
+    if (show.casters.length === 1) back.append(at(decorate('sc-aside'), 0, seats.y, 460, seats.h + plate), at(decorate('sc-aside'), 1460, seats.y, 460, seats.h + plate));
+    root.append(back);
+    show.casters.forEach((c, i) => {
+      const box = c.cam ? el('sc-cam') : decorate('sc-cam sc-aside'); const name = el('sc-name', c.name); const role = el('sc-line', c.role ?? '');
+      root.append(at(box, seats.x[i], seats.y, seats.w, seats.h), at(el('sc-badge', el('sc-namebox', name), role), seats.x[i] - 8, seats.y + seats.h, seats.w + 16, plate));
+      fits.push([role, few ? 34 : 28, 18, few ? 48 : 60], [name, few ? 76 : 60, 24, name.parentNode]);
+    });
+    for (const [side, own] of SIDES) {
+      const t = show[side]; const name = el('sc-name', nameOf(show, side, own));
+      back.append(el(`sc-foe sc-of-${side} sc-${side}`, decorate(''), ...(t.logo ? [logo(t)] : []), el('sc-namebox', name), ...(inSeries(show) ? [el('sc-score', String(t.wins))] : [])));
+      fits.push([name, 90, 28, name.parentNode]);
+    }
+    return { fits, tick() { for (const c of crowds) c.tick(); } };
   },
   break(root, show) {
     const next = nextGame(show); const rows = el('sc-rows'); const fits = [];

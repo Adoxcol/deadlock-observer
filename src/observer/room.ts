@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { CONTROL_ROOM, ControlServer, type ControlHandlers } from './control.js';
 import { gameArt, portraitSource, type GameArt } from './portraits.js';
 import type { MatchScore } from './overlay.js';
-import { addGame, emptyShow, liveStage, parseGame, parseShow, parseStage, removeGame, sceneProblem, setMvp, showVersion, stageLeft, swapGame, swapKey, swapSides, turnGame, type GameTeam, type Show, type Side, type Stage } from './show.js';
+import { addGame, emptyShow, liveStage, parseCasters, parseGame, parseShow, parseStage, removeGame, sceneProblem, setMvp, showVersion, stageLeft, swapGame, swapKey, swapSides, turnGame, type GameTeam, type Show, type Side, type Stage } from './show.js';
 
 /** What a match's spectator adds to the room while it runs. */
 export type RoomSession = Pick<ControlHandlers, 'state' | 'command'> & Required<Pick<ControlHandlers, 'obs' | 'overlay'>> & {
@@ -28,8 +28,10 @@ export interface RoomOptions {
   onStage?: (stage: Stage) => void;
 }
 
-const SCENE_NAMES = { live: 'Live match', soon: 'Starting soon', matchup: 'Match-up', key: 'Key players', break: 'Break', result: 'Game result', mvp: 'MVP', winner: 'Series winner' } as const;
+const SCENE_NAMES = { live: 'Live match', soon: 'Starting soon', casters: 'Casters', matchup: 'Match-up', key: 'Key players', break: 'Break', result: 'Game result', mvp: 'MVP', winner: 'Series winner' } as const;
 const LOOK_MS = 1000;
+/** How long the strip with the casters' names stays over the match. */
+const NAMES_MS = 12_000;
 const mmss = (sec: number) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
 const NOTHING = { bar: null, card: null, popups: [], feed: [] };
 
@@ -44,6 +46,8 @@ export class Room {
   private isOpen = false;
   private show: Show; private showIs: string;
   private stage: Stage;
+  /** Until when the casters' names show over the match, in ms since 1970. */
+  private namesUntil = 0;
   /** Reads the score: the match's while it runs, then what plays on in the picture after its telemetry ended. */
   private score: Score | null = null;
   /** The newest score the picture has shown, kept until another match has one. `recorded`: it's in the list of games. */
@@ -168,7 +172,7 @@ export class Room {
 
   private say(line: string) { const l = `${new Date().toTimeString().slice(0, 8)}  ${line}`; this.o.print(l); this.log(l); }
 
-  private stageNow() { return { scene: this.stage.scene, left: stageLeft(this.stage) }; }
+  private stageNow() { return { scene: this.stage.scene, left: stageLeft(this.stage), names: this.stage.scene === 'live' && Date.now() < this.namesUntil, casters: this.show.casters.length }; }
 
   private setShow(body: unknown) {
     // Each form sends its own fields only: the setup's leaves the event and round as they are, and the scenes' the teams.
@@ -191,17 +195,28 @@ export class Room {
     return `match setup: ${amber.name ?? 'Amber'} (Amber) against ${sapphire.name ?? 'Sapphire'} (Sapphire)${bestOf ? `, ${amber.wins}-${sapphire.wins} in a best of ${bestOf}` : ''}`;
   }
 
+  /** `{"names": true}` shows the casters' names over the match for a while; false takes them off. */
+  private putNames(on: boolean) {
+    if (on && this.stage.scene !== 'live') throw new Error('Caster names show over the live match. Put Live match on first.');
+    if (on && !this.show.casters.length) throw new Error('Casters: type at least one name first.');
+    this.namesUntil = on ? Date.now() + NAMES_MS : 0;
+    this.say(on ? `on stream: caster names, ${NAMES_MS / 1000} s` : 'on stream: caster names off');
+    return this.stageNow();
+  }
+
   private putOn(body: Record<string, unknown>) {
+    if (typeof body.names === 'boolean') return this.putNames(body.names);
     const next = parseStage(body);
-    const { event, round, mvp, key } = body;
+    const { event, round, mvp, key, casters } = body;
     let show = this.show;
     if (next.scene === 'mvp' && mvp !== undefined) show = setMvp(show, mvp);
     if (next.scene === 'key' && key !== undefined) show = { ...show, key: this.keyPlayers(key) };
+    if (next.scene === 'casters' && casters !== undefined) show = { ...show, casters: parseCasters(casters) };
     const problem = sceneProblem(next.scene, show);
     if (problem) throw new Error(problem);
     if (event !== undefined || round !== undefined || show !== this.show) this.keep({ ...show, ...(event === undefined ? {} : { event }), ...(round === undefined ? {} : { round }) });
     this.o.onStage?.(next);
-    this.stage = next;
+    this.stage = next; this.namesUntil = 0;
     const left = stageLeft(next);
     this.say(`on stream: ${SCENE_NAMES[next.scene]}${left === null ? '' : `, ${mmss(left)} on the countdown`}`);
     return this.stageNow();

@@ -10,9 +10,9 @@ import { ObjectiveLog } from '../src/observer/objectives.js';
 import { DEFAULT_PROFILE } from '../src/observer/profiles.js';
 import { runSpectate } from '../src/observer/spectate.js';
 import { Room } from '../src/observer/room.js';
-import { addGame, emptyShow, liveStage, loadShow, loadStage, MAX_LOGO, parseShow, parseStage, removeGame, saveShow, saveStage, sceneProblem, seriesWinner, setMvp, showVersion, stageLeft, swapGame, turnGame, type Game, type Show, type Stage } from '../src/observer/show.js';
+import { addGame, emptyShow, liveStage, loadShow, loadStage, MAX_LOGO, parseCasters, parseShow, parseStage, removeGame, saveShow, saveStage, sceneProblem, seriesWinner, setMvp, showVersion, stageLeft, swapGame, turnGame, type Game, type Show, type Stage } from '../src/observer/show.js';
 // @ts-expect-error a plain page script, without types
-import { bestPlayer } from '../web/control/scenes.js';
+import { bestPlayer, camSpaces } from '../web/control/scenes.js';
 import { syntheticRecording } from './fixtures/observerSynthetic.js';
 
 // SYNTHETIC TEST DATA only: made-up heroes, and the synthetic match (fixtures) for a whole run.
@@ -164,7 +164,7 @@ const typed = (o: object = {}) => ({ bestOf: 3, amber: { name: '  Night   Shift 
 
 describe('match setup (show.ts)', () => {
   it('tidies what was typed, and drops the score without a series', () => {
-    expect(parseShow(typed())).toEqual({ event: null, round: null, bestOf: 3, amber: { name: 'Night Shift', logo: LOGO, wins: 1 }, sapphire: { name: null, logo: null, wins: 2 }, games: [], key: null });
+    expect(parseShow(typed())).toEqual({ event: null, round: null, bestOf: 3, amber: { name: 'Night Shift', logo: LOGO, wins: 1 }, sapphire: { name: null, logo: null, wins: 2 }, games: [], key: null, casters: [] });
     expect(parseShow(typed({ bestOf: null }))).toMatchObject({ bestOf: null, amber: { wins: 0 }, sapphire: { wins: 0 } });
     expect(parseShow(typed({ event: ' Night  Cup ', round: ' ' }))).toMatchObject({ event: 'Night Cup', round: null });
     expect(showVersion(parseShow(typed()))).toBe(showVersion(parseShow(typed())));
@@ -344,6 +344,24 @@ describe('scenes (show.ts)', () => {
     for (const bad of [{}, { scene: 'nope' }, { scene: 'break', seconds: 0 }, { scene: 'break', seconds: 14_401 }, { scene: 'break', seconds: '5' }]) expect(() => parseStage(bad)).toThrow();
   });
 
+  it('reads the casters as typed, and older setups without them', () => {
+    expect(parseCasters([{ name: ' Ana ', role: 'Play-by-play' }, { name: '', role: ' ' }, { name: 'Bo', role: '', cam: false }]))
+      .toEqual([{ name: 'Ana', role: 'Play-by-play', cam: true }, { name: 'Bo', role: null, cam: false }]);
+    expect(() => parseCasters([{ role: 'Analyst' }])).toThrow(/type the name/);
+    for (const bad of ['Ana', Array(5).fill({ name: 'x' }), [{ name: 'x'.repeat(41) }], [{ name: 3 }]]) expect(() => parseCasters(bad)).toThrow();
+    const { casters: _, ...old } = emptyShow(); expect(parseShow(old).casters).toEqual([]);
+    expect(sceneProblem('casters', emptyShow())).toMatch(/at least one name/);
+  });
+
+  it("gives every webcam a 16:9 space of its own on the page", () => {
+    for (const n of [1, 2, 3, 4]) {
+      const spaces: Array<{ x: number; y: number; w: number; h: number }> = camSpaces(Array.from({ length: n }, () => ({ name: 'x', cam: true })));
+      expect(spaces).toHaveLength(n);
+      spaces.forEach((s, i) => { expect(s.w / s.h).toBeCloseTo(16 / 9, 2); expect(s.x).toBeGreaterThanOrEqual(i ? spaces[i - 1]!.x + spaces[i - 1]!.w + 16 : 0); expect(s.x + s.w).toBeLessThanOrEqual(1920); });
+    }
+    expect(camSpaces([{ name: 'a', cam: false }, { name: 'b', cam: true }]).map((s: { name: string }) => s.name)).toEqual(['b']);
+  });
+
   it('goes on after a restart, but not on another day or from a broken file', () => {
     const dir = mkdtempSync(join(tmpdir(), 'observer-scene-')); const path = join(dir, 'observer-scene.json');
     try {
@@ -391,6 +409,26 @@ describe('the room between matches (room.ts)', () => {
     expect((await call('/api/overlay', undefined, KEY)).body.bar).toBeNull();
     expect((await call('/api/show')).body.amber.name).toBe('Night Shift');
     expect(url()).toBe(first);
+  });
+
+  it("puts the casters on stream, and their names over the live match for 12 s", async () => {
+    const { call } = await open(); const casters = [{ name: 'Ana', role: 'Play-by-play', cam: true }, { name: 'Bo', role: null, cam: false }];
+    const names = async () => (await call('/api/overlay', undefined, KEY)).body.stage.names;
+    expect((await call('/api/scene', { scene: 'casters' })).body.error).toMatch(/at least one name/);
+    expect((await call('/api/scene', { names: true })).body.error).toMatch(/at least one name/);
+    expect((await call('/api/scene', { names: true }, KEY)).status).toBe(401);
+    expect((await call('/api/scene', { scene: 'casters', casters })).body).toMatchObject({ scene: 'casters', casters: 2 });
+    expect((await call('/api/overlay/show', undefined, KEY)).body.casters).toEqual(casters);
+    expect((await call('/api/scene', { scene: 'casters', casters: [] })).status).toBe(400);
+    expect((await call('/api/scene', { names: true })).body.error).toMatch(/live match/);
+    await call('/api/scene', { scene: 'live' }); expect(await names()).toBe(false);
+    await call('/api/show', typed()); // the match setup's form leaves them alone
+    expect((await call('/api/scene', { names: true })).body.names).toBe(true); expect(await names()).toBe(true);
+    const now = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 12_001);
+    try { expect(await names()).toBe(false); } finally { now.mockRestore(); }
+    expect((await call('/api/scene', { names: false })).body.names).toBe(false); expect(await names()).toBe(false);
+    await call('/api/scene', { names: true }); await call('/api/scene', { scene: 'break' }); await call('/api/scene', { scene: 'live' });
+    expect(await names()).toBe(false); // a scene in between ends it
   });
 
   it('puts a scene on stream only when told, over the match, and keeps it across matches', async () => {

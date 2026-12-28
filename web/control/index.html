@@ -73,6 +73,7 @@
     <div class="st-scenes" role="group" aria-label="Scenes">
       <button type="button" class="chip-btn" data-scene="live">Live match</button>
       <button type="button" class="chip-btn" data-scene="soon">Starting soon</button>
+      <button type="button" class="chip-btn" data-scene="casters">Casters</button>
       <button type="button" class="chip-btn" data-scene="matchup">Match-up</button>
       <button type="button" class="chip-btn" data-scene="key">Key players</button>
       <button type="button" class="chip-btn" data-scene="break">Break</button>
@@ -81,6 +82,7 @@
       <button type="button" class="chip-btn" data-scene="winner">Series winner</button>
     </div>
     <div class="st-tools">
+      <button type="button" id="st-names" class="chip-btn" aria-pressed="false" title="Shows the casters' names over the live match for 12 seconds">Caster names</button>
       <button type="button" id="ms-open" class="chip-btn" title="Team names, logos and the series score">Match setup</button>
       <button type="button" id="ov-copy" class="chip-btn" title="In OBS on this PC: add a Browser source with this address, 1920 wide and 1080 high">Copy OBS link</button>
     </div>
@@ -271,6 +273,7 @@
           <div class="st-scenes" role="group" aria-label="Scene">
             <button type="button" class="chip-btn" data-pick="live">Live match</button>
             <button type="button" class="chip-btn" data-pick="soon">Starting soon</button>
+            <button type="button" class="chip-btn" data-pick="casters">Casters</button>
             <button type="button" class="chip-btn" data-pick="matchup">Match-up</button>
             <button type="button" class="chip-btn" data-pick="key">Key players</button>
             <button type="button" class="chip-btn" data-pick="break">Break</button>
@@ -292,6 +295,12 @@
               <select id="sd-key-amber" class="input"></select>
               <label class="label" id="sd-key-sapphire-l" for="sd-key-sapphire"></label>
               <select id="sd-key-sapphire" class="input"></select>
+            </div>
+            <div id="sd-casters" role="group" aria-label="Casters">
+              <div class="caster-row"><input class="input" maxlength="40" placeholder="Name" aria-label="Caster 1, name" spellcheck="false"><input class="input" maxlength="40" placeholder="Role" aria-label="Caster 1, role" spellcheck="false"><label class="gr-check"><input type="checkbox" checked aria-label="Caster 1, webcam"> Webcam</label></div>
+              <div class="caster-row"><input class="input" maxlength="40" placeholder="Name" aria-label="Caster 2, name" spellcheck="false"><input class="input" maxlength="40" placeholder="Role" aria-label="Caster 2, role" spellcheck="false"><label class="gr-check"><input type="checkbox" checked aria-label="Caster 2, webcam"> Webcam</label></div>
+              <div class="caster-row"><input class="input" maxlength="40" placeholder="Name" aria-label="Caster 3, name" spellcheck="false"><input class="input" maxlength="40" placeholder="Role" aria-label="Caster 3, role" spellcheck="false"><label class="gr-check"><input type="checkbox" checked aria-label="Caster 3, webcam"> Webcam</label></div>
+              <div class="caster-row"><input class="input" maxlength="40" placeholder="Name" aria-label="Caster 4, name" spellcheck="false"><input class="input" maxlength="40" placeholder="Role" aria-label="Caster 4, role" spellcheck="false"><label class="gr-check"><input type="checkbox" checked aria-label="Caster 4, webcam"> Webcam</label></div>
             </div>
             <label class="label" for="sd-event">Event</label>
             <input id="sd-event" class="input" maxlength="60" spellcheck="false">

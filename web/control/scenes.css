@@ -69,6 +69,25 @@
 .sc-time[hidden] { display: none; }
 .sc-clock { flex: 1; min-width: 0; align-self: center; }
 
+/* Casters. The page itself stays see-through, and .sc-behind has a hole for each webcam (scenes.js). */
+.sc[data-scene="casters"] { background: none; }
+.sc-behind { position: absolute; inset: 0; background: radial-gradient(rgb(255 255 255 / .05) 3.5px, transparent 4px) 0 0 / 22px 22px, var(--dark); }
+.sc-desk { position: absolute; left: 48px; right: 48px; top: 0; height: 92px; display: grid; align-content: center; text-align: center; }
+.sc-desk.sc-tall { height: 222px; gap: 8px; }
+.sc-tall .sc-best { font-size: 110px; }
+.sc-cam { position: absolute; outline: 8px solid #fff; }
+.sc-aside { --deep: #8a744c; --low: #1d170e; }
+.sc-crowd.sc-aside { position: absolute; }
+.sc-badge { position: absolute; padding: 10px 30px 12px; display: flex; flex-direction: column; background: #fff; color: var(--ink); }
+.sc-badge .sc-line { flex: none; color: inherit; }
+.sc-foe { position: absolute; top: 760px; bottom: 0; width: 960px; display: flex; align-items: center; gap: 28px; }
+.sc-foe.sc-of-amber { left: 0; padding-right: 50px; }
+.sc-foe.sc-of-sapphire { left: 960px; padding-left: 50px; flex-direction: row-reverse; text-align: right; }
+.sc-foe .sc-crowd { flex: none; align-self: stretch; width: 270px; }
+.sc-foe .sc-logo { width: 130px; height: 130px; }
+.sc-foe .sc-namebox { align-self: stretch; margin: 30px 0; }
+.sc-foe .sc-score { font-size: 190px; }
+
 /* Break */
 .sc-solo { --deep: #8a744c; --low: #1d170e; position: absolute; left: 0; top: 0; width: 860px; height: 1080px; }
 .sc-solo .sc-place-for img { left: -50px; top: 170px; width: 960px; height: 880px; }

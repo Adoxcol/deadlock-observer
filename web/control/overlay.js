@@ -143,6 +143,16 @@ function drawFeed(list) {
   });
 }
 
+/** The casters' names, for as long as the server says. Drawn anew each time, so the strip slides in. */
+function drawNames(on) {
+  const box = $('names');
+  if (!on) { box.hidden = true; return; }
+  if (!box.hidden && box.dataset.is === setupIs) return;
+  box.dataset.is = setupIs; box.hidden = false;
+  box.replaceChildren(...(setup.casters ?? []).map((c) => make('div', 'caster', make('b', '', c.name), make('span', '', c.role ?? ''))));
+  for (const c of box.children) for (const [node, max, min] of [[c.firstChild, 36, 18], [c.lastChild, 21, 15]]) fitText(node, node.textContent, max, min);
+}
+
 let shown = null;
 /** An ability's or item's icon in `node`; its dark tile until it loads, or when there is none. */
 function icon(node, id) {
@@ -234,11 +244,11 @@ async function poll() {
     // Before anything is drawn: the bar must not start with the wrong names.
     if (view.show !== setupIs) { setup = await get('/api/overlay/show'); setupIs = view.show; }
     stage = { scene: view.stage.scene, endsAt: view.stage.left === null ? null : Date.now() + view.stage.left * 1000 };
-    drawBar(view.bar); drawCard(view.card); drawPopups(view.popups ?? []); drawFeed(view.feed ?? []);
+    drawBar(view.bar); drawCard(view.card); drawPopups(view.popups ?? []); drawFeed(view.feed ?? []); drawNames(!!view.stage.names);
     freshAt = Date.now();
   } catch {
     // The observer is off, and comes back on the same address.
-    if (Date.now() - freshAt > STALE_MS) { drawBar(null); drawCard(null); drawPopups([]); drawFeed([]); }
+    if (Date.now() - freshAt > STALE_MS) { drawBar(null); drawCard(null); drawPopups([]); drawFeed([]); drawNames(false); }
   }
   showScene();
   setTimeout(poll, POLL_MS);

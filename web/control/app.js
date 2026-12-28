@@ -2,7 +2,7 @@
 // Every name on screen comes from telemetry, so text goes in with textContent, never as HTML.
 
 import { qrMatrix } from './qr.js';
-import { bestPlayer, countdown, gameNumber, mmss, sceneStage, seriesWinner } from './scenes.js';
+import { bestPlayer, camSpaces, countdown, gameNumber, mmss, sceneStage, seriesWinner } from './scenes.js';
 
 const TOKEN_KEY = 'observer-control-token';
 const QUIET = /^:(status|roster|help)$/; // answered to the asker only, so their replies are shown here
@@ -957,7 +957,7 @@ $('setup-form').addEventListener('submit', async (e) => {
 
 // ---------- Scenes ----------
 
-const SCENES = { live: 'Live match', soon: 'Starting soon', matchup: 'Match-up', key: 'Key players', break: 'Break', result: 'Game result', mvp: 'MVP', winner: 'Series winner' };
+const SCENES = { live: 'Live match', soon: 'Starting soon', casters: 'Casters', matchup: 'Match-up', key: 'Key players', break: 'Break', result: 'Game result', mvp: 'MVP', winner: 'Series winner' };
 const TIMED = ['soon', 'break'];
 const HINTS = {
   soon: 'Team names, logos and the score come from Match setup.', break: 'The score comes from Match setup, the games from Game result.',
@@ -973,6 +973,7 @@ function renderStream(stage) {
   $('st-name').textContent = SCENES[stage.scene] ?? stage.scene;
   $('st-left').textContent = stage.left === null ? '' : stage.left > 0 ? countdown(stage.left) : 'Time is up';
   $('st-more').hidden = stage.left === null;
+  $('st-names').disabled = stage.scene !== 'live'; $('st-names').dataset.casters = stage.casters; $('st-names').setAttribute('aria-pressed', String(!!stage.names));
   for (const b of document.querySelectorAll('[data-scene].chip-btn')) b.setAttribute('aria-pressed', String(b.dataset.scene === stage.scene));
   $('sd-now').textContent = `On stream now: ${SCENES[stage.scene]}`;
 }
@@ -984,8 +985,12 @@ function preview() {
   for (const b of document.querySelectorAll('[data-pick]')) b.setAttribute('aria-pressed', String(b.dataset.pick === picked));
   $('sd-fields').hidden = picked === 'live' || picked === 'result'; $('gr').hidden = picked !== 'result';
   $('sd-timer').hidden = !TIMED.includes(picked); $('sd-hint').textContent = HINTS[picked] ?? '';
+  $('sd-casters').hidden = picked !== 'casters'; document.querySelector('.scene-grid').classList.toggle('wide', picked === 'casters');
+  const casters = readCasters().filter((c) => c.name);
+  if (picked === 'casters') $('sd-hint').textContent = camHint(casters);
   $('sd-mvp').hidden = picked !== 'mvp'; $('sd-key').hidden = picked !== 'key';
   const missing = !sceneShow ? '' : picked === 'live' ? 'The game, with the overlay'
+    : picked === 'casters' && !casters.length ? 'Type the casters\' names, and they show here.'
     : picked === 'result' && !sceneShow.games.length ? 'Confirm who won, and the result shows here.'
       : picked === 'winner' && sceneShow.bestOf === null ? 'Choose the series length in Match setup first.'
         : picked === 'winner' && !seriesWinner(sceneShow) ? 'Nobody has won the series yet.'
@@ -995,11 +1000,23 @@ function preview() {
   $('sd-put').disabled = !sceneShow || (!!missing && picked !== 'live');
   if (!sceneShow) return;
   $('sd-stage').style.transform = `scale(${$('sd-preview').clientWidth / 1920})`;
-  const show = { ...sceneShow, lineup, event: $('sd-event').value.trim() || null, round: $('sd-round').value.trim() || null };
+  const show = { ...sceneShow, lineup, casters, event: $('sd-event').value.trim() || null, round: $('sd-round').value.trim() || null };
   if (!missing && picked === 'mvp') show.games = [...show.games.slice(0, -1), { ...mvpGame(), mvp: mvpPick() }];
   if (!missing && picked === 'key') { const k = keyPick(); show.key = { time: pool.time, amber: pool.amber.players[k.amber], sapphire: pool.sapphire.players[k.sapphire] }; }
   const min = typedMinutes();
-  drawPreview(missing ? 'live' : picked, show, min > 0 ? min * 60 : null, JSON.stringify([show.event, show.round, picked === 'matchup' && lineup, picked === 'key' && show.key, show.games]) + sceneShow.opened);
+  drawPreview(missing ? 'live' : picked, show, min > 0 ? min * 60 : null, JSON.stringify([show.event, show.round, picked === 'matchup' && lineup, picked === 'key' && show.key, picked === 'casters' && casters, show.games]) + sceneShow.opened);
+}
+
+/** The four rows of the form, empty ones too. */
+const readCasters = () => [...$('sd-casters').children].map((row) => { const [name, role, cam] = row.querySelectorAll('input'); return { name: name.value.trim(), role: role.value.trim() || null, cam: cam.checked }; });
+function fillCasters(list) {
+  [...$('sd-casters').children].forEach((row, i) => { const [name, role, cam] = row.querySelectorAll('input'); const c = list[i]; name.value = c?.name ?? ''; role.value = c?.role ?? ''; cam.checked = c?.cam ?? true; });
+}
+/** Where the webcams go in OBS. */
+function camHint(casters) {
+  const spaces = camSpaces(casters); const [first] = spaces;
+  if (!first) return casters.length ? 'Without a webcam a hero stands in.' : 'Up to four. Tick Webcam for a see-through space.';
+  return `In OBS (1920 × 1080), put each webcam below the overlay in the source list. Size ${first.w} × ${first.h}, position (x, y): ${spaces.map((s) => `${s.name} ${s.x}, ${s.y}`).join('; ')}.`;
 }
 
 /** The last game, when it has the players' stats to choose an MVP from. */
@@ -1086,20 +1103,25 @@ setInterval(() => {
   setupCall({}, '/api/game').then((r) => { if (sceneShow === was) takeGames(r); }, () => {});
 }, 2000);
 /** Minutes to start from, for each scene; the last typed ones after that. */
-const minutes = { live: '', soon: '10', matchup: '', key: '', break: '5', result: '', mvp: '', winner: '' };
+const minutes = { live: '', soon: '10', casters: '', matchup: '', key: '', break: '5', result: '', mvp: '', winner: '' };
 function pick(scene) { minutes[picked] = $('sd-minutes').value; picked = scene; $('sd-minutes').value = minutes[scene]; preview(); }
 async function openScenes(scene) {
   $('sd-error').textContent = ''; sceneShow = null; typedTime = typedStats = false;
   $('scene-dialog').showModal(); pick(scene); $('sd-put').focus();
   try {
     const r = await setupCall({}, '/api/game'); const { show } = r;
-    $('sd-event').value = show.event ?? ''; $('sd-round').value = show.round ?? '';
+    $('sd-event').value = show.event ?? ''; $('sd-round').value = show.round ?? ''; fillCasters(show.casters);
     takeGames(r); $('sd-put').focus();
   } catch (e) { $('sd-error').textContent = e.message; }
 }
 for (const b of document.querySelectorAll('[data-scene].chip-btn')) b.addEventListener('click', () => openScenes(b.dataset.scene));
 for (const b of document.querySelectorAll('[data-pick]')) b.addEventListener('click', () => pick(b.dataset.pick));
 for (const id of ['sd-minutes', 'sd-event', 'sd-round', 'sd-mvp-who', 'sd-key-amber', 'sd-key-sapphire']) $(id).addEventListener('input', preview);
+$('sd-casters').addEventListener('input', preview);
+$('st-names').addEventListener('click', (e) => {
+  if (e.currentTarget.dataset.casters === '0') { openScenes('casters'); return; }
+  putOn({ names: e.currentTarget.getAttribute('aria-pressed') !== 'true' }).catch((err) => addLog(`not changed: ${err.message}`, 'bad'));
+});
 new ResizeObserver(preview).observe($('sd-preview'));
 $('sd-close').addEventListener('click', () => $('scene-dialog').close());
 $('scene-form').addEventListener('submit', async (e) => {
@@ -1108,7 +1130,7 @@ $('scene-form').addEventListener('submit', async (e) => {
   const min = typedMinutes();
   try {
     await putOn(picked === 'live' ? { scene: 'live' } : { scene: picked, seconds: min === null || !TIMED.includes(picked) ? null : min * 60, event: $('sd-event').value, round: $('sd-round').value,
-      ...(picked === 'mvp' ? { mvp: mvpPick() } : picked === 'key' ? { key: keyPick() } : {}) });
+      ...(picked === 'mvp' ? { mvp: mvpPick() } : picked === 'key' ? { key: keyPick() } : picked === 'casters' ? { casters: readCasters() } : {}) });
     $('scene-dialog').close();
   } catch (err) { $('sd-error').textContent = err.message; } finally { $('sd-put').disabled = false; }
 });

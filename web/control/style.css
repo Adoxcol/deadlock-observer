@@ -194,7 +194,7 @@ main.stale .program, main.stale .team, main.stale .center, main.stale .clips { o
 .stream-bar[data-scene]:not([data-scene="live"]) { border-color: var(--brass); }
 .stream-bar[data-scene]:not([data-scene="live"]) .st-now b { color: var(--brass-hi); }
 .st-scenes, .st-tools { display: flex; flex-wrap: wrap; gap: 6px; }
-.st-scenes .chip-btn[aria-pressed="true"] { background: var(--brass); border-color: var(--brass); color: var(--bg); }
+:is(.st-scenes, .st-tools) .chip-btn[aria-pressed="true"] { background: var(--brass); border-color: var(--brass); color: var(--bg); }
 .st-tools { margin-left: auto; }
 .stream-bar .chip-btn, #scene-dialog .chip-btn { height: 30px; padding: 0 12px; font-size: 12px; }
 body.idle .facts { visibility: hidden; }
@@ -529,6 +529,11 @@ body.idle .facts { visibility: hidden; }
 #scene-dialog { width: min(1080px, calc(100vw - 24px)); max-height: calc(100vh - 40px); overflow: hidden auto; }
 #scene-dialog .btn { margin-top: 0; }
 .scene-grid { display: grid; grid-template-columns: minmax(220px, 280px) minmax(0, 1fr); gap: 18px; align-items: start; }
+.scene-grid.wide { grid-template-columns: minmax(280px, 400px) minmax(0, 1fr); }
+.caster-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+.caster-row .input { margin-bottom: 8px; }
+.caster-row .gr-check { margin-bottom: 8px; font-size: 12.5px; }
+.scene-preview .sc-cam:not(.sc-aside)::after { content: "Webcam"; position: absolute; inset: 0; display: grid; place-items: center; font-size: 44px; color: #a89d8b; }
 .scene-fields { display: grid; gap: 8px; min-width: 0; }
 .scene-fields .input { width: 100%; min-width: 0; margin-bottom: 6px; }
 .scene-fields p { margin: 0; font-size: 12.5px; }

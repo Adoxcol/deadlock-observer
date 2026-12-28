@@ -1021,9 +1021,10 @@ setup and the scenes go on working. Remote access and the log lines still end wi
 - `GET /api/game`: the setup, the match-up's players (`lineup`) and the match last shown (`seen`: its score at the picture, whether it has
   ended there, and who won when that's known). `POST` with `{"winner": "amber"|"sapphire", "time", "stats"}` adds a finished game (`time` in
   seconds; `stats` true: with the players' numbers), `{"remove": 0}` takes one off the list and `{"turn": 0}` gives it to the other team. This PC only.
-- `POST /api/scene` with `{"scene": "live"|"soon"|"matchup"|"key"|"break"|"result"|"mvp"|"winner", "seconds", "event", "round"}`: puts a scene on stream (below), this PC only. All
+- `POST /api/scene` with `{"scene": "live"|"soon"|"casters"|"matchup"|"key"|"break"|"result"|"mvp"|"winner", "seconds", "event", "round"}`: puts a scene on stream (below), this PC only. All
   but `scene` can be left out. `key` takes `"key": {"amber": 0, "sapphire": 0}` (places in `pool` of `GET /api/game`) and `mvp` takes
-  `"mvp": {"side": "amber", "player": 0}` (a place in the last game's stats).
+  `"mvp": {"side": "amber", "player": 0}` (a place in the last game's stats). `casters` takes up to four `"casters": [{"name", "role", "cam"}]`. `{"names": true}` alone shows the
+  casters' names over the live match for 12 s, and `false` takes them off.
 - `GET /`, `/app.js`, `/style.css`, `/scenes.js`, `/scenes.css`: the control room page (below), without the token. It holds no data. Nothing else in its
   folder is served.
 - `GET /hero/<hero id>/icon`, `/card`, `/gloat` and `/render`: a hero's portrait for the page, also without the token. An
@@ -1141,6 +1142,7 @@ suits best. It's all kept in `observer-match.json` beside the settings (not comm
 |---|---|
 | **Live match** | The game, with the pieces above |
 | **Starting soon** | Both teams, the event, the round, the series length and a countdown |
+| **Casters** | Up to four casters with their names and roles, a see-through space for each webcam, both teams and the score |
 | **Match-up** | Both teams with their players and heroes, once a match has loaded and the picture shows it; until then the names and logos |
 | **Key players** | One player of each team side by side: heroes, kills, deaths, assists, hero damage and souls, the better number brighter |
 | **Break** | A countdown, both teams, their games won, the next game's number (from a best of 3; not once the series is won) and the games so far |
@@ -1151,6 +1153,12 @@ suits best. It's all kept in `observer-match.json` beside the settings (not comm
 Pick one, type what it asks for (minutes for a countdown, the event, the round), look at the preview, and press **Put on stream**. Only that changes
 the scene: the observer never does it by itself, not when a match starts, ends or the countdown reaches zero (it then says "Any moment now" or
 "Back any moment"). **+1 min** lengthens a running countdown. While a scene is on, the live pieces are neither shown nor sent to the page.
+
+**Casters.** Type the names and roles under **Casters**; they are kept for the next match. Each webcam stays in OBS, *below* the overlay in the
+source list (and above the game capture), where it shows through its space. The panel gives the size and position to type in OBS (right-click the
+webcam, Transform, Edit Transform) for a 1920×1080 canvas; they change with the number of casters. The spaces are 16:9. Untick **Webcam** for
+someone without one and a hero stands in. A space with nothing under it shows the game.
+**Caster names** in the strip shows the names over the live match, beside the player card, for 12 s; press it again to take them off sooner.
 
 **Who won** is yours to confirm, under **Game result**. Once the match has ended *on stream* the panel fills in its length, ticks the players'
 stats and outlines the likely winner: the team whose attack brought the Patron down. Before that it says only that the match is still running.
@@ -1202,7 +1210,7 @@ can't reach it. It stays the same across starts: the launcher keeps the key (`ov
 uses port 41730 (`overlayPort`) unless `controlPort` is set. If another program has that port, the app takes a free one for that start and says so.
 With `spectate --control` the key is new each run. Crash reports have the key removed.
 
-Tested in `observer.overlay.test.ts` and `observer.objectives.test.ts`, with whole runs on the synthetic match. The team bar, the card, the kill feed and every scene were seen in a real OBS (browser source) on a made-up match; the pop-ups and the marker only in a browser. None of it was seen during a live match yet.
+Tested in `observer.overlay.test.ts` and `observer.objectives.test.ts`, with whole runs on the synthetic match. The team bar, the card, the kill feed and every scene but Casters were seen in a real OBS (browser source) on a made-up match; the pop-ups, the marker, Casters and the caster names only in a browser. None of it was seen during a live match yet.
 **Not yet on a live match**: where the pieces sit against Deadlock's own spectator display is unchecked, and so is the timing against a real
 picture.
 
