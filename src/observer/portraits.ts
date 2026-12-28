@@ -1,8 +1,11 @@
+import { readdir, readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+
 // Hero portraits for the control room, and ability and item icons for the stream overlay. They are fetched from deadlock-api while the spectator runs and kept in memory
 // for the run, and only when a screen asks for one. None are in the repository (no Valve artwork). Without them
 // (offline, or the API is down) the page shows its lettered badges instead.
 
-export type PortraitSize = 'icon' | 'card';
+export type PortraitSize = 'icon' | 'card' | 'gloat' | 'render';
 export interface Portrait { type: string; body: Buffer }
 /** A hero's portrait by hero ID, or null when there is none to be had. */
 export type PortraitSource = (heroId: number, size: PortraitSize) => Promise<Portrait | null>;
@@ -19,31 +22,37 @@ const TYPES = /^image\/(webp|png|jpeg)$/;
  * hero ID resolves. Checked 2026-12-08: 65 heroes, 62 of them with `icon_image_small` and 61 with `icon_hero_card`.
  * - `icon`: `icon_image_small`, the 128×128 face icon with a clear background.
  * - `card`: `icon_hero_card`, the 280×380 card portrait.
+ * - `gloat`: `hero_card_gloat`, the same size, the hero celebrating; the card when a hero has none.
+ *   Checked 2026-12-28: all 42 playable heroes have both, each with a clear background.
+ * - `render`: a large picture from `renders`, a folder the user fills; null when it has none of that hero. The API has none.
  *
  * WebP is used when the API offers it.
  */
-export function portraitSource(apiUrl: string, fetchImpl: typeof fetch = fetch, now: () => number = Date.now): PortraitSource {
+export function portraitSource(apiUrl: string, fetchImpl: typeof fetch = fetch, now: () => number = Date.now, renders: string | null = null): PortraitSource {
   const base = apiUrl.replace(/\/+$/, '');
   const list = retrying(async () => {
     const res = await fetchImpl(`${base}/v1/assets/heroes`, { signal: AbortSignal.timeout(15_000) });
     if (!res.ok) return null;
     const raw = (await res.json()) as unknown;
     if (!Array.isArray(raw)) return null;
-    const out = new Map<number, Record<PortraitSize, string | null>>();
-    for (const h of raw as Array<{ id?: unknown; images?: Record<string, unknown> | null } | null>) {
+    const out = new Map<number, Record<Exclude<PortraitSize, 'render'>, string | null> & { name: string }>();
+    for (const h of raw as Array<{ id?: unknown; name?: unknown; images?: Record<string, unknown> | null } | null>) {
       if (typeof h?.id !== 'number') continue;
       const im = h.images ?? {};
       const pick = (...keys: string[]) => {
         for (const k of keys) { const v = im[k]; if (typeof v === 'string' && /^https:\/\//i.test(v)) return v; }
         return null;
       };
-      out.set(h.id, { icon: pick('icon_image_small_webp', 'icon_image_small'), card: pick('icon_hero_card_webp', 'icon_hero_card') });
+      out.set(h.id, { name: typeof h.name === 'string' ? h.name : '', icon: pick('icon_image_small_webp', 'icon_image_small'), card: pick('icon_hero_card_webp', 'icon_hero_card'),
+        gloat: pick('hero_card_gloat_webp', 'hero_card_gloat', 'icon_hero_card_webp', 'icon_hero_card') });
     }
     return out.size ? out : null;
   }, now);
 
   const images = new Map<string, () => Promise<Portrait | null>>();
-  return (heroId, size) => {
+  return async (heroId, size) => {
+    // Looked up each time, so a picture put in the folder shows without a restart.
+    if (size === 'render') return renders ? render(renders, heroId, (await list())?.get(heroId)?.name ?? '') : null;
     const key = `${heroId}/${size}`;
     let get = images.get(key);
     if (!get) {
@@ -55,6 +64,22 @@ export function portraitSource(apiUrl: string, fetchImpl: typeof fetch = fetch, 
     }
     return get();
   };
+}
+
+/** A render's file is named after the hero ("Grey Talon.png", "GreyTalon.webp", "Doorman.png") or their ID ("17.png"). */
+const plain = (name: string) => name.toLowerCase().replace(/^the /, '').replace(/[^\p{L}\p{N}]/gu, '');
+const MAX_RENDER = 12 << 20;
+async function render(dir: string, heroId: number, name: string): Promise<Portrait | null> {
+  try {
+    const wanted = new Set([String(heroId), plain(name)].filter(Boolean));
+    const file = (await readdir(dir)).find((f) => /\.(webp|png|jpe?g)$/i.test(f) && wanted.has(plain(f.replace(/\.\w+$/, ''))));
+    if (!file) return null;
+    const body = await readFile(join(dir, file));
+    // By its content, not its name: only a raster image is served.
+    const type = body.toString('latin1', 0, 4) === 'RIFF' && body.toString('latin1', 8, 12) === 'WEBP' ? 'image/webp'
+      : body.toString('latin1', 0, 4) === '\x89PNG' ? 'image/png' : body[0] === 0xff && body[1] === 0xd8 ? 'image/jpeg' : null;
+    return type && body.length <= MAX_RENDER ? { type, body } : null;
+  } catch { return null; }
 }
 
 async function image(url: string, fetchImpl: typeof fetch): Promise<Portrait | null> {

@@ -6,6 +6,7 @@ dist/
 observer-settings*.json
 observer-match.json
 observer-scene.json
+observer-renders/
 recordings/
 *.log
 coverage/

@@ -77,6 +77,8 @@ such as "Broadcast relay not ready yet". Used by `objectives.ts` for the overlay
 | Its ticks against live-events | ✅ | The same: 10 of 10 rows on one broadcast. The rows came 2–11 s before live-events' |
 | Clock | ✅ | `game_time` is the game's clock less `m_flGameStartTime` (recording of 148478851) |
 | Bosses | ✅ | `BossKilledEvent`: `objective_team` lost it. Times match the official results. `entity_killed_class` 5 guardian, 29 walker, 8 Mid-Boss, 28 shrine; **30 base guardian and 31 Patron are inferred** from when and where they fall |
+| A match's end | ✅ | The live-events stream sends an `end` event about 40 s after the Patron falls (recordings of 145759954 and 145183388: 40.5 and 40.8 s after its official time). It has no winner |
+| Final stats | ✅ | In those two recordings the last kills, deaths and assists were the official ones for all 24 players. Souls differ for some players, by up to 239, always higher: they grow after the Patron falls |
 | Rejuvenator | ✅ | `RejuvStatusEvent` `event_type` 4: `user_team` picked up one of the three charges after `killing_team` killed the Mid-Boss, so both teams can get some. 5 (a charge used) and 6 (over) are inferred and unused. `CCitadelGameRulesProxy` has each team's count and expiry, 180 s after the pickup |
 | Rift | ✅ | `m_nKothScoringTeam` with a new `m_timeKothScoring`. It keeps the old winner until the next Rift |
 | Soul Urn | ⚠️ inferred | `CurrencyChangedEvent` source 33: ten payments in about 2 s to one team, 20–85 s after each urn was picked up; 10 of 10 deliveries in two matches. No event names the winner |

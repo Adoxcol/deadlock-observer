@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { gameArt, PORTRAIT_RETRY_MS, portraitSource } from '../src/observer/portraits.js';
 
@@ -71,6 +74,29 @@ describe('abilities and items (portraits.ts)', () => {
 });
 
 describe('hero portraits (portraits.ts)', () => {
+  it("serves a render from the user's folder by hero name or ID, and only raster images", async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'renders-')); const png = Buffer.from('\x89PNG....', 'latin1'); const webp = Buffer.from('RIFF....WEBP', 'latin1');
+    const heroes = [{ id: 17, name: 'Grey Talon' }, { id: 69, name: 'The Doorman' }, { id: 18, name: 'Mo & Krill' }, { id: 5, name: 'Bad' }, { id: 9, name: 'None' }];
+    const api = (async () => Response.json(heroes)) as unknown as typeof fetch;
+    try {
+      const get = portraitSource('https://api.test', api, undefined, dir);
+      expect(await get(17, 'render')).toBeNull();
+      writeFileSync(join(dir, 'GreyTalon.webp'), webp); writeFileSync(join(dir, 'Doorman.png'), png); writeFileSync(join(dir, '18.png'), png); writeFileSync(join(dir, 'Bad.png'), '<svg/>');
+      expect(await get(17, 'render')).toEqual({ type: 'image/webp', body: webp }); // no restart needed
+      expect((await get(69, 'render'))?.type).toBe('image/png'); expect((await get(18, 'render'))?.type).toBe('image/png');
+      expect(await get(5, 'render')).toBeNull(); expect(await get(9, 'render')).toBeNull();
+      expect(await portraitSource('https://api.test', api, undefined, join(dir, 'gone'))(17, 'render')).toBeNull();
+      expect(await portraitSource('https://api.test', api)(17, 'render')).toBeNull();
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it('gives the gloat picture, or the card without one', async () => {
+    const api = (async (url: string) => (url.endsWith('/heroes') ? Response.json([{ id: 1, images: { hero_card_gloat_webp: 'https://img.test/g.webp', icon_hero_card: 'https://img.test/c.png' } }, { id: 2, images: { icon_hero_card: 'https://img.test/c.png' } }])
+      : new Response(url, { headers: { 'content-type': 'image/png' } }))) as unknown as typeof fetch;
+    const get = portraitSource('https://api.test', api);
+    expect(String((await get(1, 'gloat'))?.body)).toBe('https://img.test/g.webp'); expect(String((await get(2, 'gloat'))?.body)).toBe('https://img.test/c.png');
+  });
+
   it('serves the icon and card a hero has, WebP first, and fetches each once', async () => {
     const api = fakeApi();
     const get = portraitSource('https://api.test/', api.fetchImpl);

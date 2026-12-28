@@ -1018,19 +1018,25 @@ setup and the scenes go on working. Remote access and the log lines still end wi
 - `GET /overlay` (with its files), `GET /api/overlay` and `GET /api/overlay/show`: the stream overlay (below), with its own key.
 - `GET /icon/<id>`: an ability's or item's icon for the overlay, without a key, this PC only.
 - `GET` and `POST /api/show`: the match setup for the overlay (below), this PC only.
-- `POST /api/scene` with `{"scene": "live"|"soon"|"break", "seconds", "event", "round"}`: puts a scene on stream (below), this PC only. All
-  but `scene` can be left out.
+- `GET /api/game`: the setup, the match-up's players (`lineup`) and the match last shown (`seen`: its score at the picture, whether it has
+  ended there, and who won when that's known). `POST` with `{"winner": "amber"|"sapphire", "time", "stats"}` adds a finished game (`time` in
+  seconds; `stats` true: with the players' numbers), `{"remove": 0}` takes one off the list and `{"turn": 0}` gives it to the other team. This PC only.
+- `POST /api/scene` with `{"scene": "live"|"soon"|"matchup"|"key"|"break"|"result"|"mvp"|"winner", "seconds", "event", "round"}`: puts a scene on stream (below), this PC only. All
+  but `scene` can be left out. `key` takes `"key": {"amber": 0, "sapphire": 0}` (places in `pool` of `GET /api/game`) and `mvp` takes
+  `"mvp": {"side": "amber", "player": 0}` (a place in the last game's stats).
 - `GET /`, `/app.js`, `/style.css`, `/scenes.js`, `/scenes.css`: the control room page (below), without the token. It holds no data. Nothing else in its
   folder is served.
-- `GET /hero/<hero id>/icon` and `/hero/<hero id>/card`: a hero's portrait for the page, also without the token. An
+- `GET /hero/<hero id>/icon`, `/card`, `/gloat` and `/render`: a hero's portrait for the page, also without the token. An
   `<img>` can't send one, and a portrait is the same public art for everyone. `portraits.ts` fetches it from
   deadlock-api (`GET /v1/assets/heroes`, then the image) the first time a screen asks, and keeps it in memory for the run.
-  - `icon` is `icon_image_small`, a 128×128 face; `card` is `icon_hero_card`, the 280×380 card portrait. WebP when
-    offered.
+  - `icon` is `icon_image_small`, a 128×128 face; `card` is `icon_hero_card`, the 280×380 card portrait; `gloat` is
+    `hero_card_gloat`, the same size, the hero celebrating. All 42 playable heroes have both, with a clear background (checked
+    2026-12-28). WebP when offered.
+  - `render` is a large picture from the folder `observer-renders` (**Hero renders** below); 404 when it has none.
   - Only raster images (WebP, PNG, JPEG) over https, at most 1 MB: an SVG from this server's address could run script.
   - Nothing is fetched until a screen asks. A failure is kept for a minute, then tried again; until then the answer is
     404 and the page shows the hero's letters.
-  - No artwork is stored in the repository or on disk.
+  - No artwork is stored in the repository, and none is written to disk.
 
 ```powershell
 $h = @{ Authorization = 'Bearer <token>' }
@@ -1122,7 +1128,9 @@ without its ability and item lists the card shows the ultimate as text and no it
 
 **Match setup** (the stream strip; host only) sets each side's team name, logo and games won, and the series length (best of 1, 3, 5 or 7).
 Nothing changes on stream until **Update stream**. **Swap sides** is for teams that change sides between games. Without a name the side's own
-shows; the score boxes show from a best of 3. You type the score yourself: the observer doesn't count wins. A logo can be any picture the
+shows; the score boxes show from a best of 3. The score is yours: type it here, or confirm each winner under **Game result** (below), which
+counts the win too. **Swap sides** moves the games already won along with their teams. **New series** clears the score and the list of games
+and keeps the names and logos. A logo can be any picture the
 browser opens; the page makes it a PNG of at most 256 px, and it shows at 46 px on the side's colour, so a logo with a transparent background
 suits best. It's all kept in `observer-match.json` beside the settings (not committed), for the next match and start; with `spectate
 --control` it lasts for the run.
@@ -1133,11 +1141,42 @@ suits best. It's all kept in `observer-match.json` beside the settings (not comm
 |---|---|
 | **Live match** | The game, with the pieces above |
 | **Starting soon** | Both teams, the event, the round, the series length and a countdown |
-| **Break** | A countdown, both teams, their games won and the next game's number (from a best of 3; not once the series is won) |
+| **Match-up** | Both teams with their players and heroes, once a match has loaded and the picture shows it; until then the names and logos |
+| **Key players** | One player of each team side by side: heroes, kills, deaths, assists, hero damage and souls, the better number brighter |
+| **Break** | A countdown, both teams, their games won, the next game's number (from a best of 3; not once the series is won) and the games so far |
+| **Game result** | The last game's winner, its length and the score, the winners' heroes, and each player's kills, deaths, assists, hero damage and souls |
+| **MVP** | One player of the last game: their hero's picture, kills, deaths, assists, souls, hero damage, where those stand in the game, and their part in the team's kills and damage |
+| **Series winner** | The team that won the series, the score and every game's winner and length |
 
-Pick one, type the minutes (none: no countdown), the event and the round, look at the preview, and press **Put on stream**. Only that changes
+Pick one, type what it asks for (minutes for a countdown, the event, the round), look at the preview, and press **Put on stream**. Only that changes
 the scene: the observer never does it by itself, not when a match starts, ends or the countdown reaches zero (it then says "Any moment now" or
 "Back any moment"). **+1 min** lengthens a running countdown. While a scene is on, the live pieces are neither shown nor sent to the page.
+
+**Who won** is yours to confirm, under **Game result**. Once the match has ended *on stream* the panel fills in its length, ticks the players'
+stats and outlines the likely winner: the team whose attack brought the Patron down. Before that it says only that the match is still running.
+Pressing **<team> won** adds the game to the list and one win to the score; **Put on stream** is a separate press. A game in the list can be given
+to the other team or removed, which corrects the score too. Without a series only the last game is kept, and no score is shown. Games you
+typed into the score only are counted but not listed; Break and Series winner then leave the list of games out.
+
+**MVP** and **Key players** are your choice too. The lists start on a suggestion: the player with the largest share of their team's kills and
+assists, hero damage and souls together, less their share of its deaths. It's the observer's own sum, not the game's. An MVP needs a game
+in the list with its players' stats. Key players come from the match on stream, at the picture's moment, or between matches from the last
+one; their numbers stay as they were when you pressed **Put on stream**.
+
+**Hero art.** Match-up, Key players, Game result, MVP and Series winner show the heroes that were played. Where that
+isn't known, and on Starting soon and Break, the heroes are decoration: a group picked at random, one changing every few seconds.
+
+**Hero renders.** The API's largest hero picture is 280×380, soft when it fills a third of the screen. For the decoration, Key players and MVP put larger
+ones in a folder `observer-renders` beside the settings file: PNG, WebP or JPEG, a clear background, up to 12 MB, named after the hero (`Grey
+Talon.png`, `GreyTalon.webp`) or their ID (`17.png`). They show without a restart; a hero without one keeps the card. The folder is not
+committed: the art is Valve's, so check that you may use what you put there. About 1500 px tall is plenty for a 1080p stream.
+
+**Stats as graphics.** Bars in Game result and MVP are measured against the most in that game, and in Key players against the higher of the two.
+MVP's rings are the player's part in the team's kills (kills and assists) and in its hero damage.
+
+The score is the one at the moment the Patron fell; telemetry goes on for about 40 s after it. At a match's end the picture is still behind
+telemetry, so the observer goes on counting until the picture gets there. If the picture's delay isn't known, or the Patron's fall wasn't
+seen, there is no likely winner. If this PC turns out to be playing in the match, nothing of it is kept.
 
 The strip works between matches while the observer follows a client, and before the first match. A start for one typed match ends with that
 match, and the control room with it. The page then keeps the scene and its countdown, and so it does when the app is closed or restarted: to
@@ -1163,7 +1202,7 @@ can't reach it. It stays the same across starts: the launcher keeps the key (`ov
 uses port 41730 (`overlayPort`) unless `controlPort` is set. If another program has that port, the app takes a free one for that start and says so.
 With `spectate --control` the key is new each run. Crash reports have the key removed.
 
-Tested in `observer.overlay.test.ts` and `observer.objectives.test.ts`, with a whole run on the synthetic match. The team bar, the card, the kill feed and the scenes were seen in a real OBS (browser source) on a made-up match; the pop-ups and the marker only in a browser.
+Tested in `observer.overlay.test.ts` and `observer.objectives.test.ts`, with whole runs on the synthetic match. The team bar, the card, the kill feed and every scene were seen in a real OBS (browser source) on a made-up match; the pop-ups and the marker only in a browser. None of it was seen during a live match yet.
 **Not yet on a live match**: where the pieces sit against Deadlock's own spectator display is unchecked, and so is the timing against a real
 picture.
 
@@ -1417,7 +1456,7 @@ Settled: an `-insecure` client can't use a lobby's spectator slot (the fourth ru
 | OBS clips in a live match (built, §7) | A live run with OBS open: that clips on a measured picture delay hold the whole fight |
 | The stream overlay in a live match (team bar, player card and match setup built, §7) | A live run with it in OBS: its place against the game's own spectator display, and its timing against the picture |
 | Overlay kill feed and fight banner | The overlay checked live first |
-| More overlay scenes (match-up, results, casters); Starting soon and Break are built (§7) | Being built in stages |
+| A casters scene and name strip for the overlay; the other scenes are built (§7) | Being built in stages |
 | Pressing the cut key from a program | Steam's automation clause (Subscriber Agreement 4.C); the observer account owner's decision |
 | Joining a match automatically with a bot account | Steam and game coordinator automation; not planned |
 

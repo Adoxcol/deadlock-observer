@@ -534,7 +534,17 @@ body.idle .facts { visibility: hidden; }
 .scene-fields p { margin: 0; font-size: 12.5px; }
 .scene-preview { position: relative; aspect-ratio: 16 / 9; overflow: hidden; border: 1px solid var(--line); background: var(--bg); }
 .scene-preview > p { position: absolute; inset: 0; margin: 0; display: grid; place-content: center; color: var(--muted); }
+.scene-preview > p { padding: 20px; text-align: center; }
 #sd-stage { transform-origin: 0 0; }
+.gr-check { display: flex; align-items: center; gap: 8px; }
+.gr-check:has(:disabled) { color: var(--muted); }
+#scene-dialog .gr-win { width: 100%; height: auto; min-height: 38px; padding: 8px 12px; background: var(--side); border-color: var(--side); color: #0a0805; clip-path: none; overflow-wrap: anywhere; }
+.gr-win.amber, .gr-list .amber { --side: #e8a33a; }
+.gr-win.sapphire, .gr-list .sapphire { --side: #7fb0f5; }
+.gr-win.likely { outline: 3px solid var(--text); outline-offset: 2px; }
+.gr-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.gr-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 0 6px 10px; border-left: 4px solid var(--side); font-size: 13px; }
+.gr-list li > span { flex: 1 1 100%; overflow-wrap: anywhere; }
 @media (max-width: 760px) { .scene-grid { grid-template-columns: minmax(0, 1fr); } }
 
 /* ---------- Match setup ---------- */

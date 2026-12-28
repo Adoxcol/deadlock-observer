@@ -25,6 +25,10 @@ export interface ControlHandlers {
   overlay?(): unknown;
   /** The match setup (show.ts): team names, logos, series score. `set` throws what's wrong with it. Host only. */
   show?: { get(): unknown; set(body: unknown): void };
+  /** The setup as the overlay's page gets it, with what only the scene on stream needs; `show.get` when unset. */
+  overlayShow?(): unknown;
+  /** The match just shown, and the list of finished games (room.ts). `set` throws what's wrong. Host only. */
+  game?: { get(): unknown; set(body: unknown): void };
   /** Puts a full-screen scene or the live match on stream (room.ts); throws what's wrong with it. Host only. */
   scene?(body: unknown): unknown;
 }
@@ -74,8 +78,8 @@ const PAGES: Record<string, { file: string; type: string }> = {
 };
 /** The page loads only its own files and talks only to this server. */
 const PAGE_POLICY = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
-/** A hero's portrait: `/hero/<hero id>/icon` or `/hero/<hero id>/card`. */
-const PORTRAIT_PATH = /^\/hero\/(\d{1,4})\/(icon|card)$/;
+/** A hero's portrait: `/hero/<hero id>/icon`, `card`, `gloat` or `render`. */
+const PORTRAIT_PATH = /^\/hero\/(\d{1,4})\/(icon|card|gloat|render)$/;
 
 /** An ability's or item's icon: `/icon/<id>`. */
 const ICON_PATH = /^\/icon\/(\d{1,10})$/;
@@ -119,9 +123,10 @@ function lanAddresses(): string[] {
  * - `GET /overlay`: the stream overlay's page, for OBS on this PC, and `GET /api/overlay` what it draws. That takes the
  *   overlay's own key instead of the token, and the key opens nothing else. `GET /api/overlay/link`: its address (token).
  * - `GET /api/overlay/show` (the overlay's key), `GET` and `POST /api/show` (token, this PC only): the match setup, show.ts.
+ * - `GET` and `POST /api/game` (token, this PC only): the match just shown, and the list of finished games, room.ts.
  * - `POST /api/scene` (token, this PC only): the full-screen scene on stream, room.ts.
  * - `GET /icon/<id>`: an ability's or item's icon (`icons`), without the token like the portraits below; this PC only.
- * - `GET /hero/<id>/icon|card`: a hero's portrait (`portraits`), also without the token. An `<img>` can't send one, and
+ * - `GET /hero/<id>/icon|card|gloat|render`: a hero's portrait (`portraits`), also without the token. An `<img>` can't send one, and
  *   a portrait is the same public art for everyone.
  */
 export class ControlServer {
@@ -299,7 +304,7 @@ export class ControlServer {
     const origins = remote === 'internet' ? [this.tunnel?.url] : local.map((h) => `http://${h}`);
     if (origin !== undefined && !origins.includes(origin)) return this.json(res, 403, { error: 'requests from other sites are refused' });
     const path = (req.url ?? '/').split('?')[0] ?? '/';
-    if (remote && (path.startsWith('/api/remote') || path === '/api/internet' || path === '/api/participants' || path === '/api/obs' || path === '/api/show' || path === '/api/scene' || path.startsWith('/overlay') || path.startsWith('/icon/') || path.startsWith('/api/overlay'))) return this.json(res, 403, { error: 'Only the host PC can change this.' });
+    if (remote && (path.startsWith('/api/remote') || path === '/api/internet' || path === '/api/participants' || path === '/api/obs' || path === '/api/show' || path === '/api/game' || path === '/api/scene' || path.startsWith('/overlay') || path.startsWith('/icon/') || path.startsWith('/api/overlay'))) return this.json(res, 403, { error: 'Only the host PC can change this.' });
     if (remote && path === '/api/pair' && req.method === 'POST') {
       if (Date.now() > this.pairUntil || this.pairAttempts >= 10) return this.json(res, 429, { error: 'Join code expired or locked. Ask the host for a new code.' });
       if (!this.pairCode || req.headers.authorization !== `Bearer ${this.pairCode}`) { this.pairAttempts++; return this.json(res, 401, { error: 'Incorrect pairing code.' }); }
@@ -329,7 +334,7 @@ export class ControlServer {
     if (path === '/api/overlay/show' && this.o.handlers.show) {
       if (req.method !== 'GET') return this.json(res, 405, { error: `not with ${req.method}` });
       if (!this.authorized(req.headers.authorization, this.overlayKey)) return this.json(res, 401, { error: "send the overlay's key" });
-      return this.json(res, 200, this.o.handlers.show.get());
+      return this.json(res, 200, (this.o.handlers.overlayShow ?? this.o.handlers.show.get)());
     }
     const guest = remote ? this.guests.authenticate(req.headers.authorization, remote) : null;
     if (remote ? !guest : !this.authorized(req.headers.authorization, this.token)) {
@@ -346,12 +351,12 @@ export class ControlServer {
     if (guest && !guest.approved) return this.json(res, 403, { error: 'Waiting for host approval.' });
     if (!remote && (path === '/api/remote' || path === '/api/internet')) { void this.manageRemote(req, res, path === '/api/internet'); return; }
     if (!remote && path === '/api/overlay/link' && this.o.handlers.overlay && req.method === 'GET') return this.json(res, 200, { url: overlayUrl(this.url, this.overlayKey) });
-    const show = this.o.handlers.show;
-    if (!remote && path === '/api/show' && show) {
-      if (req.method === 'GET') return this.json(res, 200, show.get());
+    const kept = path === '/api/show' ? this.o.handlers.show : path === '/api/game' ? this.o.handlers.game : undefined;
+    if (!remote && kept) {
+      if (req.method === 'GET') return this.json(res, 200, kept.get());
       if (req.method !== 'POST') return this.json(res, 405, { error: `not with ${req.method}` });
       return this.readJson(req, res, (body) => {
-        try { show.set(body); this.json(res, 200, show.get()); } catch (e) { this.json(res, 400, { error: (e as Error).message }); }
+        try { kept.set(body); this.json(res, 200, kept.get()); } catch (e) { this.json(res, 400, { error: (e as Error).message }); }
       }, MAX_SHOW_BODY);
     }
     const scene = this.o.handlers.scene;

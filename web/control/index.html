@@ -73,7 +73,12 @@
     <div class="st-scenes" role="group" aria-label="Scenes">
       <button type="button" class="chip-btn" data-scene="live">Live match</button>
       <button type="button" class="chip-btn" data-scene="soon">Starting soon</button>
+      <button type="button" class="chip-btn" data-scene="matchup">Match-up</button>
+      <button type="button" class="chip-btn" data-scene="key">Key players</button>
       <button type="button" class="chip-btn" data-scene="break">Break</button>
+      <button type="button" class="chip-btn" data-scene="result">Game result</button>
+      <button type="button" class="chip-btn" data-scene="mvp">MVP</button>
+      <button type="button" class="chip-btn" data-scene="winner">Series winner</button>
     </div>
     <div class="st-tools">
       <button type="button" id="ms-open" class="chip-btn" title="Team names, logos and the series score">Match setup</button>
@@ -266,19 +271,47 @@
           <div class="st-scenes" role="group" aria-label="Scene">
             <button type="button" class="chip-btn" data-pick="live">Live match</button>
             <button type="button" class="chip-btn" data-pick="soon">Starting soon</button>
+            <button type="button" class="chip-btn" data-pick="matchup">Match-up</button>
+            <button type="button" class="chip-btn" data-pick="key">Key players</button>
             <button type="button" class="chip-btn" data-pick="break">Break</button>
+            <button type="button" class="chip-btn" data-pick="result">Game result</button>
+            <button type="button" class="chip-btn" data-pick="mvp">MVP</button>
+            <button type="button" class="chip-btn" data-pick="winner">Series winner</button>
           </div>
           <div id="sd-fields" class="scene-fields">
-            <label class="label" for="sd-minutes">Countdown, minutes</label>
-            <input id="sd-minutes" class="input" type="number" min="1" max="180" step="1" placeholder="None">
+            <div id="sd-timer">
+              <label class="label" for="sd-minutes">Countdown, minutes</label>
+              <input id="sd-minutes" class="input" type="number" min="1" max="180" step="1" placeholder="None">
+            </div>
+            <div id="sd-mvp">
+              <label class="label" for="sd-mvp-who">Player</label>
+              <select id="sd-mvp-who" class="input"></select>
+            </div>
+            <div id="sd-key">
+              <label class="label" id="sd-key-amber-l" for="sd-key-amber"></label>
+              <select id="sd-key-amber" class="input"></select>
+              <label class="label" id="sd-key-sapphire-l" for="sd-key-sapphire"></label>
+              <select id="sd-key-sapphire" class="input"></select>
+            </div>
             <label class="label" for="sd-event">Event</label>
             <input id="sd-event" class="input" maxlength="60" spellcheck="false">
             <label class="label" for="sd-round">Round</label>
             <input id="sd-round" class="input" maxlength="40" placeholder="Semifinal" spellcheck="false">
-            <p class="muted">Team names, logos and the score come from Match setup.</p>
+            <p id="sd-hint" class="muted"></p>
+          </div>
+          <div id="gr" class="scene-fields" hidden>
+            <p id="gr-seen" role="status"></p>
+            <label class="label" for="gr-time">Length</label>
+            <input id="gr-time" class="input" placeholder="38:05" maxlength="8" inputmode="numeric" spellcheck="false">
+            <label class="gr-check"><input id="gr-stats" type="checkbox"> Show the players' stats</label>
+            <span class="label">Who won?</span>
+            <button type="button" id="gr-amber" class="btn gr-win amber"></button>
+            <button type="button" id="gr-sapphire" class="btn gr-win sapphire"></button>
+            <p class="muted">Pressing one adds the game to the list and to the series score.</p>
+            <ol id="gr-list" class="gr-list"></ol>
           </div>
         </div>
-        <div id="sd-preview" class="scene-preview" aria-label="Preview"><p id="sd-game">The game, with the overlay</p><div id="sd-stage"></div></div>
+        <div id="sd-preview" class="scene-preview" aria-label="Preview"><p id="sd-game"></p><div id="sd-stage"></div></div>
       </div>
       <p id="sd-error" class="obs-error" role="alert"></p>
       <div class="setup-row">
@@ -326,6 +359,7 @@
           <option value="">No series score</option><option value="1">Best of 1</option><option value="3">Best of 3</option><option value="5">Best of 5</option><option value="7">Best of 7</option>
         </select>
         <button type="button" id="ms-swap" class="chip-btn" title="The teams changed sides: swaps names, logos and games won">Swap sides</button>
+        <button type="button" id="ms-new" class="chip-btn" title="Games won back to 0 and the list of games emptied; names and logos stay">New series</button>
         <button type="button" id="ms-reset" class="chip-btn">Clear all</button>
       </div>
       <p id="ms-error" class="obs-error" role="alert"></p>

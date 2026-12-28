@@ -102,6 +102,12 @@ export class ObjectiveLog {
     return { amber: r ? of(r.amber, r.amberEnd) : null, sapphire: r ? of(r.sapphire, r.sapphireEnd) : null };
   }
 
+  /** Whose attack brought the Patron down, and when; null before that. */
+  patron(tick: number): { tick: number; team: number } | null {
+    for (const e of this.events) if (e.kind === 'patron' && e.team !== null && e.tick <= tick) return { tick: e.tick, team: e.team };
+    return null;
+  }
+
   /** The wins to show at `tick`, newest first. `teamOf`: the team of a player's controller. */
   popups(tick: number, teamOf: (controller: number) => number | null): Popup[] {
     const groups: Array<Popup & { last: number }> = [];

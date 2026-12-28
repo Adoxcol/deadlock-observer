@@ -637,6 +637,7 @@ async function launch(o: StartOptions, s: ObserverSettings, feed: Feed): Promise
     port: controlPort, overlayKey: s.overlayKey ?? undefined, apiUrl: o.apiUrl, print: d.log,
     onOpen: (url, token) => o.onControlRoom?.(controlRoomUrl(url, token)),
     show, onShow: (next) => saveShow(showPath, next),
+    renders: join(dirname(o.settingsPath), 'observer-renders'),
     stage: loadStage(stagePath), onStage: (next) => saveStage(stagePath, next),
   });
   const options = (match: { matchId?: string; broadcastUrl?: string }, playcast: boolean, picture: Picture, signal: AbortSignal | undefined): SpectateOptions => ({

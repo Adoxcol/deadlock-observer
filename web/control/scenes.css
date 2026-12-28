@@ -1,39 +1,206 @@
-/* The full-screen scenes (scenes.js), on the stream and in the control room's preview: big type on solid team colours. */
+/* The full-screen scenes (scenes.js), on the stream and in the control room's preview: hero cut-outs, big type and drawn
+   stats on solid team colours. The heroes' pictures come from this server, which fetches them while it runs. */
 .sc { --ink: #0a0805; --dark: #14100a; --sc-display: "Archivo Black", "Arial Black", "Segoe UI Black", system-ui, sans-serif;
+  --dots: radial-gradient(rgb(10 8 5 / .2) 3.5px, transparent 4px) 0 0 / 22px 22px;
   position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; overflow: hidden; background: var(--dark); color: #fff;
   font: 900 40px/1.05 var(--sc-display); font-synthesis: none; font-variant-numeric: tabular-nums; }
 .sc[data-scene="live"] { visibility: hidden; }
 .sc-amber { background: #e8a33a; color: var(--ink); }
 .sc-sapphire { background: #7fb0f5; color: var(--ink); }
+.sc-of-amber { --side: #e8a33a; --deep: #b56f16; --low: #7c4708; }
+.sc-of-sapphire { --side: #7fb0f5; --deep: #4a7fce; --low: #234c8c; }
 .sc-logo { flex: none; object-fit: contain; }
 /* The box has the size and the name its foot or middle, so any length sits right. */
-.sc-namebox { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; justify-content: flex-end; }
+.sc-namebox { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; justify-content: center; }
 .sc-line { font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; font-weight: 700; line-height: 1.25; color: #d8d0c0; }
 .sc-line:empty, .sc-event:empty { display: none; }
+:is(.sc-amber, .sc-sapphire, .sc-mid) .sc-line { color: inherit; }
+.sc-said { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.sc-who { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.3; }
+
+/* Slanted panels, a hero in each. The row reaches past its box, so the slant leaves no corner empty. */
+.sc-panels { overflow: hidden; background: var(--ink); }
+.sc-lean { height: 100%; margin: var(--out, 0 -36px); display: flex; gap: 8px; transform: skewX(-7deg); }
+.sc-panel { position: relative; flex: 1; min-width: 0; overflow: hidden; background: var(--dots), linear-gradient(var(--deep), var(--low)); }
+.sc-panel:nth-child(even) { background: var(--dots), linear-gradient(var(--side), var(--deep)); }
+.sc-panel img { position: absolute; left: -50px; top: 0; width: calc(100% + 100px); height: 100%; object-fit: cover; object-position: 50% 0; transform: skewX(7deg); }
+/* Heroes standing side by side, on their feet, each a little into the next one's place. */
+.sc-crowd { position: relative; display: flex; overflow: hidden; background: var(--dots), linear-gradient(112deg, transparent 22%, rgb(255 255 255 / .16) 22% 34%, transparent 34% 61%, rgb(255 255 255 / .12) 61% 70%, transparent 70%), linear-gradient(var(--deep), var(--low)); }
+.sc-place-for { position: relative; flex: 1; min-width: 0; }
+.sc-place-for img { position: absolute; left: -12%; width: 124%; max-width: none; top: 3%; height: 97%; object-fit: contain; object-position: 50% 100%; animation: sc-in .6s ease-out; }
+.sc-panel img, .sc-poster img { animation: sc-in .6s ease-out; }
+.sc-gone { opacity: 0; transition: opacity .6s; }
+/* One hero, large. */
+.sc-poster { position: relative; overflow: hidden; background: var(--dots), linear-gradient(var(--deep), var(--low)); }
+.sc-poster img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 0; }
+/* A render is a whole figure: it stands on the foot, a little wider than the picture's edge. */
+.sc-poster .sc-render { left: -13%; width: 126%; max-width: none; top: 5%; height: 95%; object-fit: contain; object-position: 50% 100%; }
+.sc-letter { position: absolute; inset: 0; display: grid; place-items: center; font-size: 220px; color: rgb(10 8 5 / .45); }
+@keyframes sc-in { from { opacity: 0; } }
+
+/* Bars and rings */
+.sc-bar { height: 14px; background: rgb(255 255 255 / .16); overflow: hidden; }
+.sc-fill { height: 100%; background: var(--side); border-radius: 0 4px 4px 0; }
+.sc-ring { display: grid; justify-items: center; gap: 8px; }
+.sc-dial { position: relative; width: 176px; height: 176px; display: grid; place-items: center; }
+.sc-dial svg { position: absolute; inset: 0; transform: rotate(-90deg); }
+.sc-dial circle { fill: none; stroke-width: 13; }
+.sc-track { stroke: rgb(10 8 5 / .2); }
+.sc-arc { stroke: var(--ink); }
+.sc-dial .sc-num { font-size: 46px; }
+
+/* A hero's small portrait, or their letter. */
+.sc-face { flex: none; display: grid; place-items: center; width: 70px; height: 70px; overflow: hidden; background: var(--deep); color: #fff; font-size: 34px; }
+.sc-face img { width: 100%; height: 100%; object-fit: cover; }
 
 /* Starting soon */
-.sc-half { position: absolute; top: 0; width: 960px; height: 690px; padding: 80px 90px 50px; display: flex; flex-direction: column; gap: 30px; }
-.sc-half.sc-amber { left: 0; }
-.sc-half.sc-sapphire { left: 960px; align-items: flex-end; text-align: right; }
-.sc-half .sc-logo { width: 280px; height: 280px; object-position: left; }
-.sc-half.sc-sapphire .sc-logo { object-position: right; }
-.sc-half .sc-namebox { width: 100%; }
-.sc-foot { position: absolute; left: 0; right: 0; top: 690px; height: 390px; display: flex; }
-.sc-words { flex: 1; min-width: 0; padding: 0 60px 0 90px; display: flex; flex-direction: column; justify-content: center; gap: 26px; }
+.sc-half { position: absolute; top: 0; width: 960px; height: 740px; }
+.sc-half.sc-of-amber { left: 0; }
+.sc-half.sc-of-sapphire { left: 960px; }
+.sc-half .sc-crowd { height: 540px; }
+.sc-plate { display: flex; align-items: center; gap: 36px; }
+.sc-half .sc-plate { height: 200px; padding: 16px 90px; }
+.sc-of-sapphire > .sc-plate { flex-direction: row-reverse; text-align: right; }
+.sc-half .sc-logo { width: 160px; height: 160px; }
+.sc-foot { position: absolute; left: 0; right: 0; top: 740px; height: 340px; display: flex; background: radial-gradient(rgb(255 255 255 / .05) 3.5px, transparent 4px) 0 0 / 22px 22px; }
+.sc-words { flex: 1; min-width: 0; padding: 0 60px 0 90px; display: flex; flex-direction: column; justify-content: center; gap: 18px; }
 .sc-title { height: 170px; line-height: 170px; white-space: nowrap; }
-.sc-time { flex: none; width: 640px; height: 390px; padding: 0 40px; display: flex; text-align: center; background: #fff; color: var(--ink); }
+.sc-time { flex: none; width: 700px; height: 340px; padding: 0 50px 0 100px; display: flex; text-align: center; background: #fff; color: var(--ink); clip-path: polygon(42px 0, 100% 0, 100% 100%, 0 100%); }
+.sc-time[hidden] { display: none; }
 .sc-clock { flex: 1; min-width: 0; align-self: center; }
 
 /* Break */
-.sc-left { position: absolute; left: 90px; top: 80px; width: 730px; bottom: 80px; display: flex; flex-direction: column; }
-.sc-big { font-size: 215px; letter-spacing: -.02em; }
-.sc-back { width: 730px; height: 110px; line-height: 110px; margin-top: 30px; white-space: nowrap; color: #f3c46f; }
-.sc-info { margin-top: auto; display: grid; gap: 16px; }
+.sc-solo { --deep: #8a744c; --low: #1d170e; position: absolute; left: 0; top: 0; width: 860px; height: 1080px; }
+.sc-solo .sc-place-for img { left: -50px; top: 170px; width: 960px; height: 880px; }
+.sc-left { position: absolute; left: 0; top: 0; width: 860px; bottom: 0; padding: 60px 70px 60px 80px; display: flex; flex-direction: column; background: linear-gradient(transparent 52%, rgb(20 16 10 / .94) 76%); }
+.sc-big { font-size: 190px; letter-spacing: -.02em; }
+.sc-back { height: 110px; line-height: 110px; white-space: nowrap; color: #f3c46f; }
+.sc-info { margin-top: auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
 .sc-rows { position: absolute; left: 860px; right: 0; top: 0; bottom: 0; display: flex; flex-direction: column; }
 .sc-row { flex: 1; min-height: 0; padding: 50px 80px; display: flex; align-items: center; gap: 50px; }
+.sc-row.sc-amber { background: linear-gradient(90deg, #e8a33a 30%, transparent), var(--dots), #e8a33a; }
+.sc-row.sc-sapphire { background: linear-gradient(90deg, #7fb0f5 30%, transparent), var(--dots), #7fb0f5; }
 .sc-row .sc-logo { width: 220px; height: 220px; }
-.sc-row .sc-namebox { align-self: stretch; justify-content: center; }
+.sc-row .sc-namebox { align-self: stretch; }
 .sc-score { flex: none; font-size: 230px; line-height: 1; }
-.sc-next { background: #fff; color: var(--ink); flex-direction: column; align-items: flex-start; justify-content: center; gap: 10px; }
+.sc-next { background: #fff; color: var(--ink); }
+.sc-up { flex: none; display: grid; gap: 10px; }
+.sc-up + .sc-list { flex: 1; }
+.sc-next:has(.sc-list) .sc-game { font-size: 100px; }
+.sc-list { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+.sc-won { display: flex; gap: 16px; align-items: center; height: 44px; padding: 0 16px; font-size: 26px; }
+.sc-no { flex: none; }
 .sc-small { font-size: 44px; }
 .sc-game { font-size: 150px; }
+
+/* Match-up */
+.sc-team { position: absolute; top: 0; bottom: 0; width: 960px; }
+.sc-team.sc-of-amber { left: 0; }
+.sc-team.sc-of-sapphire { left: 960px; }
+.sc-top { height: 260px; padding: 30px 200px 30px 60px; display: flex; align-items: center; gap: 30px; }
+.sc-of-sapphire .sc-top { padding: 30px 60px 30px 200px; flex-direction: row-reverse; text-align: right; }
+.sc-top .sc-logo { width: 180px; height: 180px; }
+.sc-top .sc-namebox { align-self: stretch; }
+.sc-cards { position: absolute; left: 44px; right: 44px; top: 260px; bottom: 40px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-rows: minmax(0, 1fr); gap: 16px; }
+.sc-card { display: flex; flex-direction: column; background: var(--ink); color: #fff; }
+.sc-card .sc-poster { flex: 1; }
+.sc-tab { flex: none; height: 92px; padding: 8px 16px 0; border-top: 8px solid #fff; overflow: hidden; }
+.sc-tab .sc-name { height: 44px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 44px; }
+.sc-card .sc-line { color: #d8d0c0; font-size: 24px; white-space: nowrap; }
+.sc-team.sc-alone { display: flex; flex-direction: column; }
+.sc-alone .sc-crowd { flex: 1; }
+.sc-team .sc-plate { height: 400px; padding: 40px 80px; }
+.sc-team .sc-plate .sc-logo { width: 280px; height: 280px; }
+.sc-plate .sc-namebox { align-self: stretch; }
+.sc-mid { position: absolute; left: 780px; top: 0; width: 360px; min-height: 150px; padding: 20px 50px; display: grid; align-content: center; gap: 8px; text-align: center; background: #fff; color: var(--ink); clip-path: polygon(0 0, 100% 0, calc(100% - 26px) 100%, 26px 100%); }
+.sc-best { font-size: 50px; white-space: nowrap; }
+
+/* Game result */
+.sc-band { position: absolute; left: 0; right: 0; top: 0; height: 370px; padding: 34px 800px 34px 80px; display: flex; align-items: center; gap: 40px; }
+.sc-band .sc-panels { --out: 0 -24px 0 10px; position: absolute; right: 0; top: 0; width: 760px; height: 100%; clip-path: polygon(46px 0, 100% 0, 100% 100%, 0 100%); }
+.sc-band .sc-said { height: 100%; gap: 10px; }
+.sc-band .sc-logo { width: 190px; height: 190px; }
+.sc-band .sc-score { font-size: 140px; white-space: nowrap; }
+.sc-band.sc-alone { height: 1080px; padding: 600px 80px 40px; }
+.sc-band.sc-alone .sc-crowd { position: absolute; left: 0; right: 0; top: 0; height: 560px; clip-path: none; }
+.sc-band.sc-alone .sc-logo { width: 340px; height: 340px; }
+.sc-band.sc-alone .sc-score { font-size: 240px; }
+.sc-table { position: absolute; top: 386px; width: 880px; }
+.sc-table.sc-of-amber { left: 60px; }
+.sc-table.sc-of-sapphire { left: 980px; }
+.sc-head { display: flex; align-items: center; gap: 36px; height: 70px; border-bottom: 8px solid var(--side); font-size: 34px; }
+.sc-head .sc-namebox { height: 60px; }
+.sc-sum { flex: none; }
+.sc-tr { display: grid; grid-template-columns: 70px minmax(0, 1fr) 54px 54px 54px 150px 150px; align-items: center; gap: 0 16px; height: 94px; border-bottom: 2px solid rgb(255 255 255 / .14); font-size: 34px; }
+.sc-th { height: 40px; font: 700 23px/1 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; color: #d8d0c0; }
+.sc-n { text-align: right; }
+.sc-id { min-width: 0; font-size: 31px; }
+.sc-id .sc-line { font-size: 23px; white-space: nowrap; }
+.sc-meter { display: grid; gap: 8px; font-size: 30px; }
+.sc-meter .sc-bar { height: 12px; }
+
+/* Key players */
+.sc-star { position: absolute; top: 0; bottom: 0; width: 640px; }
+.sc-star.sc-of-amber { left: 0; }
+.sc-star.sc-of-sapphire { right: 0; }
+.sc-star .sc-poster { height: 820px; }
+.sc-star .sc-plate { height: 260px; padding: 24px 50px 30px; flex-direction: column; align-items: stretch; gap: 10px; }
+.sc-duel { position: absolute; left: 640px; top: 0; width: 640px; height: 1080px; padding: 44px 50px 34px; display: flex; flex-direction: column; justify-content: space-between; text-align: center; background: var(--dark); }
+.sc-duel .sc-best { font-size: 70px; }
+.sc-vs { display: grid; grid-template-columns: 176px minmax(0, 1fr) 176px; align-items: end; gap: 14px 0; }
+.sc-vs .sc-num { font-size: 47px; line-height: 1; text-align: left; }
+.sc-vs .sc-line + .sc-num { text-align: right; }
+.sc-vs .sc-line { font-size: 28px; color: #fff; }
+.sc-less { color: #a89d8b; }
+.sc-tug { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.sc-tug .sc-bar { height: 26px; }
+.sc-tug .sc-bar:first-child { display: flex; justify-content: flex-end; --side: #e8a33a; }
+.sc-tug .sc-bar:first-child .sc-fill { border-radius: 4px 0 0 4px; }
+.sc-tug .sc-bar:last-child { --side: #7fb0f5; }
+.sc-when { font-size: 28px; }
+
+/* MVP */
+.sc-mvp { position: absolute; inset: 0; }
+.sc-mvp::before { content: ""; position: absolute; inset: 0; background: linear-gradient(115deg, var(--side) 60%, transparent), var(--dots); }
+.sc-mvp .sc-poster { position: absolute; left: 0; top: 0; width: 860px; height: 1080px; clip-path: polygon(0 0, 100% 0, calc(100% - 130px) 100%, 0 100%); }
+.sc-mvp .sc-said { position: absolute; left: 900px; right: 70px; top: 50px; bottom: 50px; gap: 16px; }
+.sc-tag { flex: none; align-self: flex-start; padding: 14px 50px; background: var(--ink); color: #fff; font-size: 80px; line-height: 1; clip-path: polygon(18px 0, 100% 0, calc(100% - 18px) 100%, 0 100%); }
+.sc-tiles { flex: none; margin-top: 10px; display: flex; justify-content: space-between; }
+.sc-tile { width: 176px; height: 176px; display: grid; align-content: center; justify-items: center; gap: 4px; background: var(--ink); color: #fff; }
+.sc-tile .sc-num { font-size: 88px; }
+.sc-tiles .sc-line { font-size: 26px; }
+.sc-long { flex: none; display: grid; grid-template-columns: auto auto 1fr; align-items: baseline; gap: 10px 22px; }
+.sc-long .sc-line { font-size: 30px; }
+.sc-long .sc-num { font-size: 56px; }
+.sc-long .sc-place { text-align: right; }
+.sc-long .sc-bar { grid-column: 1 / -1; height: 26px; background: rgb(10 8 5 / .2); }
+.sc-long .sc-fill { background: var(--ink); }
+
+/* Series winner */
+.sc-champ { position: absolute; inset: 0 0 180px; display: flex; flex-direction: column; }
+.sc-champ.sc-alone { bottom: 0; }
+.sc-champ :is(.sc-panels, .sc-crowd) { flex: 1; }
+.sc-crown { flex: none; height: 360px; padding: 36px 80px; display: flex; align-items: center; gap: 50px; }
+.sc-crown .sc-logo { width: 270px; height: 270px; }
+.sc-crown .sc-said { height: 100%; gap: 10px; }
+.sc-wins { flex: none; display: grid; gap: 10px; justify-items: end; }
+.sc-wins .sc-num { font-size: 190px; line-height: 1; }
+.sc-strip { position: absolute; left: 0; right: 0; bottom: 0; height: 180px; display: flex; border-top: 6px solid var(--ink); }
+.sc-cell { flex: 1 1 0; min-width: 0; padding: 22px 30px; display: grid; align-content: start; gap: 10px; }
+.sc-cell + .sc-cell { border-left: 6px solid var(--ink); }
+.sc-cell .sc-line { font-size: 30px; white-space: nowrap; }
+
+/* On the stream only: a scene arrives in motion. The preview redraws as its setup is typed, so it stays still. */
+@media (prefers-reduced-motion: no-preference) {
+  #scene .sc-panel, #scene .sc-card, #scene .sc-tile, #scene .sc-ring { animation: sc-rise .6s cubic-bezier(.2, .8, .2, 1) backwards; }
+  #scene .sc-fill { animation: sc-grow 1s cubic-bezier(.2, .8, .2, 1) .25s backwards; }
+  #scene .sc-arc { animation: sc-turn 1s ease-out .25s backwards; }
+  #scene :is(.sc-panel, .sc-card, .sc-tile, .sc-ring):nth-child(2) { animation-delay: .07s; }
+  #scene :is(.sc-panel, .sc-card, .sc-tile, .sc-ring):nth-child(3) { animation-delay: .14s; }
+  #scene :is(.sc-panel, .sc-card, .sc-tile, .sc-ring):nth-child(4) { animation-delay: .21s; }
+  #scene :is(.sc-panel, .sc-card, .sc-tile, .sc-ring):nth-child(5) { animation-delay: .28s; }
+  #scene :is(.sc-panel, .sc-card, .sc-tile, .sc-ring):nth-child(6) { animation-delay: .35s; }
+}
+@keyframes sc-rise { from { opacity: 0; transform: translateY(70px); } }
+@keyframes sc-grow { from { width: 0; } }
+@keyframes sc-turn { from { stroke-dasharray: 0 100; } }

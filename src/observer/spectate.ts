@@ -12,7 +12,7 @@ import { formatReplay, heroName } from './replay.js';
 import { NetconLink, type NetconState } from './netcon.js';
 import { ObsClient, obsAddress } from './obs.js';
 import { ObjectiveLog, readObjectives } from './objectives.js';
-import { OverlayHistory, overlayHidden, overlayMoment, overlayView, type OverlayInput, type OverlaySwitches } from './overlay.js';
+import { OverlayHistory, overlayHidden, overlayMoment, overlayTime, overlayView, matchScore, type OverlayInput, type OverlaySwitches } from './overlay.js';
 import { Room } from './room.js';
 import type { Show } from './show.js';
 import { gameArt } from './portraits.js';
@@ -377,7 +377,7 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
   const wins = new ObjectiveLog(); let readingWins = false;
   /** Once the broadcast is known and the roster check has passed. */
   const openWins = () => {
-    if (!o.objectives || o.controlPort == null || readingWins || !broadcastUrl || agent.gate) return;
+    if (!o.objectives || (!o.room && o.controlPort == null) || readingWins || !broadcastUrl || agent.gate) return;
     readingWins = true;
     void readObjectives({ apiUrl: o.stream.apiUrl, broadcastUrl, into: wins, signal: stop.signal, fetchImpl: o.stream.fetchImpl, log: (s) => log(`${wall()}  ${s}`) });
   };
@@ -517,6 +517,20 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
   };
   const art = o.room?.art ?? gameArt(o.stream.apiUrl);
   const overlayNow = () => { const i = overlayInput(Date.now()); return overlayView(overlayMoment(history, i), i.onAir, pieces, heroName, art, wins); };
+  // The score the picture has reached. Not hidden once telemetry stops: at a match's end the picture is still behind it.
+  const scoreInput = (now: number) => ({ ...overlayInput(now), stale: false });
+  const scoreNow = (now: number) => { const t = overlayTime(scoreInput(now)); return t === null ? null : matchScore(history, wins, t, heroName); };
+  /** After the match: the score as the picture plays on to the end, timed from here, as its clock is gone by then. */
+  const scoreAfter = () => {
+    const end = history.end; const i = scoreInput(Date.now()); const from = overlayTime(i); const at = Date.now();
+    if (end === null || i.gated) return null;
+    return (now: number) => {
+      const t = from === null ? end : Math.min(end, from + (now - at) / 1000);
+      const s = matchScore(history, wins, t, heroName);
+      // Where the picture is isn't known: the score is there, but no winner is suggested.
+      return s && { ...s, ended: s.ended || t >= end, winner: from === null && !i.lobby ? null : s.winner };
+    };
+  };
   const overlayState = (now: number) => {
     const i = overlayInput(now); const why = overlayHidden(i);
     return { ...pieces, hidden: why ?? (overlayMoment(history, i) ? null : "there is no telemetry for the picture's moment yet"), estimated: i.source === 'estimated' };
@@ -854,7 +868,7 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
   if (room) {
     room.attach({
       state: controlState,
-      overlay: overlayNow,
+      overlay: overlayNow, score: scoreNow,
       obs: ({ address, password }) => {
         if (agent.gate) throw new Error('Wait for the roster check.');
         if (address === null) { setObs(null); return; }
@@ -876,7 +890,7 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
     if (await room.open()) control = room;
   }
 
-  let recording = '';
+  let recording = ''; let ended = false;
   try {
     const r = await runRecord({
       ...o.stream, tool: 'observer spectate', signal: stop.signal,
@@ -900,14 +914,14 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
       onBroadcastUrl: (url) => { broadcastUrl = url; openWins(); if (o.playcast && link?.verified && !playcastSent) playcast(); },
       onSync: (body, at) => agent.clock.broadcastSync(body, at),
     });
-    recording = r.path;
+    recording = r.path; ended = r.ended;
   } finally {
     // `link` is set in a callback, which TypeScript's narrowing doesn't see.
     clearInterval(timer); clearInterval(statusTimer); if (logTimer) clearInterval(logTimer); if (summaryTimer) clearInterval(summaryTimer);
     // Started now, waited for below: the game's settings are put back first.
     const last = clipMoment(Date.now());
     const clipsDone = obs && !refused ? desk.finish(last.m, { auto: (obs as ObsClient).status.buffer === 'active' && clipsWait(Date.now()) === null, estimated: last.estimated }, 3000) : null;
-    await (o.room ? o.room.detach() : control?.close()); control = null;
+    await (o.room ? o.room.detach(refused ? 'forget' : ended ? scoreAfter() : null) : control?.close()); control = null;
     // The last prompt goes, so the run's summary starts on a clean line.
     if (typing) { typing = null; clearLine(process.stdout, 0); cursorTo(process.stdout, 0); }
     rl.close();

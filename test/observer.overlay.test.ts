@@ -5,11 +5,14 @@ import { PassThrough } from 'node:stream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CONTROL_ROOM, ControlServer } from '../src/observer/control.js';
 import { noStats, WorldModel, type HeroFrame } from '../src/observer/frames.js';
-import { OverlayHistory, overlayHidden, overlayMoment, overlayView, type OverlayCatalog, type OverlayInput, type OverlaySwitches } from '../src/observer/overlay.js';
+import { OverlayHistory, matchScore, overlayHidden, overlayMoment, overlayView, type OverlayCatalog, type OverlayInput, type OverlaySwitches } from '../src/observer/overlay.js';
+import { ObjectiveLog } from '../src/observer/objectives.js';
 import { DEFAULT_PROFILE } from '../src/observer/profiles.js';
 import { runSpectate } from '../src/observer/spectate.js';
 import { Room } from '../src/observer/room.js';
-import { emptyShow, liveStage, loadShow, loadStage, MAX_LOGO, parseShow, parseStage, saveShow, saveStage, showVersion, stageLeft, type Show, type Stage } from '../src/observer/show.js';
+import { addGame, emptyShow, liveStage, loadShow, loadStage, MAX_LOGO, parseShow, parseStage, removeGame, saveShow, saveStage, sceneProblem, seriesWinner, setMvp, showVersion, stageLeft, swapGame, turnGame, type Game, type Show, type Stage } from '../src/observer/show.js';
+// @ts-expect-error a plain page script, without types
+import { bestPlayer } from '../web/control/scenes.js';
 import { syntheticRecording } from './fixtures/observerSynthetic.js';
 
 // SYNTHETIC TEST DATA only: made-up heroes, and the synthetic match (fixtures) for a whole run.
@@ -161,7 +164,7 @@ const typed = (o: object = {}) => ({ bestOf: 3, amber: { name: '  Night   Shift 
 
 describe('match setup (show.ts)', () => {
   it('tidies what was typed, and drops the score without a series', () => {
-    expect(parseShow(typed())).toEqual({ event: null, round: null, bestOf: 3, amber: { name: 'Night Shift', logo: LOGO, wins: 1 }, sapphire: { name: null, logo: null, wins: 2 } });
+    expect(parseShow(typed())).toEqual({ event: null, round: null, bestOf: 3, amber: { name: 'Night Shift', logo: LOGO, wins: 1 }, sapphire: { name: null, logo: null, wins: 2 }, games: [], key: null });
     expect(parseShow(typed({ bestOf: null }))).toMatchObject({ bestOf: null, amber: { wins: 0 }, sapphire: { wins: 0 } });
     expect(parseShow(typed({ event: ' Night  Cup ', round: ' ' }))).toMatchObject({ event: 'Night Cup', round: null });
     expect(showVersion(parseShow(typed()))).toBe(showVersion(parseShow(typed())));
@@ -192,6 +195,73 @@ describe('match setup (show.ts)', () => {
       expect(loadShow(path)).toMatchObject({ show: emptyShow(), problem: expect.stringContaining('observer-match.json') });
       expect(readFileSync(path, 'utf8')).toBe('{ nope');
     } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+});
+
+describe('the list of finished games (show.ts)', () => {
+  const side = (souls: number) => ({ souls, kills: 1, players: [{ name: `P${souls}`, heroId: 1, hero: 'Infernus', kills: 1, deaths: 2, assists: 3, heroDamage: 4, souls }] });
+  const game = (winner: 'amber' | 'sapphire', o: Partial<Game> = {}): Game => ({ winner, time: 1500, stats: null, mvp: null, ...o });
+  const none = { name: null, logo: null, wins: 0 };
+  const series = (o: Partial<Show> = {}): Show => ({ ...emptyShow(), bestOf: 3, ...o });
+
+  it('counts a game for its winner, takes it back, and gives it to the other team', () => {
+    let s = addGame(addGame(series(), game('amber')), game('sapphire'));
+    expect([s.amber.wins, s.sapphire.wins, s.games.length, seriesWinner(s)]).toEqual([1, 1, 2, null]);
+    s = turnGame(s, 1);
+    expect([s.amber.wins, s.sapphire.wins, seriesWinner(s)]).toEqual([2, 0, 'amber']);
+    expect(() => addGame(s, game('amber'))).toThrow(/already won/);
+    s = removeGame(s, 0);
+    expect([s.amber.wins, s.games]).toEqual([1, [game('amber')]]);
+    for (const i of [1, -1, 'x', undefined]) { expect(() => removeGame(s, i)).toThrow(/isn't in the list/); expect(() => turnGame(s, i)).toThrow(/isn't in the list/); }
+    expect(parseShow(s)).toEqual(s);
+  });
+
+  it('keeps only the last game without a series, and no score', () => {
+    const s = addGame(addGame(emptyShow(), game('amber')), game('sapphire'));
+    expect(s).toMatchObject({ games: [game('sapphire')], amber: { wins: 0 }, sapphire: { wins: 0 } });
+    expect(removeGame(turnGame(s, 0), 0)).toMatchObject({ games: [], amber: { wins: 0 }, sapphire: { wins: 0 } });
+  });
+
+  it('may list fewer games than were won, never more', () => {
+    expect(parseShow({ bestOf: 5, amber: { ...none, wins: 2 }, sapphire: none, games: [game('amber')] }).games).toHaveLength(1);
+    expect(() => parseShow({ bestOf: 5, amber: none, sapphire: none, games: [game('amber')] })).toThrow(/list of games has 1 won/);
+    expect(() => parseShow({ bestOf: null, amber: none, sapphire: none, games: [game('amber'), game('amber')] })).toThrow(/New series/);
+    for (const games of ['x', [{ winner: 'red' }], [game('amber', { time: -1 })], [{ ...game('amber'), stats: {} }]]) expect(() => parseShow({ bestOf: 3, amber: { ...none, wins: 1 }, sapphire: none, games })).toThrow();
+  });
+
+  it('keeps each game with its team when the sides are swapped', () => {
+    const g = game('amber', { stats: { amber: side(1), sapphire: side(2) } });
+    expect(swapGame(g)).toEqual(game('sapphire', { stats: { amber: side(2), sapphire: side(1) } }));
+    expect(swapGame(swapGame(g))).toEqual(g);
+    expect(swapGame({ ...g, mvp: { side: 'amber', player: 0 } }).mvp).toEqual({ side: 'sapphire', player: 0 });
+  });
+
+  it("takes an MVP from the last game's players only", () => {
+    const g = game('amber', { stats: { amber: side(1), sapphire: side(2) } }); const s = addGame(series(), g);
+    expect(sceneProblem('mvp', s)).toMatch(/choose the player/);
+    const m = setMvp(s, { side: 'sapphire', player: 0 });
+    expect(m.games[0]!.mvp).toEqual({ side: 'sapphire', player: 0 }); expect(sceneProblem('mvp', m)).toBeNull(); expect(parseShow(m)).toEqual(m);
+    for (const bad of [null, {}, { side: 'amber', player: 1 }, { side: 'amber', player: '0' }, { side: 'red', player: 0 }]) expect(() => setMvp(s, bad)).toThrow(/isn't in the last game/);
+    expect(() => setMvp(addGame(s, game('sapphire')), { side: 'amber', player: 0 })).toThrow(/no players' stats/);
+    expect(() => setMvp(series(), { side: 'amber', player: 0 })).toThrow(/no players' stats/);
+  });
+
+  it('suggests the player with the largest part in the team, and copes with no numbers', () => {
+    const p = (kills: number | null, deaths: number | null, heroDamage: number | null) => ({ kills, deaths, assists: 2, heroDamage, souls: 100 });
+    expect(bestPlayer([p(1, 5, 100), p(9, 2, 900), p(9, 8, 900)])).toBe(1);
+    expect(bestPlayer([p(null, null, null), p(1, 0, 5)])).toBe(1);
+    expect(bestPlayer([])).toBe(-1);
+  });
+});
+
+describe('the score at the end of a match (overlay.ts)', () => {
+  it('says who won only once the fall has been shown, and stops counting there', () => {
+    const h = seconds(0, 130); const wins = new ObjectiveLog();
+    wins.add('boss', { tick: 100 * 64, objective_team: 3, entity_killed_class: 31, entity_killed: 9 });
+    expect(matchScore(h, wins, 99, name)).toMatchObject({ time: 99, ended: false, winner: null, amber: { souls: 99 } });
+    expect(matchScore(h, wins, 100, name)).toMatchObject({ time: 100, ended: true, winner: 'amber' });
+    expect(matchScore(h, wins, 130, name)).toMatchObject({ time: 100, ended: true, winner: 'amber', amber: { souls: 100, players: [{ name: 'P1', souls: 100 }] } });
+    expect(matchScore(h, wins, 200, name)).toBeNull();
   });
 });
 
@@ -260,7 +330,7 @@ describe('the overlay\'s link (control.ts)', () => {
       const r = request({ host: '127.0.0.1', port, path, headers: { host: 'observer-remote.local', authorization: `Bearer ${auth}` } }, (res) => { res.resume(); resolve(res.statusCode); });
       r.on('error', reject); r.end();
     });
-    for (const path of ['/overlay', '/overlay.js', '/api/overlay', '/api/overlay/link', '/api/overlay/show', '/api/show', '/api/scene', '/icon/50']) for (const auth of [KEY, TOKEN]) expect(await status(path, auth)).toBe(403);
+    for (const path of ['/overlay', '/overlay.js', '/api/overlay', '/api/overlay/link', '/api/overlay/show', '/api/show', '/api/game', '/api/scene', '/icon/50']) for (const auth of [KEY, TOKEN]) expect(await status(path, auth)).toBe(403);
   });
 });
 
@@ -350,6 +420,83 @@ describe('the room between matches (room.ts)', () => {
     expect((await call('/api/overlay', undefined, KEY)).body).toMatchObject({ bar: { time: 5 }, stage: { scene: 'live', left: null } });
   });
 
+  const score = (o: object = {}) => ({ time: 1500, ended: false, winner: null, amber: { souls: 10, kills: 1, players: [{ name: 'Ana', heroId: 1, hero: 'Infernus', kills: 1, deaths: 0, assists: 0, heroDamage: 5, souls: 10 }] }, sapphire: { souls: 20, kills: 2, players: [] }, ...o }) as any;
+
+  it('shows the match-up of the running match, and never the last one', async () => {
+    let s = score(); const { room, call } = await open();
+    await call('/api/scene', { scene: 'matchup' });
+    const line = async () => (await call('/api/overlay/show', undefined, KEY)).body.lineup; const is = async () => (await call('/api/overlay', undefined, KEY)).body.show;
+    expect(await line()).toBeNull(); const empty = await is();
+    room.attach(session({ score: () => s }));
+    expect(await line()).toEqual({ amber: [{ name: 'Ana', heroId: 1, hero: 'Infernus' }], sapphire: [] });
+    const full = await is(); expect(full).not.toBe(empty);
+    s = score({ time: 1600 }); expect(await is()).toBe(full); // a new score isn't a new match-up
+    await room.detach(); expect(await line()).toBeNull();
+    room.attach(session({ score: () => null })); expect(await line()).toBeNull();
+    await call('/api/scene', { scene: 'live' }); expect(await line()).toBeNull();
+  });
+
+  it('puts key players and an MVP on stream with the numbers they had then', async () => {
+    let s = score({ sapphire: { souls: 20, kills: 2, players: [{ name: 'Cy', heroId: 3, hero: 'Vindicta', kills: 2, deaths: 1, assists: 0, heroDamage: 9, souls: 20 }] } });
+    const { room, call } = await open(); const shown = async () => (await call('/api/overlay/show', undefined, KEY)).body;
+    const key = { amber: 0, sapphire: 0 };
+    expect((await call('/api/scene', { scene: 'key', key })).body.error).toMatch(/once a match has been shown/);
+    room.attach(session({ score: () => s }));
+    expect((await call('/api/scene', { scene: 'key', key: { amber: 0, sapphire: 4 } })).status).toBe(400);
+    expect((await call('/api/scene', { scene: 'key', key })).status).toBe(200);
+    s = score({ time: 1600 });
+    expect((await shown()).key).toMatchObject({ time: 1500, amber: { name: 'Ana' }, sapphire: { name: 'Cy', souls: 20 } });
+    expect((await call('/api/scene', { scene: 'mvp', mvp: { side: 'amber', player: 0 } })).status).toBe(400);
+    expect((await call('/api/state')).body.stage.scene).toBe('key');
+    await call('/api/game', { winner: 'amber', time: 1600, stats: true });
+    expect((await call('/api/scene', { scene: 'mvp', mvp: { side: 'amber', player: 0 }, round: 'Final' })).body.scene).toBe('mvp');
+    expect(await shown()).toMatchObject({ round: 'Final', games: [{ mvp: { side: 'amber', player: 0 } }] });
+    // After a restart the last game's players are still there to choose from.
+    const again = await open({ show: parseShow({ ...(await call('/api/show')).body }) });
+    expect((await again.call('/api/game')).body).toMatchObject({ seen: null, pool: { time: 1600, amber: { players: [{ name: 'Ana' }] } } });
+  });
+
+  it('records a game only when told, and keeps the score it was shown', async () => {
+    const shows: Show[] = []; const { room, call } = await open({ onShow: (x) => shows.push(x) });
+    expect((await call('/api/game', undefined, KEY)).status).toBe(401);
+    expect((await call('/api/game', { winner: 'amber' }, KEY)).status).toBe(401);
+    expect((await call('/api/scene', { scene: 'result' })).body.error).toMatch(/confirm who won/);
+    expect((await call('/api/scene', { scene: 'winner' })).body.error).toMatch(/series length/);
+    expect((await call('/api/game', { winner: 'amber', stats: true })).body.error).toMatch(/No match has been shown/);
+    await call('/api/show', typed({ amber: { name: 'Night Shift', logo: null, wins: 0 }, sapphire: { name: null, logo: null, wins: 1 } }));
+    room.attach(session({ score: () => score() }));
+    expect((await call('/api/game')).body.seen).toMatchObject({ ended: false, recorded: false });
+    // The picture plays on after the match's telemetry, then stops at the end.
+    let end = false; await room.detach(() => score(end ? { ended: true, winner: 'amber', time: 1510 } : {}));
+    expect((await call('/api/game')).body.seen).toMatchObject({ time: 1500, ended: false });
+    end = true;
+    await vi.waitFor(async () => expect((await call('/api/game')).body.seen).toMatchObject({ time: 1510, ended: true, winner: 'amber' }), { timeout: 3000 });
+    expect((await call('/api/show')).body.amber.wins).toBe(0);
+    const r = (await call('/api/game', { winner: 'amber', time: 1510, stats: true })).body;
+    expect(r).toMatchObject({ show: { amber: { wins: 1 }, sapphire: { wins: 1 }, games: [{ winner: 'amber', time: 1510, stats: { amber: { souls: 10 } } }] }, seen: { recorded: true } });
+    expect(shows.at(-1)).toEqual(r.show);
+    expect((await call('/api/scene', { scene: 'result' })).body.scene).toBe('result');
+    expect((await call('/api/game', { remove: 0 })).body.error).toMatch(/Game result is on stream/);
+    // The teams change sides: names come from the form, the games go along.
+    await call('/api/show', { ...typed({ amber: { name: null, logo: null, wins: 1 }, sapphire: { name: 'Night Shift', logo: null, wins: 1 } }), swapped: true });
+    expect((await call('/api/game')).body).toMatchObject({ show: { games: [{ winner: 'sapphire', stats: { sapphire: { souls: 10 } } }] }, seen: { winner: 'sapphire', sapphire: { souls: 10 } } });
+    expect((await call('/api/game', { winner: 'sapphire', time: null })).body.show.sapphire.wins).toBe(2);
+    expect((await call('/api/scene', { scene: 'winner' })).body.scene).toBe('winner');
+    expect((await call('/api/show', typed({ games: [], sapphire: { name: null, logo: null, wins: 0 } }))).body.error).toMatch(/Series winner is on stream/);
+  });
+
+  it('forgets a match this PC turns out to play in', async () => {
+    const { room, call } = await open(); room.attach(session({ score: () => score() }));
+    expect((await call('/api/game')).body.seen).not.toBeNull();
+    await room.detach('forget');
+    expect((await call('/api/game')).body.seen).toBeNull();
+  });
+
+  it("falls back to a break when a kept scene's setup is gone", async () => {
+    const { call } = await open({ stage: { scene: 'winner', endsAt: null, at: 1 } });
+    expect((await call('/api/state')).body.stage.scene).toBe('break');
+  });
+
   it("lets a match's remote guests and log go when it ends", async () => {
     const stop = vi.fn(async () => {});
     const room = new Room({ port: 0, token: TOKEN, overlayKey: KEY, apiUrl: 'https://api.test', print: () => {} });
@@ -421,12 +568,41 @@ describe('the overlay on a whole run (spectate.ts)', () => {
       expect(res.status).toBe(200);
       expect(shows).toEqual([parseShow(typed())]);
       expect((await get('/api/overlay', key)).show).not.toBe(before);
-      expect(await get('/api/overlay/show', key)).toEqual(parseShow(typed()));
+      expect(await get('/api/overlay/show', key)).toEqual({ ...parseShow(typed()), lineup: null });
       expect(logs.join('\n')).toMatch(/match setup: Night Shift \(Amber\) against Sapphire \(Sapphire\), 1-2 in a best of 3/);
       expect(JSON.stringify(await get('/api/state', token)) + logs.join('')).not.toContain(LOGO);
       expect((await get('/api/state', token)).overlay.hidden).toMatch(/lobby/);
       // The key never reaches the log or the staff screens' state, which remote guests see too.
       expect(logs.join('\n') + JSON.stringify(await get('/api/state', token))).not.toContain(key);
     } finally { ac.abort(); await run.catch(() => {}); rmSync(outDir, { recursive: true, force: true }); }
+  }, 20_000);
+
+  it('runs in a room: pop-ups start, and the match ends when the picture gets there', async () => {
+    const rec = syntheticRecording().filter((l) => !l.e.startsWith('_') && l.e !== 'end').map((l) => `event: ${l.e}\ndata: ${JSON.stringify(l.d)}\n\n`).join('');
+    const enc = new TextEncoder(); const asked: string[] = []; let finish = () => {};
+    const fetchImpl = (async (u: string, init?: RequestInit) => new Response(new ReadableStream({
+      start(c) {
+        init?.signal?.addEventListener('abort', () => { try { c.close(); } catch { /* ended */ } }, { once: true });
+        if (!u.includes('/live/query')) { c.enqueue(enc.encode(rec)); finish = () => c.enqueue(enc.encode('event: end\ndata: end\n\n')); return; }
+        const sql = new URL(u).searchParams.get('query')!; asked.push(sql);
+        if (sql.includes('BossKilledEvent')) c.enqueue(enc.encode(`data: ${JSON.stringify({ tick: 14 * 64, objective_team: 3, entity_killed_class: 31, entity_killed: 9 })}\n\n`));
+      },
+    }), { status: 200 })) as typeof fetch;
+    const outDir = mkdtempSync(join(tmpdir(), 'observer-room-run-')); let url = ''; const token = 'test-token-0123456789abcdef';
+    const room = new Room({ port: 0, token, overlayKey: 'overlay-key-0123456789abcdef', apiUrl: 'https://api.test', print: () => {}, onOpen: (u) => { url = u; } });
+    const ac = new AbortController(); await room.open();
+    const run = runSpectate({
+      stream: { broadcastUrl: 'https://a.steamcontent.com/tv/1', liveEventsUrl: 'http://le', apiUrl: 'https://api.test', outDir, syncPoll: false, maxReconnects: 0, fetchImpl },
+      host: '127.0.0.1', port: null, allowRemote: false, profile: DEFAULT_PROFILE, targeting: { by: 'entity', offset: 0 }, leadSec: 4, anticipationSec: 1.5,
+      playcast: false, tvDebug: false, signal: ac.signal, input: new PassThrough(), log: () => {}, room, objectives: true,
+    });
+    const seen = async () => ((await (await fetch(`${url}/api/game`, { headers: { authorization: `Bearer ${token}` } })).json()) as any).seen;
+    try {
+      await vi.waitFor(async () => { expect(asked.some((q) => q.includes('BossKilledEvent'))).toBe(true); expect(await seen()).not.toBeNull(); }, { timeout: 5000 });
+      finish(); await run;
+      const first = await seen();
+      expect(first).toMatchObject({ ended: false, winner: null }); expect(first.time).toBeLessThan(14);
+      await vi.waitFor(async () => expect(await seen()).toMatchObject({ ended: true, winner: 'amber', time: 14, amber: { players: [{ name: 'Ana' }, { name: 'Bo' }] } }), { timeout: 8000, interval: 100 });
+    } finally { ac.abort(); await run.catch(() => {}); await room.close(); rmSync(outDir, { recursive: true, force: true }); }
   }, 20_000);
 });

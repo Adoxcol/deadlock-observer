@@ -1,6 +1,7 @@
-import type { HeroStats, KillEvent, WorldFrame } from './frames.js';
+import { TICKS_PER_SECOND, type HeroStats, type KillEvent, type WorldFrame } from './frames.js';
 import type { ObjectiveLog, Popup, Rejuv } from './objectives.js';
 import type { AbilityKit, ItemKind } from './portraits.js';
+import type { GameTeam, Side } from './show.js';
 import type { SyncSource } from './sync.js';
 
 /**
@@ -57,6 +58,9 @@ export class OverlayHistory {
     if (from > 0) this.kept.splice(0, from);
     while (this.kills.length && this.kills[0]!.time < frame.time - KEEP_SEC - FEED_SEC) this.kills.shift();
   }
+
+  /** The newest moment kept. */
+  get end(): number | null { return this.kept[this.kept.length - 1]?.time ?? null; }
 
   /** The newest state at or before game time `t`, never a later one; null without one from the last few seconds before it. */
   at(t: number): OverlayMoment | null {
@@ -129,12 +133,46 @@ export function overlayHidden(i: OverlayInput): string | null {
   return null;
 }
 
-/** The state to show: the picture's moment, less a margin for how sure its clock is. */
-export function overlayMoment(history: OverlayHistory, i: OverlayInput): OverlayMoment | null {
+/** The game time to show: the picture's, less a margin for how sure its clock is. Null when nothing may be shown. */
+export function overlayTime(i: OverlayInput): number | null {
   if (overlayHidden(i) !== null) return null;
-  const behind = i.source === 'estimated' ? BEHIND_ESTIMATED_SEC : i.unsure ? BEHIND_UNSURE_SEC : i.coarse ? BEHIND_LOG_SEC : 0;
-  return history.at(i.clientTime! - behind);
+  return i.clientTime! - (i.source === 'estimated' ? BEHIND_ESTIMATED_SEC : i.unsure ? BEHIND_UNSURE_SEC : i.coarse ? BEHIND_LOG_SEC : 0);
 }
+/** The state to show. */
+export function overlayMoment(history: OverlayHistory, i: OverlayInput): OverlayMoment | null {
+  const t = overlayTime(i);
+  return t === null ? null : history.at(t);
+}
+
+/** How the match stands at a moment, for the match-up and the game's result. `ended`: the Patron has fallen, to `winner`. */
+export interface MatchScore extends Record<Side, GameTeam> { time: number; ended: boolean; winner: Side | null }
+
+/**
+ * The score at game time `t`. Telemetry goes on for about 40 s after the Patron falls, so from then on it's the score at
+ * the fall: in two recorded matches its kills, deaths and assists were the official ones for all 24 players.
+ */
+export function matchScore(history: OverlayHistory, wins: ObjectiveLog, t: number, heroName: (id: number) => string): MatchScore | null {
+  const now = history.at(t);
+  if (!now?.heroes.length) return null;
+  const fell = wins.patron(now.tick);
+  // To a tenth, as a tick is 0.016 s: 25:00 must not read as 24:59.
+  const time = fell ? Math.round((now.time - (now.tick - fell.tick) / TICKS_PER_SECOND) * 10) / 10 : now.time;
+  const m = fell ? history.at(time) ?? now : now;
+  const team = (n: number): GameTeam => {
+    const heroes = m.heroes.filter((h) => h.team === n).sort((a, b) => (a.slot ?? 99) - (b.slot ?? 99) || a.controller - b.controller);
+    return {
+      souls: total(heroes, (h) => h.netWorth), kills: total(heroes, (h) => h.stats.kills),
+      players: heroes.map((h) => ({
+        name: h.name, heroId: h.heroId, hero: h.heroId === null ? null : heroName(h.heroId),
+        kills: h.stats.kills, deaths: h.stats.deaths, assists: h.stats.assists, heroDamage: h.stats.heroDamage, souls: h.netWorth,
+      })),
+    };
+  };
+  return { time, ended: fell !== null, winner: fell && (fell.team === 2 ? 'amber' : 'sapphire'), amber: team(2), sapphire: team(3) };
+}
+
+/** A team's sum. With a hero missing it would be a wrong number, not an old one: null then. */
+const total = (heroes: OverlayHero[], of: (h: OverlayHero) => number | null) => heroes.reduce<number | null>((a, h) => { const v = of(h); return a === null || v === null ? null : a + v; }, heroes.length ? 0 : null);
 
 /** What the overlay page draws. `heroName`: a hero's name by id. `wins`: the objectives (objectives.ts), when they're read. */
 export function overlayView(m: OverlayMoment | null, onAir: number | null, on: OverlaySwitches, heroName: (id: number) => string, catalog: OverlayCatalog, wins: ObjectiveLog | null = null): OverlayView {
@@ -143,10 +181,8 @@ export function overlayView(m: OverlayMoment | null, onAir: number | null, on: O
   const named = (id: number | null) => (id === null ? null : heroName(id));
   const team = (n: number, rejuv: Rejuv | null): OverlayTeam => {
     const heroes = m.heroes.filter((h) => h.team === n).sort((a, b) => (a.slot ?? 99) - (b.slot ?? 99) || a.controller - b.controller);
-    // A sum with a hero missing would be a wrong number, not an old one.
-    const sum = (of: (h: OverlayHero) => number | null) => heroes.reduce<number | null>((a, h) => { const v = of(h); return a === null || v === null ? null : a + v; }, heroes.length ? 0 : null);
     return {
-      souls: sum((h) => h.netWorth), kills: sum((h) => h.stats.kills), rejuv,
+      souls: total(heroes, (h) => h.netWorth), kills: total(heroes, (h) => h.stats.kills), rejuv,
       heroes: heroes.map((h) => ({ controller: h.controller, heroId: h.heroId, hero: named(h.heroId), alive: h.alive, hpRatio: life(h).hpRatio, ultReady: ultUp(h) })),
     };
   };
