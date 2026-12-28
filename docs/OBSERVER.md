@@ -1040,7 +1040,7 @@ Tested with a fake session and a dry run of the synthetic match (`observer.contr
 ### OBS: fight clips and scenes
 
 The spectator can save OBS's replay buffer after each fight the camera showed. It talks to the WebSocket server built into OBS 28
-and later (`obs.ts`; what was checked is in [API_FEASIBILITY.md](API_FEASIBILITY.md) §9). **Saving clips is tested with a real
+and later (`obs.ts`; what was checked is in [API_FEASIBILITY.md](API_FEASIBILITY.md) §9). **Tested with a real
 OBS (32.2.1) on a made-up match, not yet during a live one.**
 
 1. In OBS: Tools > WebSocket Server Settings > Enable WebSocket server. Show Connect Info has the password.
@@ -1073,8 +1073,9 @@ saved if at least 2 kills were on camera (`"clipKills"`, `--clip-kills`). When a
 
 Tested in `observer.clips.test.ts`: the client against a made-up OBS, the timing on made-up fights, and a whole run on the synthetic match.
 On 28 December 2026 also with a real OBS 32.2.1 on the same PC and a made-up fight: the password, starting the replay buffer, a clip
-asked for and an automatic one, both saved as whole 1080p files with sound. Not yet with a real OBS: switching scenes, a refused
-password, reconnecting, and a live match.
+asked for and an automatic one, both saved as whole 1080p files with sound. Then, with the keyframe allowance and a 20 s buffer, a made-up 60 s fight was saved in two
+parts, each asked for 7.5 s after its first kill, in files of 17.8 and 15.2 s; and the scene buttons switched to another scene and
+back. Not yet with a real OBS: a refused password, reconnecting, a buffer of 45 s, and a live match.
 
 ### Control room
 
@@ -1324,7 +1325,7 @@ Settled: an `-insecure` client can't use a lobby's spectator slot (the fourth ru
 | The control room with a live client (built, §7) | A live run with `--control`: checked on a dry run of a recording only |
 | The desktop app with a live client (built, §7) | A live run from the app: a live match through deadlock-api with download-ahead, following the client, the API key dialog. Checked on a dry run of a recording only; the whole app's memory over a real run isn't measured yet |
 | Phone remote on a live client (built) | Optional LAN listener and pairing from the control room; tested with synthetic sessions. Still needs a physical phone through Windows Firewall during a live match |
-| OBS clips in a live match, and scenes with a real OBS (built, §7) | A live run with OBS open: that clips on a measured picture delay hold the whole fight, and that the scene buttons switch |
+| OBS clips in a live match (built, §7) | A live run with OBS open: that clips on a measured picture delay hold the whole fight |
 | Overlays for the stream | Hero state at the picture's moment rather than telemetry's, so nothing on stream runs ahead of the match |
 | Pressing the cut key from a program | Steam's automation clause (Subscriber Agreement 4.C); the observer account owner's decision |
 | Joining a match automatically with a bot account | Steam and game coordinator automation; not planned |
