@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ClipDesk } from '../src/observer/clips.js';
 import { ObsClient } from '../src/observer/obs.js';
-import { REPLAY_SCENE, ReplayDesk, replayStart } from '../src/observer/instantReplay.js';
+import { REPLAY_SCENE, ReplayDesk, quietFor, replayStart, replayTakes } from '../src/observer/instantReplay.js';
 import { Room } from '../src/observer/room.js';
 import { FakeObs } from './fixtures/fakeObs.js';
 
@@ -77,6 +77,28 @@ describe('replays (instantReplay.ts)', () => {
     await r.play({ ...CLIP, fightSec: -2.5 });
     expect(r.view(Date.now()).playing!.left).toBe(2); expect(o.scene).toBe(REPLAY_SCENE);
   }, 10_000);
+
+  it('plays at half speed when asked, to the end, and the next one at full speed again', async () => {
+    const { o, r, logs } = await desk({ clipMs: 1000 });
+    const t0 = Date.now();
+    await r.play({ ...CLIP, slow: true });
+    expect(o.speed).toBe(0.5); expect(r.view(Date.now()).playing).toMatchObject({ slow: true, left: 2 });
+    await live(r); expect(Date.now() - t0).toBeGreaterThan(1900); expect(o.scene).toBe('Game');
+    expect(logs.join()).toMatch(/2 s at half speed, then back/);
+    await r.play(CLIP); expect(o.speed).toBe(1); expect(r.view(Date.now()).playing).toMatchObject({ slow: false, left: 1 });
+  });
+
+  it('says how long it stays quiet, and nothing when the delay is unknown', () => {
+    const f = (...at: number[]) => at.map((startsIn) => ({ startsIn }));
+    expect(quietFor(f(), 100, 122.6, 'measured')).toEqual({ sec: 22, fight: false, estimated: false });
+    expect(quietFor(f(14, 6.9), 100, 122, 'estimated')).toEqual({ sec: 6, fight: true, estimated: true });
+    expect(quietFor(f(0), 100, 122, 'measured')).toMatchObject({ sec: 0, fight: true });
+    for (const [a, b, from] of [[100, 122, 'assumed'], [100, 122, null], [null, 122, 'measured'], [100, null, 'measured'], [100, 101, 'measured'], [100, 90, 'measured']] as const) expect(quietFor(f(), a, b, from)).toBeNull();
+    expect(quietFor(f(0), 122, 122, 'measured')).toBeNull();
+    expect(replayTakes({ fightSec: 10, cleanSec: null }, 45)).toBe(22);
+    expect(replayTakes({ fightSec: 40, cleanSec: null }, 45)).toBe(45);
+    expect(replayTakes({ fightSec: null, cleanSec: 12 }, 45)).toBe(12);
+  });
 
   it('goes back early when asked, and also before the clip is on stream', async () => {
     const { o, r } = await desk();
@@ -179,6 +201,7 @@ it("refuses a replay while a full-screen scene is on stream, but still goes back
   await post('/api/command', { line: ':replay last' });
   await post('/api/scene', { scene: 'break' });
   expect((await post('/api/command', { line: ':replay 3' })).replies[0]).toMatch(/Break is on stream/);
+  expect((await post('/api/command', { line: ':replay last slow' })).replies[0]).toMatch(/Break is on stream/);
   await post('/api/command', { line: ':replay back' });
   expect(lines).toEqual([':replay last', ':replay back']);
 });

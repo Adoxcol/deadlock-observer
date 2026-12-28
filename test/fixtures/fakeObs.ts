@@ -47,9 +47,11 @@ export class FakeObs {
   event(eventType: string, eventData: unknown) { for (const s of this.socks) this.send(s, { op: 5, d: { eventType, eventIntent: 64, eventData } }); }
 
   switchTo(sceneName: string) { this.scene = sceneName; this.event('CurrentProgramSceneChanged', { sceneName }); }
+  /** How fast the clip plays, as last set. */
+  get speed() { return Number(this.inputs.get('Observer Replay clip')?.settings.speed_percent ?? 100) / 100; }
   private playFrom(ms: number) {
     clearTimeout(this.endTimer); this.media = { state: 'OBS_MEDIA_STATE_PLAYING', from: ms, at: Date.now() };
-    this.endTimer = setTimeout(() => { this.media.state = 'OBS_MEDIA_STATE_ENDED'; if (this.saysEnded) this.event('MediaInputPlaybackEnded', { inputName: 'Observer Replay clip' }); }, Math.max(0, this.clipMs - ms));
+    this.endTimer = setTimeout(() => { this.media.state = 'OBS_MEDIA_STATE_ENDED'; if (this.saysEnded) this.event('MediaInputPlaybackEnded', { inputName: 'Observer Replay clip' }); }, Math.max(0, this.clipMs - ms) / this.speed);
   }
 
   private open(key: string, sock: Duplex) {
@@ -106,7 +108,7 @@ export class FakeObs {
       Object.assign(i.settings, q.inputSettings); answer();
       if (!same && !q.inputSettings.local_file) this.later(() => { clearTimeout(this.endTimer); this.media.state = 'OBS_MEDIA_STATE_NONE'; });
       else if (!same) { if (!this.missing.includes(q.inputSettings.local_file)) this.later(() => this.playFrom(0)); }
-    } else if (type === 'GetMediaInputStatus') answer({ mediaState: this.media.state, mediaDuration: this.media.state === 'OBS_MEDIA_STATE_NONE' ? null : this.clipMs, mediaCursor: this.media.state === 'OBS_MEDIA_STATE_PLAYING' ? this.media.from + Date.now() - this.media.at : 0 });
+    } else if (type === 'GetMediaInputStatus') answer({ mediaState: this.media.state, mediaDuration: this.media.state === 'OBS_MEDIA_STATE_NONE' ? null : this.clipMs, mediaCursor: this.media.state === 'OBS_MEDIA_STATE_PLAYING' ? this.media.from + (Date.now() - this.media.at) * this.speed : 0 });
     else if (type === 'TriggerMediaInputAction') {
       if (q.mediaAction.endsWith('_STOP')) this.later(() => { clearTimeout(this.endTimer); this.media.state = 'OBS_MEDIA_STATE_STOPPED'; });
       else if (!this.missing.includes(String(this.inputs.get(q.inputName)!.settings.local_file))) this.later(() => this.playFrom(0));

@@ -257,12 +257,16 @@ describe('clips in the spectator', () => {
       await cmd(':replay last');
       await vi.waitFor(async () => expect((await api('/api/state')).body.obs.replay.playing).toMatchObject({ id: 2, title: 'Nice one', opening: false }), { timeout: 5000 });
       await vi.waitFor(() => expect(o.scene).toBe('Observer Replay'));
+      expect((await api('/api/state')).body.obs.replay).toHaveProperty('quiet');
       expect((await api('/api/state')).body.obs.waiting).toMatch(/replay is on stream/);
       expect(await cmd(':clip')).toMatch(/only show that again/);
       expect(await api('/api/obs', { address: null })).toMatchObject({ status: 400, body: { error: expect.stringMatching(/Go back to live first/) } });
       await cmd(':replay back');
       await vi.waitFor(async () => expect((await api('/api/state')).body.obs.replay.playing).toBeNull());
       expect(o.scene).toBe('Break');
+      await cmd(':replay #1 slow');
+      await vi.waitFor(async () => expect((await api('/api/state')).body.obs.replay.playing).toMatchObject({ id: 1, slow: true, opening: false }), { timeout: 5000 });
+      await cmd(':replay back'); await vi.waitFor(() => expect(o.scene).toBe('Break'));
       const state = JSON.stringify((await api('/api/state')).body);
       await cmd(':quit'); await run;
       expect(state).not.toMatch(/hunter2|Someone/);

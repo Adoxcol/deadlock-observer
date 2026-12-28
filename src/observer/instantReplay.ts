@@ -3,6 +3,7 @@
 // says what is documented by OBS and what was tried).
 
 import type { ObsStatus } from './obs.js';
+import type { UpcomingFight } from './upcoming.js';
 
 type Json = Record<string, unknown>;
 
@@ -30,6 +31,7 @@ const KEYFRAME_SEC = 8.5;
 
 /** Plays as soon as it's set, on stream or not, and keeps its last frame for the fade back. */
 const PLAYER = { is_local_file: true, looping: false, restart_on_activate: false, close_when_inactive: false, clear_on_media_end: false, speed_percent: 100 };
+const SLOW = 0.5;
 const PLAYING = 'OBS_MEDIA_STATE_PLAYING';
 const OVER = new Set(['OBS_MEDIA_STATE_ENDED', 'OBS_MEDIA_STATE_STOPPED', 'OBS_MEDIA_STATE_ERROR']);
 
@@ -41,6 +43,26 @@ export interface ReplayClip {
   fightSec: number | null;
   /** Seconds at the clip's end that hold no earlier replay; null when all of it is clean. */
   cleanSec: number | null;
+  /** At half speed: it takes twice as long. */
+  slow?: boolean;
+}
+
+/** The most seconds a clip's replay takes at full speed, before OBS has said how long the file is. */
+export function replayTakes(c: Pick<ReplayClip, 'fightSec' | 'cleanSec'>, bufferSec: number): number {
+  return Math.ceil(Math.min(bufferSec, c.fightSec === null ? Infinity : c.fightSec + LEAD_IN_SEC + KEYFRAME_SEC, c.cleanSec ?? Infinity));
+}
+
+/** How long the picture stays without a fight: until one that telemetry shows coming, or as far as telemetry reaches. */
+export interface Quiet { sec: number; fight: boolean; estimated: boolean }
+/** Advice before a replay, or null when it can't be told: the picture's delay is unknown, or telemetry is hardly ahead. */
+export function quietFor(fights: readonly Pick<UpcomingFight, 'startsIn'>[], showing: number | null, telemetry: number | null, delayFrom: string | null): Quiet | null {
+  if (showing === null || telemetry === null || delayFrom === null || delayFrom === 'assumed') return null;
+  // Telemetry stopped, or the picture caught up with it: its last fight says nothing about now.
+  if (telemetry - showing < 1) return null;
+  const estimated = delayFrom === 'estimated';
+  if (fights.length) return { sec: Math.max(0, Math.floor(Math.min(...fights.map((f) => f.startsIn)))), fight: true, estimated };
+  const sec = Math.floor(telemetry - showing);
+  return sec >= 3 ? { sec, fight: false, estimated } : null;
 }
 
 /** Where in a clip of `sec` seconds a replay is asked to start; OBS may start it up to KEYFRAME_SEC earlier. */
@@ -50,7 +72,7 @@ export function replayStart(sec: number, c: Pick<ReplayClip, 'fightSec' | 'clean
 }
 
 interface Run {
-  id: number; title: string;
+  id: number; title: string; slow: boolean;
   /** `opening`: OBS loads the clip and the stream still shows the game. */
   phase: 'opening' | 'air';
   /** The scene to go back to. */
@@ -96,7 +118,7 @@ export class ReplayDesk {
     const r = this.run;
     return {
       scene: REPLAY_SCENE, ready: this.o.obs()?.status.scenes.includes(REPLAY_SCENE) ?? false,
-      playing: r && { id: r.id, title: r.title, opening: r.phase === 'opening', left: r.phase === 'air' ? Math.max(0, Math.round((r.endsAt - now) / 1000)) : null },
+      playing: r && { id: r.id, title: r.title, slow: r.slow, opening: r.phase === 'opening', left: r.phase === 'air' ? Math.max(0, Math.round((r.endsAt - now) / 1000)) : null },
     };
   }
 
@@ -113,7 +135,7 @@ export class ReplayDesk {
     if (this.building) throw new Error('The replay scene is still being made.');
     const obs = this.obs();
     if (!obs.status.scenes.includes(REPLAY_SCENE)) throw new Error('OBS has no replay scene yet. Set up replays first.');
-    const run: Run = this.run = { id: c.id, title: c.title, phase: 'opening', from: '', cancelled: false, leaving: false, warned: false, endsAt: 0, backAt: 0, checkAt: 0 };
+    const run: Run = this.run = { id: c.id, title: c.title, slow: c.slow ?? false, phase: 'opening', from: '', cancelled: false, leaving: false, warned: false, endsAt: 0, backAt: 0, checkAt: 0 };
     const cancelled = () => run.cancelled || this.run !== run;
     try {
       // Puts back a part someone deleted.
@@ -127,19 +149,19 @@ export class ReplayDesk {
       // Emptied before the same file again: cut off while it played, OBS 33.0.3 didn't play it from the place asked for.
       await obs.ask('SetInputSettings', { inputName: CLIP, inputSettings: { ...PLAYER, local_file: '' }, overlay: true });
       await wait(100);
-      await obs.ask('SetInputSettings', { inputName: CLIP, inputSettings: { ...PLAYER, local_file: c.path }, overlay: true });
+      await obs.ask('SetInputSettings', { inputName: CLIP, inputSettings: { ...PLAYER, local_file: c.path, speed_percent: run.slow ? SLOW * 100 : 100 }, overlay: true });
       const sec = await this.opened(obs, cancelled);
       if (cancelled()) { if (this.run === run) this.run = null; return; }
       run.phase = 'air'; run.endsAt = run.backAt = Infinity; run.checkAt = Infinity;
       await Promise.race([before(), wait(3000)]);
       const start = replayStart(sec, c);
-      const left = await this.seek(obs, sec, start);
+      const left = await this.seek(obs, sec, start) / (run.slow ? SLOW : 1);
       if (cancelled()) { if (this.run === run) this.run = null; return; }
       try { await obs.setScene(REPLAY_SCENE); }
       catch (e) { run.endsAt = run.backAt = Date.now(); throw e; } // it may have switched all the same: go back
       const now = Date.now();
       run.endsAt = now + left * 1000; run.backAt = run.endsAt + GRACE_MS; run.checkAt = now + 1000;
-      this.o.log(`REPLAY  #${c.id} on stream: ${c.title} (${Math.round(left)} s, then back to "${run.from}")`);
+      this.o.log(`REPLAY  #${c.id} on stream: ${c.title} (${Math.round(left)} s${run.slow ? ' at half speed' : ''}, then back to "${run.from}")`);
       if (cancelled()) await this.back();
     } catch (e) {
       if (this.run === run && run.backAt !== 0 && run.backAt !== Infinity) void this.leave(run, 'it could not be shown');
@@ -234,7 +256,7 @@ export class ReplayDesk {
       const s = await this.at(this.obs());
       if (this.run !== run || run.leaving) return;
       if (OVER.has(s.state)) await this.leave(run, 'over');
-      else if (s.state === PLAYING && s.sec > 0 && !run.warned) { run.endsAt = Date.now() + (s.sec - s.cursor) * 1000; run.backAt = run.endsAt + GRACE_MS; }
+      else if (s.state === PLAYING && s.sec > 0 && !run.warned) { run.endsAt = Date.now() + (s.sec - s.cursor) / (run.slow ? SLOW : 1) * 1000; run.backAt = run.endsAt + GRACE_MS; }
     } catch { /* tick goes back in the end */ }
   }
 

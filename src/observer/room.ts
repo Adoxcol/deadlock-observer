@@ -73,7 +73,7 @@ export class Room {
         command: (line) => {
           if (!this.session) return ['No match is being observed right now.'];
           // A replay would take the full-screen scene off the stream.
-          if (this.stage.scene !== 'live' && /^:replay\s+(last|#?\d+)\s*$/.test(line)) return [`${SCENE_NAMES[this.stage.scene]} is on stream. Put Live match on before a replay.`];
+          if (this.stage.scene !== 'live' && /^:replay\s+(last|#?\d+)(\s+slow)?\s*$/.test(line)) return [`${SCENE_NAMES[this.stage.scene]} is on stream. Put Live match on before a replay.`];
           return this.session.command(line);
         },
         obs: (login) => { if (!this.session) throw new Error('OBS connects once a match is being observed.'); this.session.obs(login); },

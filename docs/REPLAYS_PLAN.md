@@ -1,6 +1,6 @@
 # Instant replays: plan
 
-Status: stage 1 is built (2026-12-28; how it works is in OBSERVER.md, under OBS). Stages 2 and 3 are not. It follows the "Production tools" step: play a saved clip on stream, then go back.
+Status: stages 1 and 2 are built (2026-12-28; how they work is in OBSERVER.md, under OBS), but not yet tried on a live match. Stage 3 is not built. It follows the "Production tools" step: play a saved clip on stream, then go back.
 
 ## What you'd see
 
@@ -33,7 +33,7 @@ Only a person starts a replay. Nothing goes on air by itself.
 
 ## What OBS offers
 
-Read in the obs-websocket 5 documentation and OBS's source on 2026-12-28. The scene, seeking, mute and the end event have since been tried in OBS 33.0.3 (API_FEASIBILITY.md §9); half speed has not.
+Read in the obs-websocket 5 documentation and OBS's source on 2026-12-28. The scene, seeking, mute and the end event have since been tried in OBS 33.0.3 (API_FEASIBILITY.md §9); so has half speed.
 
 | Need | OBS |
 |---|---|
@@ -57,6 +57,10 @@ Stage 1 needs no new dependency: it extends `obs.ts`, `clips.ts`, the control ro
 ## Not included
 
 Another camera angle, trimming a clip, or a preview of the video on the phone.
+
+## Decided for stage 2
+
+Replays from the phone are off until the host turns on **Phone replays**; then only the guest with camera control can play the newest clip and go back to live.
 
 ## Decided for stage 1
 

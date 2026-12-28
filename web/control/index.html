@@ -216,6 +216,7 @@
         </div>
       </header>
       <div id="replay-row" class="replay-row" hidden><span class="tag live">Replay</span><span id="replay-what" class="replay-what"></span><button type="button" id="b-replay-back" class="btn btn-danger" data-cmd=":replay back" title="Go back to the scene before the replay (:replay back)">Back to live</button></div>
+      <p id="replay-quiet" class="clips-note" hidden></p>
       <p id="clips-note" class="clips-note" role="status"></p>
       <div id="scenes-row" class="scenes" role="group" aria-label="OBS scenes" hidden><span class="eyebrow">Scene</span><div id="scenes" class="scene-list"></div></div>
       <div id="overlay-row" class="overlay-row" role="group" aria-label="Stream overlay" hidden>
@@ -399,6 +400,7 @@
     <section id="rr-people" hidden>
       <h3 class="rr-title">People</h3>
       <div id="phone-people" class="people" aria-live="polite"></div>
+      <div class="rr-switch"><button id="phone-replays" type="button" class="chip-btn" aria-pressed="false">Phone replays: off</button><span class="rr-fine">On: whoever controls the camera can also play the newest clip on stream.</span></div>
     </section>
 
     <section id="rr-invite" hidden>
