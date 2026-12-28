@@ -240,8 +240,8 @@ const secs = (s: number | null | undefined) => (s === null || s === undefined ? 
 function p3Lines(o: SpectateOptions): string[] {
   const cam = o.profile.camera;
   const out: string[] = [];
-  if (o.framing) out.push(`Framing (--framing): each cut also zooms by dolly, close view (${cam.closeSteps}× spec_dolly_in) for POV shots and heroes kept close, far view (then ${cam.farSteps}× spec_dolly_out) for chase and overhead shots; at most one reframe per shot. UNTESTED on a live client: check the first cuts on screen.`);
-  if (o.overview) out.push(`Overview (--overview): the first cut into a fight of ${cam.overview.minHeroes}+ heroes (${cam.overview.objectiveMinHeroes}+ at an objective under attack) opens with a free camera above it (spec_goto and spec_setang, ${cam.overview.distMin}–${cam.overview.distMax} units away at ${cam.overview.pitch}°, turned to look down a street heroes have walked) for up to ${cam.overview.maxSec} s, at most one per ${cam.overview.cooldownSec} s, then spec_player and ${o.framing ? 'close or far' : 'close'} view. The placement is new: check the first ones on screen.`);
+  if (o.framing) out.push(`Framing (--framing): each cut also zooms by dolly, ${cam.farShots ? `close view (${cam.closeSteps}× spec_dolly_in) for POV shots and heroes kept close, far view (then ${cam.farSteps}× spec_dolly_out) for chase and overhead shots; at most one reframe per shot. In far view the camera doesn't turn with the player` : `close view (${cam.closeSteps}× spec_dolly_in), which stays behind the player`}.`);
+  if (o.overview) out.push(`Overview (--overview): the first cut into a fight of ${cam.overview.minHeroes}+ heroes (${cam.overview.objectiveMinHeroes}+ at an objective under attack) opens with a free camera above it (spec_goto and spec_setang, ${cam.overview.distMin}–${cam.overview.distMax} units away at ${cam.overview.pitch}°, turned to look down a street heroes have walked) for up to ${cam.overview.maxSec} s, at most one per ${cam.overview.cooldownSec} s, then spec_player and ${o.framing && cam.farShots ? 'close or far' : 'close'} view. The placement is new: check the first ones on screen.`);
   if (o.cleanFeed) out.push(`Clean feed (--clean-feed): once the console answers, no replay HUD or glows, hero names over health bars and full frame rate in the background; put back on exit${o.restoreCfg ? ` (or with exec ${RESTORE_CFG.replace(/\.cfg$/, '')})` : ''}.`);
   if (o.cleanFeed && o.port === null) out.push('Dry run: the clean feed needs a console, so it is only printed (:cleanfeed on).');
   return out;
@@ -769,6 +769,7 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
           if (arg !== 'close' && arg !== 'far') { out('usage: :frame close  or  :frame far'); break; }
           const r = agent.frameNow(arg);
           if ('refused' in r) out(`${wall()}  not framed: ${r.refused}`);
+          else if (arg === 'far') out(`${wall()}  far view doesn't turn with the player: :frame close, or the next cut, puts the camera behind them again`);
           break;
         }
         case 'overview': {

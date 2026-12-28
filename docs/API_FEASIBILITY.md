@@ -175,6 +175,13 @@ Its `zipline_paths` are the three lanes, as cubic curves (nodes relative to `ori
 towers of telemetry (`trooper_boss` guardians, `boss_tier2` walkers, `destroyable_building` shrines, `boss_tier3` Patrons) they matched a picture of the
 game's own map from the same match by eye. The guardians in front of each base (`trooper_barrack_boss`) never came in that recording.
 
+**Which spectator view turns with the player (measured 2026-12-28, live match, `getpos` about once a second).** ✅ Close view
+(`spec_dolly_in` ×16, "in eye mode") follows the player's aim: the camera's yaw changed throughout. ✅ Far view (then `spec_dolly_out`, ×8 or ×1) keeps the
+direction from the cut: yaw 130 for 6 s, 122 for 6 s, 78 for 20 s on three heroes. `spec_setang` turns it, and it stays there; in close view the game overrides
+that. `citadel_camera_spectator_auto_target_view` ("automatically try to match target view after no input for sometime") was `true` throughout and never
+turned it. `spec_mode` with any of 1 to 6 switched between the two views. ⚠️ One far view of about 5 s (Vindicta) did turn, just after several
+`spec_mode` changes; two later tries with modes 2 and 3 didn't repeat it. Telemetry has no facing angle to aim by.
+
 ## 9. OBS (obs-websocket v5): replay buffer and scenes
 
 _Checked 2026-12-28 in obs-websocket's generated protocol documentation and in the obs-websocket and OBS Studio source on GitHub. The same
