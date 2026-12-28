@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { crc32, inflateRawSync } from 'node:zlib';
 import { afterEach, describe, expect, it } from 'vitest';
-import { clean, collectReport, keepGameLog, saveReport, type ReportSources } from '../src/observer/report.js';
+import { clean, collectReport, hidePaths, keepGameLog, saveReport, type ReportSources } from '../src/observer/report.js';
 
 // Synthetic files only: no real logs, dumps or keys.
 const dirs: string[] = [];
@@ -46,6 +46,18 @@ function unzip(b: Buffer): Map<string, Buffer> {
 }
 
 describe('crash report', () => {
+  it('cuts file paths to their last name, and leaves other text alone', () => {
+    for (const [text, want] of [
+      ['Recording to C:\\Users\\Pat Doe\\AppData\\rec\\broadcast-1.ndjson.gz', 'Recording to broadcast-1.ndjson.gz'],
+      ['analyze "C:/Users/Pat/a b/x.gz" --probe "D:\\logs\\y.log"', 'analyze "x.gz" --probe "y.log"'],
+      ['Wrote them to C:\\Users\\Pat', 'Wrote them to (user)'], ["C:\\Users\\Pat O'Doe", '(user)'],
+      ['C:\\\\Users\\\\Pat\\\\x.log', 'x.log'], ['\\\\nas\\Pat\\clips\\x.mkv', 'x.mkv'],
+      ['open /home/pat/rec/x.gz or /Users/pat', 'open (user)'], ['at /home/pat/rec/x.gz', 'at x.gz'],
+    ] as const) expect(hidePaths(text)).toBe(want);
+    for (const same of ['playcast "https://a.steamcontent.com/tv/1"', '0:12  Cy kills Ana  1/2 alive', 'OBS: connected (127.0.0.1:4455)', '#1 saved: Cy  → Replay 1.mkv', 'http://127.0.0.1:41788/#token=x'])
+      expect(hidePaths(same)).toBe(same);
+  });
+
   it('takes secrets and personal details out of text, and leaves the rest', () => {
     const t = clean([
       `key ${KEY}`, 'http://127.0.0.1:4000/#token=abcDEF_123-xyz', 'http://127.0.0.1:4000/overlay#key=ovlINK_456-abc', '"overlayKey": "ovlSET_789-def"', 'https://one-two-three.trycloudflare.com/#join=12345678',

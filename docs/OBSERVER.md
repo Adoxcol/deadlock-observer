@@ -1275,7 +1275,8 @@ browsers don't send to servers, so guests only enter their name and wait. Their 
 **Let them control** hands over the camera, **Watch only** lets them in as a viewer, **Decline** turns them away.
 **More options** has the address and eight-digit code to type by hand, a new invite, and adding Wi-Fi or internet access.
 Names are self-reported, not verified identities. Approve only people you expect. Up to 16 guests can join.
-Approved guests see the match, logs and participant list. **Give control** lets one guest use **Show now**, **Follow**,
+Approved guests see the match, logs and participant list. File paths reach them as names only, since a folder can name the
+Windows user; the host's screen and the terminal keep the full paths. **Give control** lets one guest use **Show now**, **Follow**,
 **Director**, **Lock**, **Pause/Resume**, **Overview** and **Kill on screen**. Other guests can request control.
 The host can remove guests or take control back; a host camera command also takes control back automatically.
 Existing roster, telemetry-delay and dead-player guards still apply. Overview is experimental and may clip through buildings.
