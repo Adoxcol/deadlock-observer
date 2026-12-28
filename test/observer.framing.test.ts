@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { SpectatorAgent, type AgentLink, type AgentNote } from '../src/observer/agent.js';
 import type { Decision } from '../src/observer/director.js';
 import {
-  acrossYaw, briefCommand, cameraEstimate, CleanFeed, CLEAN_FEED, convarReply, fightCore, framingCommand, GroundMap, heroesInFrame,
-  inFrame, openShare, overviewCommand, parseRestoreCfg, overviewEnds, overviewPose, planOverview, reframeTo, viewFor, wantsOverview, type FightShape, type ShotOnAir,
+  acrossYaw, briefCommand, cameraEstimate, CleanFeed, CLEAN_FEED, convarReply, fightCore, framingCommand, GameDisplay, GroundMap, HIDE_DISPLAY, heroesInFrame,
+  inFrame, openShare, overviewCommand, parseRestoreCfg, overviewEnds, overviewPose, planOverview, reframeTo, SHOW_DISPLAY, viewFor, wantsOverview, type FightShape, type ShotOnAir,
 } from '../src/observer/framing.js';
 import { DEFAULT_PROFILE, resolveProfile, type DirectorConfig } from '../src/observer/profiles.js';
 import { replayRecording } from '../src/observer/replay.js';
@@ -183,6 +183,26 @@ describe('observer framing: views and commands (P3)', () => {
     expect(() => resolveProfile({ camera: { overview: { coreRadius: 0 } } })).toThrow(/coreRadius/);
     expect(() => resolveProfile({ camera: { overview: { minHoldSec: -1 } } })).toThrow(/minHoldSec/);
     expect(() => resolveProfile({ camera: { closeHeroes: [1.5] } })).toThrow(/hero IDs/);
+  });
+});
+
+describe("hiding Deadlock's own display", () => {
+  it('sends each change once, waits while it may not, and sends again after a reconnect', () => {
+    const sent: string[] = []; let open = true;
+    const d = new GameDisplay((c) => { if (open) sent.push(c); return open; }, false);
+    expect(d.tick(true)).toBeNull(); // shown already: the game is left alone
+    d.hide = true;
+    expect(d.tick(false)).toBeNull(); // free cam, or no console
+    expect(d.tick(true)).toBe('hidden');
+    expect(d.tick(true)).toBeNull();
+    d.reconnected(); // perhaps a new start of the game, which shows its display
+    expect(d.tick(true)).toBe('hidden');
+    d.hide = false; open = false;
+    expect(d.tick(true)).toBeNull();
+    expect(d.state).toBe('hidden'); // not sent, so still hidden
+    open = true;
+    expect(d.tick(true)).toBe('shown');
+    expect(sent).toEqual([HIDE_DISPLAY, HIDE_DISPLAY, SHOW_DISPLAY]);
   });
 });
 

@@ -1,7 +1,8 @@
 /* The stream overlay: a transparent 1920×1080 stage, scaled to the browser source's size (overlay.js). Only the fills are
    see-through (--o), never the text. */
 :root {
-  --o: 85%; --ink: #0a0805; --dark: #0e0b07;
+  --o: 85%; --ink: #0a0805; --dark: #0e0b07; --souls: #6ff0bd;
+  --gun: #f0a030; --vitality: #7fd05a; --spirit: #c08cff;
   --display: "Archivo Black", "Arial Black", "Segoe UI Black", system-ui, sans-serif;
   --sans: "Segoe UI Variable Text", "Segoe UI", system-ui, Roboto, sans-serif;
 }
@@ -39,14 +40,13 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: transparent;
 .row { display: flex; gap: 4px; }
 .unit { position: relative; width: 42px; height: 54px; }
 .row .badge { width: 42px; height: 46px; }
-/* Health, white on dark as on the card. */
+/* Health, green on dark as on the card. */
 .life { display: block; height: 8px; border: 1px solid var(--dark); background: var(--dark); }
-.life b { display: block; width: 100%; height: 100%; background: #fff; transform-origin: left; }
+.life b { display: block; width: 100%; height: 100%; background: #6fdc5e; transform-origin: left; }
 /* Ultimate ready: the card's red. */
 .up { position: absolute; right: -2px; top: -4px; width: 15px; height: 15px; background: #d42a20; border: 2px solid #fff; transform: rotate(45deg); }
-/* Room for 100k and up, so the names don't move as souls grow. */
-.souls { flex: none; min-width: 126px; font: 900 33px/1 var(--display); text-align: right; }
-.sapphire .souls { text-align: left; }
+/* Souls are the game's soul green, on dark. Room for 100k and up, so the names don't move as souls grow. */
+.souls { flex: none; align-self: stretch; min-width: 146px; padding: 0 12px; background: var(--dark); color: var(--souls); font: 900 33px/66px var(--display); text-align: center; }
 .kills { flex: none; align-self: stretch; width: 66px; display: grid; place-content: center; justify-items: center; gap: 3px; background: var(--dark); color: #fff; font: 700 14px/1 var(--sans); }
 .kills b { font: 900 31px/1 var(--display); }
 .mid { width: 158px; display: grid; grid-template-rows: 1fr auto; align-items: center; text-align: center; background: color-mix(in srgb, #fff var(--o), transparent); font: 900 34px/1 var(--display); }
@@ -78,6 +78,20 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: transparent;
 .kill .helpers .badge { width: 22px; height: 22px; font-size: 12px; }
 .kill .how { padding: 0 9px; background: var(--dark); color: #fff; font-size: 17px; }
 
+/* The minimap, as the game draws its own: dark see-through streets with nothing behind them, lanes and towers in the teams' colours. */
+.map { position: absolute; right: 30px; bottom: 24px; width: 470px; height: 470px; }
+.map > img { position: absolute; inset: 0; width: 100%; height: 100%; opacity: .8; }
+.map > svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.map .lane { fill: none; stroke: var(--team, #8a8a8a); stroke-width: 6; stroke-linejoin: round; stroke-linecap: round; }
+.map .lane.open { stroke-width: 4; opacity: .7; }
+.map .tower, .map .home { fill: var(--team); stroke: var(--dark); stroke-width: 4; stroke-linejoin: round; }
+.map .hollow { fill: var(--dark); }
+.mark { position: absolute; width: 34px; height: 34px; margin: -17px 0 0 -17px; border: 3px solid var(--team); border-radius: 50%; background: var(--dark); transition: left .25s linear, top .25s linear; }
+.mark .badge { width: 100%; height: 100%; border-radius: 50%; font-size: 15px; }
+/* The hero on camera. */
+.mark.on-air { z-index: 1; width: 44px; height: 44px; margin: -22px 0 0 -22px; box-shadow: 0 0 0 3px #fff; }
+.map:not([hidden]) ~ .names { max-width: 760px; }
+
 /* The casters' names for a few seconds, beside the player card. */
 .names { position: absolute; left: 640px; bottom: 40px; max-width: 1240px; display: flex; gap: 8px; }
 .caster { min-width: 0; max-width: 480px; padding: 12px 24px 14px; background: #fff; border-top: 8px solid var(--dark); animation: pop .35s ease-out; }
@@ -87,21 +101,19 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: transparent;
 .caster span { font-weight: 700; line-height: 1.3; }
 .caster span:empty { display: none; }
 
-.card { position: absolute; left: 40px; bottom: 40px; width: 560px; height: 196px; display: grid; grid-template-columns: 126px minmax(0, 1fr); background: var(--fill); }
-.card > .badge { width: 126px; height: 196px; font-size: 64px; }
+.card { position: absolute; left: 40px; bottom: 40px; width: 560px; height: 226px; display: grid; grid-template-columns: 126px minmax(0, 1fr); background: var(--fill); }
+.card > .badge { width: 126px; height: 226px; font-size: 64px; }
 .level { position: absolute; left: 0; bottom: 0; min-width: 40px; padding: 4px 8px; background: var(--dark); color: #fff; font: 900 24px/1 var(--display); text-align: center; }
 .level:empty { display: none; }
 .who { min-width: 0; padding: 7px 14px 9px; display: grid; grid-template-columns: minmax(0, 1fr); align-content: space-between; }
-.top { display: flex; align-items: baseline; gap: 10px; height: 42px; }
-.name, .hero { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.top { display: flex; align-items: center; gap: 10px; height: 42px; }
+.name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The line is taller than the letters, or the tails of g and y are cut off. */
 .name { font: 900 38px/1.1 var(--display); }
-.hero { flex: none; max-width: 34%; font-size: 22px; font-weight: 700; line-height: 1.2; }
-.worth { flex: none; margin-left: auto; font: 900 30px/1 var(--display); }
+.worth { flex: none; margin: 0 -14px 0 auto; padding: 0 14px; background: var(--dark); color: var(--souls); font: 900 29px/42px var(--display); }
 .hp { position: relative; isolation: isolate; height: 24px; background: #0e0b07; }
-.hp b { display: block; width: 100%; height: 100%; background: #fff; transform-origin: left; transition: transform .2s linear; }
-/* Black on the white part, white on the dark part. */
-.hp span { position: absolute; inset: 0 8px; color: #fff; mix-blend-mode: difference; font: 900 19px/24px var(--display); }
+.hp b { display: block; width: 100%; height: 100%; background: #3f9f35; transform-origin: left; transition: transform .2s linear; }
+.hp span { position: absolute; inset: 0 8px; color: #fff; font: 900 19px/24px var(--display); }
 .mid-row { display: flex; justify-content: space-between; align-items: center; height: 58px; }
 .abilities { display: flex; gap: 7px; }
 .abilities:empty { display: none; }
@@ -123,7 +135,12 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: transparent;
 .items { display: flex; gap: 3px; height: 31px; }
 .item { width: 31px; height: 31px; background: var(--dark); border-bottom: 3px solid var(--kind); }
 .item img { display: block; width: 100%; height: 100%; object-fit: contain; }
-.item.weapon { --kind: #f0a030; }
-.item.vitality { --kind: #7fd05a; }
-.item.spirit { --kind: #c08cff; }
+.weapon { --kind: var(--gun); }
+.vitality { --kind: var(--vitality); }
+.spirit { --kind: var(--spirit); }
+/* Souls in each kind of item: label, sum, and a bar in the kind's colour. */
+.spent { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; }
+.spend { position: relative; display: flex; justify-content: space-between; height: 24px; padding: 0 6px; background: var(--dark); color: var(--kind); font: 800 14px/19px var(--sans); }
+.spend b { font: 900 15px/19px var(--display); }
+.spend i { position: absolute; left: 0; right: 0; bottom: 0; height: 5px; background: var(--kind); transform-origin: left; transition: transform .2s linear; }
 .chip { padding: 5px 11px; background: var(--dark); color: #fff; font: 800 22px/1.2 var(--sans); }

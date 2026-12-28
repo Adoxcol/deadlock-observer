@@ -4,12 +4,13 @@ export const CHANGELOG = [
   {
     version: '0.1.6', date: '28 December 2026', title: 'Stream overlay, scenes and fight clips',
     changes: [
-      'New stream overlay for OBS: team bar, player card, kill feed and objective pop-ups, timed to the picture. Press "Copy OBS link" in the control room and add it as a Browser source, 1920 x 1080.',
+      'New stream overlay for OBS: team bar, player card, kill feed, minimap and objective pop-ups, timed to the picture. Press "Copy OBS link" in the control room and add it as a Browser source, 1920 x 1080.',
       'Full-screen scenes from the same OBS source: Starting soon, Casters with spaces for webcams, Match-up, Key players, Break, Game result, MVP and Series winner. A scene changes only when you change it.',
       '"Match setup" sets team names, logos, series length and score. You confirm who won each game, and the score follows.',
       '"Caster names" shows your casters over the live match for 12 seconds.',
       'Connect OBS to save a clip of each fight the camera showed, and to switch OBS scenes from the control room.',
-      'The overlay and the clips were tested in OBS on a made-up match, not yet on a live one. Try them off stream first.',
+      '"Hide game display" hides Deadlock\'s own team bar, items, abilities and minimap during the match, so they don\'t show around the overlay. They come back when the observer stops.',
+      'The overlay\'s timing was checked against a live match in a browser. In OBS, the overlay and the clips were only tested on a made-up match. Try them off stream first.',
     ],
   },
   {

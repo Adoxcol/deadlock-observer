@@ -5,7 +5,7 @@ import { gameClock } from './analyze.js';
 import { SpectatorAgent, type AgentLink, type AgentNote, type Picture } from './agent.js';
 import { TOPBAR_COMMAND, type Targeting } from './camera.js';
 import { ClipDesk } from './clips.js';
-import { briefCommand, CleanFeed, parseRestoreCfg, RESTORE_CFG } from './framing.js';
+import { briefCommand, CleanFeed, GameDisplay, parseRestoreCfg, RESTORE_CFG, SHOW_DISPLAY } from './framing.js';
 import { CUT_KEY, KEYBINDS_CFG, keyFor, writeCut } from './keybinds.js';
 import { cueHeldAt, cueStep, deadInPicture, upcomingFights, type Cue } from './upcoming.js';
 import { formatReplay, heroName } from './replay.js';
@@ -113,6 +113,10 @@ export interface SpectateOptions {
   overlay?: OverlaySwitches;
   /** Called when `:overlay` changes them, to keep them for the next match. */
   onOverlay?: (on: OverlaySwitches) => void;
+  /** Hide Deadlock's own display during the match, so the overlay takes its place (framing.ts); shown again on exit. */
+  hideDisplay?: boolean;
+  /** Called when `:gamehud` changes it, to keep it for the next match. */
+  onHideDisplay?: (hide: boolean) => void;
   /** Called before a new match setup (show.ts) is used, without a `room`; throws when it can't be kept. */
   onShow?: (show: Show) => void;
 }
@@ -212,7 +216,8 @@ export const SPECTATE_KEYS = `Keys (type, then Enter):
   :cue <fight>|off     show a coming fight when it reaches the picture, then back to the director (fight numbers: the control room)
   :clip [title]        save what OBS's replay buffer holds now   :clips auto on|off   save each fight on camera by itself
   :clips               the clips saved so far                    :scene <name>        switch OBS to that scene
-  :overlay bar|card|popups|feed on|off   the stream overlay's pieces: team bar, player card, objective pop-ups, kill feed
+  :gamehud on|off      show or hide Deadlock's own display, minimap and abilities included (shown again on exit)
+  :overlay bar|card|popups|feed|map on|off   the stream overlay's pieces: team bar, player card, objective pop-ups, kill feed, minimap
   :status   :roster    :playcast    !<console command>     :quit (or Ctrl+C)`;
 
 /** Commands the agent sends, logged from its notes (with what they mean) rather than as they go out. */
@@ -326,7 +331,7 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
       return;
     }
     if (sendRaw(`playcast "${broadcastUrl}"`)) {
-      playcastSent = true; log(`${wall()}  sent playcast for ${broadcastUrl}`);
+      playcastSent = true; agent.broadcastLoading(); log(`${wall()}  sent playcast for ${broadcastUrl}`);
       // The client now plays the broadcast, whatever it showed before.
       if (agent.picture !== 'broadcast') { agent.setPicture('broadcast'); log(`${wall()}  picture: ${pictureText('broadcast')}`); }
     } else if (!dry) log(`${wall()}  playcast not sent: ${notOpen()}`);
@@ -445,6 +450,17 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
     return true;
   };
 
+  // Deadlock's own display, hidden while the overlay takes its place. Shown again on exit, with the same free cam rule.
+  const display = new GameDisplay(sendRaw, !dry && o.hideDisplay === true);
+  const displayTick = () => {
+    const now = display.tick(!!link?.verified && !agent.freeCam);
+    if (now) log(`${wall()}  Deadlock's own display ${now}${now === 'hidden' ? ` (minimap and abilities too). :gamehud on shows it again, and so does the end of this run. If the spectator is cut off first, type in the game's console: ${SHOW_DISPLAY}` : ''}`);
+  };
+  const displayBack = () => {
+    display.hide = false; displayTick();
+    if (display.state !== 'shown') log(`${wall()}  Deadlock's own display is STILL HIDDEN: ${agent.freeCam ? 'the camera may be in free cam, where changing HUD settings was reported to crash the game. Once it follows a hero' : `${notOpen()}. If the game is still open`}, type this in its console: ${SHOW_DISPLAY}`);
+  };
+
   // OBS: fight clips from its replay buffer, timed to the picture (clips.ts), and its scenes. Like the console, it's left
   // alone until the roster check passes.
   let obsLogin: ObsLogin | null = o.obs ?? null;
@@ -503,7 +519,7 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
   });
 
   // The stream overlay (overlay.ts): what the picture has reached, for a browser source in OBS.
-  const pieces: OverlaySwitches = { teamBar: o.overlay?.teamBar ?? true, card: o.overlay?.card ?? true, popups: o.overlay?.popups ?? true, feed: o.overlay?.feed ?? true };
+  const pieces: OverlaySwitches = { teamBar: o.overlay?.teamBar ?? true, card: o.overlay?.card ?? true, popups: o.overlay?.popups ?? true, feed: o.overlay?.feed ?? true, map: o.overlay?.map ?? true };
   const overlayInput = (now: number): OverlayInput => {
     const s = agent.status(now);
     // The card needs to know whose view it is: not while a person has the camera, in free cam, or with the console gone.
@@ -554,6 +570,7 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
         if (o.tvDebug) sendRaw('tv_debug 1');
         if (o.playcast && !playcastSent) playcast();
         if (o.cleanFeed) { feedWanted = true; feedTick(Date.now()); }
+        display.reconnected(); displayTick();
       },
     });
     link.start();
@@ -598,7 +615,7 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
     agent.command({ kind: 'release' }, now);
     log(`${wall(now)}  CUE  fight ${c.fight} ${step.why === 'ended' ? 'is over' : 'has left the picture'}: back to the director`);
   };
-  const timer = setInterval(() => { agent.tick(); feedTick(Date.now()); cueTick(Date.now()); clipTick(Date.now()); }, 100);
+  const timer = setInterval(() => { agent.tick(); feedTick(Date.now()); displayTick(); cueTick(Date.now()); clipTick(Date.now()); }, 100);
   const playbackLog = !dry && o.gameLog && LOCAL_HOSTS.has(o.host)
     ? new PlaybackLog(o.gameLog, () => o.stream.matchId ?? (broadcastUrl ? broadcastMatchId(broadcastUrl) : null)) : null;
   const pollLog = () => {
@@ -799,10 +816,20 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
           out(desk.clips.length ? desk.clips.map((c) => `  #${c.id}  ${c.time === null ? '?' : gameClock(c.time)}  ${c.title}  ${c.state === 'saved' ? c.file ?? 'saved' : c.state === 'failed' ? `not saved: ${c.note}` : 'saving'}`).join('\n') : 'No clips yet.');
           break;
         }
+        case 'gamehud': {
+          if (arg !== 'on' && arg !== 'off') { out(`usage: :gamehud on  or  :gamehud off (now ${display.hide ? 'off' : 'on'})`); break; }
+          if (dry) { out("dry run: no console, so Deadlock's own display stays as it is"); break; }
+          // On always sends, whatever this run believes: an earlier run may have been cut off with the display hidden.
+          if (arg === 'on') display.state = 'unknown';
+          display.hide = arg === 'off'; o.onHideDisplay?.(display.hide);
+          if (agent.freeCam) out("Deadlock's own display changes once the camera follows a hero again (HUD changes in free cam were reported to crash the game)");
+          displayTick();
+          break;
+        }
         case 'overlay': {
-          const m = /^(bar|card|popups|feed) (on|off)$/.exec(arg); const is = (on: boolean) => (on ? 'on' : 'off');
-          if (!m) { out(`usage: :overlay bar on|off, :overlay card on|off, :overlay popups on|off  or  :overlay feed on|off (now: team bar ${is(pieces.teamBar)}, player card ${is(pieces.card)}, pop-ups ${is(pieces.popups)}, kill feed ${is(pieces.feed)})`); break; }
-          const [piece, title] = ({ bar: ['teamBar', 'team bar'], card: ['card', 'player card'], popups: ['popups', 'pop-ups'], feed: ['feed', 'kill feed'] } as const)[m[1] as 'bar' | 'card' | 'popups' | 'feed'];
+          const m = /^(bar|card|popups|feed|map) (on|off)$/.exec(arg); const is = (on: boolean) => (on ? 'on' : 'off');
+          if (!m) { out(`usage: :overlay bar on|off, :overlay card on|off, :overlay popups on|off, :overlay feed on|off  or  :overlay map on|off (now: team bar ${is(pieces.teamBar)}, player card ${is(pieces.card)}, pop-ups ${is(pieces.popups)}, kill feed ${is(pieces.feed)}, minimap ${is(pieces.map)})`); break; }
+          const [piece, title] = ({ bar: ['teamBar', 'team bar'], card: ['card', 'player card'], popups: ['popups', 'pop-ups'], feed: ['feed', 'kill feed'], map: ['map', 'minimap'] } as const)[m[1] as 'bar' | 'card' | 'popups' | 'feed' | 'map'];
           pieces[piece] = m[2] === 'on';
           o.onOverlay?.({ ...pieces });
           out(`${wall()}  overlay: ${title} ${m[2]}`);
@@ -850,7 +877,7 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
         dead: deadInPicture(agent.run.slots, s.clientTime),
       },
       console: dry ? { state: 'dry run', note: 'no console: commands are printed' } : link ? { state: link.state, note: link.note } : { state: 'closed', note: notOpen() },
-      cuts: s.sent, queued: s.queued, framed: s.framed, overviews: s.overviews, cleanFeed: feed.state, targeting: agent.targeting,
+      cuts: s.sent, queued: s.queued, framed: s.framed, overviews: s.overviews, cleanFeed: feed.state, gameDisplay: dry ? null : { hide: display.hide, state: display.state }, targeting: agent.targeting,
       roster: agent.run.rosterEntries().map((r) => ({ controller: r.controller, slot: r.slot, name: r.name, heroId: r.heroId, hero: heroName(r.heroId), team: r.team })),
       // The newest telemetry, ahead of the picture by `picture.telemetry - picture.showing` seconds.
       heroes: agent.run.lastHeroes.map((h) => ({
@@ -927,6 +954,7 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
     rl.close();
     // Put the clean feed back before the console closes (stop() flushes what was sent).
     feedOff('on exit');
+    displayBack();
     (link as NetconLink | null)?.stop();
     // Nothing of this match stays behind the cut key (a roster refusal included).
     cut?.(null);

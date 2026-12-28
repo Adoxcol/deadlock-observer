@@ -143,6 +143,53 @@ function drawFeed(list) {
   });
 }
 
+/** The lanes, bases and standing towers, in the shapes of the game's own map. Drawn anew only when one of them changes. */
+const TOWER_SIZE = { guardian: 24, walker: 34, shrine: 20, patron: 26 };
+let baseIs = '';
+function drawMapBase(base) {
+  const is = JSON.stringify(base ?? null);
+  if (is === baseIs) return;
+  baseIs = is;
+  const put = (tag, cls, at) => { const n = document.createElementNS('http://www.w3.org/2000/svg', tag); n.setAttribute('class', cls); for (const k in at) n.setAttribute(k, at[k]); return n; };
+  const side = (team) => (team === 2 ? 'amber' : team === 3 ? 'sapphire' : 'open'); const k = (v) => Math.round(v * 1000);
+  const diamond = (x, y, r) => `${x},${y - r} ${x + r},${y} ${x},${y + r} ${x - r},${y}`;
+  const nodes = [];
+  for (const l of base?.lanes ?? []) nodes.push(put('polyline', `lane ${side(l.team)}`, { points: l.points.map(([x, y]) => `${k(x)},${k(y)}`).join(' ') }));
+  for (const o of base?.towers ?? []) {
+    const x = k(o.x); const y = k(o.y); const r = TOWER_SIZE[o.kind] ?? 20;
+    // The base: half a ring behind its Patron, open towards the map.
+    if (o.kind === 'patron') { const s = o.team === 2 ? 1 : 0; nodes.push(put('path', `home ${side(o.team)}`, { d: `M${x - 83},${y} A83,83 0 0 ${1 - s} ${x + 83},${y} L${x + 38},${y} A38,38 0 0 ${s} ${x - 38},${y} Z` })); }
+    nodes.push(put('polygon', `tower ${side(o.team)}`, { points: diamond(x, y, r) }));
+    if (o.kind === 'walker' || o.kind === 'shrine') nodes.push(put('polygon', 'hollow', { points: diamond(x, y, r * 0.45) }));
+    if (o.kind === 'guardian') nodes.push(put('polygon', 'hollow', { points: `${x},${y + 2} ${x - 7},${y - 15} ${x},${y - 22} ${x + 7},${y - 15}` }));
+  }
+  $('map-base').replaceChildren(...nodes);
+}
+
+/** The living heroes on the map. Without its picture there is no map: marks on nothing would say nothing. */
+let mapAt = 0; let mapReady = false;
+$('map-art').addEventListener('load', () => { mapReady = true; });
+function drawMap(list) {
+  // An observer from before the minimap sends none.
+  const on = !!list && mapReady;
+  if (list && !mapReady && Date.now() - mapAt > PORTRAIT_RETRY_MS) { mapAt = Date.now(); $('map-art').src = `/map?${mapAt}`; }
+  $('map').hidden = !on;
+  const box = $('map-heroes');
+  if (!on) { box.replaceChildren(); return; }
+  for (const node of [...box.children]) if (!list.some((h) => String(h.controller) === node.dataset.id)) node.remove();
+  for (const h of list) {
+    let node = [...box.children].find((x) => x.dataset.id === String(h.controller));
+    // A respawn or a teleport jumps; anything else glides to where the next answer puts it.
+    const jump = !node || Math.hypot(h.x - node.dataset.x, h.y - node.dataset.y) > 0.06;
+    if (!node) { node = make('span', '', make('span', 'badge')); node.dataset.id = String(h.controller); box.append(node); }
+    node.dataset.x = h.x; node.dataset.y = h.y;
+    node.className = `mark ${h.team === 2 ? 'amber' : 'sapphire'}${h.onAir ? ' on-air' : ''}`;
+    node.style.transition = jump ? 'none' : '';
+    node.style.left = `${h.x * 100}%`; node.style.top = `${h.y * 100}%`;
+    badge(node.firstChild, { ...h, alive: true }, 'icon');
+  }
+}
+
 /** The casters' names, for as long as the server says. Drawn anew each time, so the strip slides in. */
 function drawNames(on) {
   const box = $('names');
@@ -197,23 +244,33 @@ function drawCard(c) {
   card.classList.toggle('amber', c.team === 2); card.classList.toggle('sapphire', c.team === 3);
   badge($('card-badge'), c, 'card');
   const name = c.name ?? c.hero ?? '';
-  const who = `${c.controller}/${name}/${c.hero}`;
+  const who = `${c.controller}/${name}`;
   // Another hero's bar shows at once: sliding from the last hero's health would look like damage or healing.
   $('card-hp').style.transition = shown === who ? '' : 'none';
   $('card-hp').style.transform = `scaleX(${c.hpRatio ?? 0})`;
   if (shown !== who) {
     shown = who;
-    text($('card-hero'), c.name && c.hero ? c.hero : '');
     text($('card-souls'), souls(c.souls));
-    // A long name gets smaller, then takes the hero's place (the portrait shows the hero), and only then is cut short.
-    if (!fitText($('card-name'), name, 38, 26)) { text($('card-hero'), ''); fitText($('card-name'), name, 38, 22); }
+    // A long name gets smaller, and only then is cut short. The portrait shows the hero.
+    fitText($('card-name'), name, 38, 22);
   }
   text($('card-souls'), souls(c.souls));
   text($('card-level'), c.level === null ? '' : String(c.level));
   text($('card-health'), c.alive ? whole(c.health) : 'DEAD');
   text($('card-kda'), `${whole(c.kills)} / ${whole(c.deaths)} / ${whole(c.assists)}`);
   text($('card-damage'), souls(c.heroDamage)); text($('card-lh'), whole(c.lastHits));
-  drawAbilities(c); drawItems(c.items);
+  drawAbilities(c); drawSpent(c.spent); drawItems(c.items);
+}
+
+/** Souls in gun, vitality and spirit items. The bars are measured against the highest of the three. */
+const KINDS = [['weapon', 'Gun'], ['vitality', 'Vitality'], ['spirit', 'Spirit']];
+function drawSpent(spent) {
+  const row = $('card-spent');
+  row.hidden = !spent;
+  if (!spent) return;
+  if (!row.children.length) row.append(...KINDS.map(([kind, label]) => make('div', `spend ${kind}`, make('span', '', label), make('b', ''), make('i', ''))));
+  const most = Math.max(1, ...KINDS.map(([kind]) => spent[kind]));
+  KINDS.forEach(([kind], i) => { const [, value, fill] = row.children[i].children; text(value, souls(spent[kind])); fill.style.transform = `scaleX(${spent[kind] / most})`; });
 }
 
 /**
@@ -244,11 +301,11 @@ async function poll() {
     // Before anything is drawn: the bar must not start with the wrong names.
     if (view.show !== setupIs) { setup = await get('/api/overlay/show'); setupIs = view.show; }
     stage = { scene: view.stage.scene, endsAt: view.stage.left === null ? null : Date.now() + view.stage.left * 1000 };
-    drawBar(view.bar); drawCard(view.card); drawPopups(view.popups ?? []); drawFeed(view.feed ?? []); drawNames(!!view.stage.names);
+    drawBar(view.bar); drawCard(view.card); drawPopups(view.popups ?? []); drawFeed(view.feed ?? []); drawMap(view.map); drawMapBase(view.mapBase); drawNames(!!view.stage.names);
     freshAt = Date.now();
   } catch {
     // The observer is off, and comes back on the same address.
-    if (Date.now() - freshAt > STALE_MS) { drawBar(null); drawCard(null); drawPopups([]); drawFeed([]); drawNames(false); }
+    if (Date.now() - freshAt > STALE_MS) { drawBar(null); drawCard(null); drawPopups([]); drawFeed([]); drawMap(null); drawNames(false); }
   }
   showScene();
   setTimeout(poll, POLL_MS);

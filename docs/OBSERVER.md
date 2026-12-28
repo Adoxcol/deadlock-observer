@@ -507,7 +507,7 @@ the match (`matchFrom`: `client` or `typed`), Deadlock's folder (`deadlockDir`; 
 `downloadAhead` (how many fragments ahead, 0 to 8; 3 by default, 0 turns it off), `aheadLiveEventsUrl` (its live-events,
 `http://localhost:3002`) and `proxyPort` (3129), `plan` (`true` by default; `false` is `--no-plan`), and `framing`, `overview` and
 `cleanFeed` (the P3 options below; `false` by default), and `controlPort` (the control API below; `null`, off, by default), and `obsAddress`, `obsPassword`,
-`autoClips` and `clipKills` (OBS, below), and `overlayTeamBar`, `overlayCard`, `overlayKey` and `overlayPort` (the stream overlay, below). A
+`autoClips` and `clipKills` (OBS, below), and `overlayTeamBar`, `overlayCard`, `overlayPopups`, `overlayFeed`, `hideGameDisplay`, `overlayKey` and `overlayPort` (the stream overlay, below). A
 correction typed during a run (`:offset`, `:target`) is saved there for next time. `DEADLOCK_API_KEY` stays in `.env`.
 
 ### Following the client
@@ -890,7 +890,7 @@ live client yet**, so all three are off by default and the numbers in `camera` (
   more of the fight's heroes in the picture for all of it, and 4 kills happen on air. A 3 s `minHoldSec` would open 7 (1 kill).
   The field of view, the margin and how this looks on screen are still to be checked live.
 - **Clean feed (`--clean-feed`):** once the console answers, the agent asks for the current values of `citadel_hide_replay_hud`
-  (the keybind hints, the selected player's name and the team bar), `citadel_unit_status_hero_name_mode` (hero names over health
+  (the keybind hints and the selected player's name; the team bar stayed up on a live match, December 2026), `citadel_unit_status_hero_name_mode` (hero names over health
   bars, not player names), the three glow settings (`citadel_player_glow_disabled`, which is a cheat convar the guide reports works
   for a spectator; `citadel_trooper_glow_disabled`; `citadel_boss_glow_disabled`) and `engine_no_focus_sleep` (full frame rate
   while the game is in the background). After 2 s (or once all answered) it sets the clean values, and writes
@@ -904,7 +904,7 @@ live client yet**, so all three are off by default and the numbers in `camera` (
   `citadel_boss_glow_disabled true` before it had changed anything. A file without the state line is from an older version and
   isn't used. It never changes these while the camera may be in free cam (an overview and until the next cut to a hero),
   since a forum report says HUD changes in free cam often crash the game; if the run ends then, it says to `exec observer_restore`
-  once the camera follows a hero. `citadel_hud_visible 0` from the same guide isn't used: it hides the whole HUD.
+  once the camera follows a hero. `citadel_hud_visible 0` from the same guide isn't part of it: it hides the whole HUD (**Hide game display**, under Stream overlay).
 
 **Live test, in this order** (the report's open questions 4 and 5). Each step only goes on if the one before worked.
 
@@ -928,7 +928,7 @@ The agent sends nothing, and whoever is at the keyboard keeps the camera, while 
 | `operator` | You typed `:pause` (`:resume` hands it back) |
 | `link` | The console hasn't answered the agent's `echo` check, or refused the camera command. The check repeats every 10 s, so a hung game stops it |
 | `telemetry` / `director` | No telemetry yet, or it stopped (the director suspends) |
-| `stalled` | The client printed a playback error or stopped its stream (`Stream State … -> Stop`), or its playback ticks stopped (`:resume`, or the client's next playback line, once the picture moves again) |
+| `stalled` | The client printed a playback error or stopped its stream (`Stream State … -> Stop`), or its playback ticks stopped (`:resume`, or the client's next playback line, once the picture moves again). For 30 s after the observer's own `playcast` it says the broadcast is loading instead, and clears by itself |
 | `sync` | The picture delay is unknown. With the estimate above there always is one, so a normal run no longer holds for this |
 | `late` | Telemetry is behind the picture: the measured delay says it arrives more than 3 s after the picture, the broadcast's `/sync` shows it behind where viewers start, or the client watches from a lobby spectator slot (above) |
 | `target` | Telemetry hasn't sent the hero's slot (or name) yet, or the slot plus the offset has no place on the top bar (1–12). Or the hero is dead in the picture: within 1 s of the picture's moment (3 s for an estimate you corrected, or while the client may be standing still after a slow buffer line). With only an estimated delay, dead at any moment from 30 s before the estimated picture to 20 s after it, and the planner picks among the other heroes: replaying the four recorded runs with a measured picture on the estimate alone, the old 3 s let 16 cuts through to a hero dead on screen, this lets 1 (where the picture had drifted over a minute), for about a fifth fewer cuts. On the measured delay both let none. With no picture time yet, they must have been alive for the last minute or so of telemetry. Deadlock crashed all three times a camera command named a hero dead in the picture (Tested so far), so this holds an operator `:take` with `:stay on` too, until the respawn (without it the director carries on meanwhile, below), and the hero sent again when another hold ends |
@@ -1016,7 +1016,7 @@ setup and the scenes go on working. Remote access and the log lines still end wi
 - `GET /api/events`: server-sent events, `state` (the snapshot above) every second and `log` (`{at, line}`) for each line
   the run prints. Send the token as a header: read it with `fetch`, not `EventSource`, which can't send one. At most 8 at once.
 - `GET /overlay` (with its files), `GET /api/overlay` and `GET /api/overlay/show`: the stream overlay (below), with its own key.
-- `GET /icon/<id>`: an ability's or item's icon for the overlay, without a key, this PC only.
+- `GET /icon/<id>`: an ability's or item's icon for the overlay, without a key, this PC only. `GET /map`: the minimap's picture, the same way.
 - `GET` and `POST /api/show`: the match setup for the overlay (below), this PC only.
 - `GET /api/game`: the setup, the match-up's players (`lineup`) and the match last shown (`seen`: its score at the picture, whether it has
   ended there, and who won when that's known). `POST` with `{"winner": "amber"|"sapphire", "time", "stats"}` adds a finished game (`time` in
@@ -1094,7 +1094,7 @@ back. Not yet with a real OBS: a refused password, reconnecting, a buffer of 45 
 
 ### Stream overlay
 
-A transparent page for OBS with four pieces: the **team bar** (teams, heroes, kills, souls, the match clock and the souls lead) at the top, **pop-ups** under it when a team wins an objective, the **kill feed** at the top right, and the **player card** (the hero on camera) at the bottom left.
+A transparent page for OBS with five pieces: the **team bar** (teams, heroes, kills, souls, the match clock and the souls lead) at the top, **pop-ups** under it when a team wins an objective, the **kill feed** at the top right, the **player card** (the hero on camera) at the bottom left, and the **minimap** at the bottom right.
 
 In the team bar the dead are struck out, a small bar under each hero is their health, and a red diamond on one means their ultimate is ready.
 A team's kills are its heroes' kills added up. The souls lead is in the colour of the team that's ahead.
@@ -1109,8 +1109,9 @@ within 10 s are counted in one. live-events doesn't say who won the first three,
 ([evidence](API_FEASIBILITY.md); the urn's winner is inferred from its payout). It opens four streams on the same public broadcast after the
 roster check, and needs the broadcast's address. If it fails, the log says so and only the marker and pop-ups are missing. The camera never uses it.
 
-The card shows the player, hero, level, souls, health, kills / deaths / assists, hero damage (DMG), last hits (LH), the four abilities with a
-mark for each of their three upgrades, and the items, underlined by kind (orange weapon, green vitality, purple spirit). The ultimate counts
+The card shows the hero's portrait, the player's name (the hero's when it isn't known), level, souls, health, kills / deaths / assists, hero damage (DMG), last hits (LH), the four abilities with a
+mark for each of their three upgrades, and the items, underlined by kind (orange weapon, green vitality, purple spirit). Above the items, Gun, Vitality and Spirit give what
+those items cost in souls, from deadlock-api's prices, with bars measured against the highest of the three. The ultimate counts
 down its cooldown and turns red when it's ready; an ability not trained yet is faded. What the telemetry doesn't have isn't there: cooldowns
 of the other three abilities and of items, unspent souls, and the respawn time. Healing is left out, since what the stream's two healing
 totals count is unclear.
@@ -1119,13 +1120,22 @@ The health bars are measured against the highest health seen since the stream la
 recordings a hero's health was above it in 23–95 % of updates, up to three times as high, and the bar would have stayed full while they were
 hurt. So the bar can still be a little off, and the number is the health itself. The director still uses the reported maximum.
 
+The minimap shows every living hero where they are at the picture's moment, ringed in their team's colour; the hero on camera is larger with
+a white ring. The dead aren't on it. Under them it draws the game's own map: the streets, the three lanes, and the standing guardians, walkers,
+shrines and Patrons in the teams' colours. A lane has a team's colour up to its furthest standing tower and is grey between the two, where the
+game's follows the troopers. The guardians in front of each base aren't in telemetry, so they aren't drawn; nor are the urn, the rift or
+camps. Both teams always show: it has no fog of war. The picture, size and lanes come from
+deadlock-api ([evidence](API_FEASIBILITY.md)); without them there is no minimap. Seen in a real OBS on a live match (162273696).
+
 Icons come from deadlock-api while the spectator runs (`portraits.ts`); none are in the repository. Without them the tiles stay dark, and
 without its ability and item lists the card shows the ultimate as text and no items.
 
 1. Control room, the stream strip at the top: **Copy OBS link** (this PC only).
 2. OBS on the same PC: add a **Browser** source, paste the link, width 1920, height 1080, above the game capture. Turn on "Refresh browser
    when scene becomes active": a source loaded before the spectator ran stays empty until it's refreshed.
-3. On the Clips card, **Team bar**, **Player card**, **Pop-ups** and **Kill feed** turn each piece on and off (`:overlay bar|card|popups|feed on|off`, host only). The choice is kept.
+3. On the Clips card, **Team bar**, **Player card**, **Pop-ups**, **Kill feed** and **Minimap** turn each piece on and off (`:overlay bar|card|popups|feed|map on|off`, host only). The choice is kept.
+4. **Hide game display**, beside them (`:gamehud off`; off by default, and kept as `hideGameDisplay`), hides Deadlock's own display during a match so
+   it doesn't show around the overlay. The minimap, the abilities and the items go too. It comes back when you turn it off and at the end of each run.
 
 **Match setup** (the stream strip; host only) sets each side's team name, logo and games won, and the series length (best of 1, 3, 5 or 7).
 Nothing changes on stream until **Update stream**. **Swap sides** is for teams that change sides between games. Without a name the side's own
@@ -1210,9 +1220,15 @@ can't reach it. It stays the same across starts: the launcher keeps the key (`ov
 uses port 41730 (`overlayPort`) unless `controlPort` is set. If another program has that port, the app takes a free one for that start and says so.
 With `spectate --control` the key is new each run. Crash reports have the key removed.
 
-Tested in `observer.overlay.test.ts` and `observer.objectives.test.ts`, with whole runs on the synthetic match. The team bar, the card, the kill feed and every scene but Casters were seen in a real OBS (browser source) on a made-up match; the pop-ups, the marker, Casters and the caster names only in a browser. None of it was seen during a live match yet.
-**Not yet on a live match**: where the pieces sit against Deadlock's own spectator display is unchecked, and so is the timing against a real
-picture.
+Tested in `observer.overlay.test.ts` and `observer.objectives.test.ts`, with whole runs on the synthetic match. The team bar, the card, the kill feed and every scene but Casters were seen in a real OBS (browser source) on a made-up match; the pop-ups, the marker, Casters and the caster names only in a browser.
+**First live match** (162273696, December 2026, `playcast`, the overlay in a browser next to the game's window): on a delay measured from the client's playback
+lines (28 to 30 s), pictures of both taken together showed the same clock, to the second, and the same souls, kills and dead heroes; health was within a few
+points except in a fight. A Guardian pop-up came up as well. The telemetry's level is one above the game's own badge, so the card takes one off.
+**The pieces sit on top of Deadlock's own display**: its team bar shows above and below ours, and its souls and items around the card.
+**Hide game display** clears that with `citadel_hud_visible 0` and, for the health gauge beside the hero, `citadel_hud_hide_own_health 1`; it takes the
+minimap and the ability row too. Like the clean feed it waits while the camera may be in free cam, on exit too: then the log gives the line to type. A
+new start of the game also shows the display again, since neither setting is archived. The switch sets both to the game's defaults when it shows the
+display, not to a value you chose yourself. The button was pressed both ways on that match and the game followed. **Not yet seen live**: the overlay inside OBS, the scenes other than Match-up, and the Rejuvenator, Rift and Soul Urn pop-ups.
 
 ### Control room
 
@@ -1462,9 +1478,8 @@ Settled: an `-insecure` client can't use a lobby's spectator slot (the fourth ru
 | The desktop app with a live client (built, §7) | A live run from the app: a live match through deadlock-api with download-ahead, following the client, the API key dialog. Checked on a dry run of a recording only; the whole app's memory over a real run isn't measured yet |
 | Phone remote on a live client (built) | Optional LAN listener and pairing from the control room; tested with synthetic sessions. Still needs a physical phone through Windows Firewall during a live match |
 | OBS clips in a live match (built, §7) | A live run with OBS open: that clips on a measured picture delay hold the whole fight |
-| The stream overlay in a live match (team bar, player card and match setup built, §7) | A live run with it in OBS: its place against the game's own spectator display, and its timing against the picture |
-| Overlay kill feed and fight banner | The overlay checked live first |
-| A casters scene and name strip for the overlay; the other scenes are built (§7) | Being built in stages |
+| The stream overlay in a live match (team bar, player card and match setup built, §7) | Timing checked live (§7). Still open: a live run in OBS |
+| Overlay fight banner | Nothing |
 | Pressing the cut key from a program | Steam's automation clause (Subscriber Agreement 4.C); the observer account owner's decision |
 | Joining a match automatically with a bot account | Steam and game coordinator automation; not planned |
 
