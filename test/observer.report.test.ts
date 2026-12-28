@@ -48,11 +48,11 @@ function unzip(b: Buffer): Map<string, Buffer> {
 describe('crash report', () => {
   it('takes secrets and personal details out of text, and leaves the rest', () => {
     const t = clean([
-      `key ${KEY}`, 'http://127.0.0.1:4000/#token=abcDEF_123-xyz', 'https://one-two-three.trycloudflare.com/#join=12345678',
+      `key ${KEY}`, 'http://127.0.0.1:4000/#token=abcDEF_123-xyz', 'http://127.0.0.1:4000/overlay#key=ovlINK_456-abc', '"overlayKey": "ovlSET_789-def"', 'https://one-two-three.trycloudflare.com/#join=12345678',
       'Authorization: Bearer abc.def-ghi', '"apiKey":"another-key-123"', 'C:\\Users\\Jane Doe\\AppData', '"C:\\\\Users\\\\Jane\\\\x"',
       'steam 76561198000000001', 'as [U:1:39734273]', 'steamid:90071992547409920@127.0.0.1:2', 'from 192.168.1.20:27015', 'driver 32.0.16.2140', 'spec_player 5',
     ].join('\n'), [KEY]);
-    for (const gone of [KEY, 'abcDEF_123-xyz', 'one-two-three', '12345678', 'abc.def-ghi', 'another-key-123', 'Jane', '76561198000000001', '39734273', '90071992547409920', '192.168.1.20']) expect(t).not.toContain(gone);
+    for (const gone of [KEY, 'abcDEF_123-xyz', 'ovlINK_456-abc', 'ovlSET_789-def', 'one-two-three', '12345678', 'abc.def-ghi', 'another-key-123', 'Jane', '76561198000000001', '39734273', '90071992547409920', '192.168.1.20']) expect(t).not.toContain(gone);
     for (const kept of ['127.0.0.1:4000', 'AppData', 'driver 32.0.16.2140', 'spec_player 5']) expect(t).toContain(kept);
   });
 

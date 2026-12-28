@@ -2,6 +2,7 @@
 // Every name on screen comes from telemetry, so text goes in with textContent, never as HTML.
 
 import { qrMatrix } from './qr.js';
+import { bestPlayer, camSpaces, countdown, gameNumber, mmss, sceneStage, seriesWinner } from './scenes.js';
 
 const TOKEN_KEY = 'observer-control-token';
 const QUIET = /^:(status|roster|help)$/; // answered to the asker only, so their replies are shown here
@@ -212,9 +213,9 @@ function drawQr(text) {
 }
 async function copyText(text) {
   try { await navigator.clipboard.writeText(text); return true; } catch { /* refused or missing: the older way below */ }
-  // Inside the dialog: the rest of the page can't take focus while it's open.
+  // Inside an open dialog: the rest of the page can't take focus while it's open.
   const area = document.createElement('textarea'); area.value = text; area.className = 'sr';
-  $('phone-dialog').append(area); area.select();
+  (document.querySelector('dialog[open]') ?? document.body).append(area); area.select();
   const done = document.execCommand('copy'); area.remove();
   return done;
 }
@@ -470,9 +471,19 @@ const takeLine = (s, c) => { const r = rowOf(s, c); return r && r.slot !== null 
 
 function render(s) {
   state = s;
+  if (s.stage) renderStream(s.stage);
+  document.body.classList.toggle('idle', !!s.idle);
   if (s.error) { setStatus(`Spectator error: ${s.error}`, 'bad'); return; }
+  if (s.idle) {
+    $('gate').hidden = false; $('gate-h').textContent = 'No match right now';
+    $('gate-text').textContent = 'The camera controls come up when a match is being observed.';
+    $('gate-more').textContent = localRoom ? 'Scenes and match setup work already.' : '';
+    $('room').hidden = true; setStatus('Waiting for a match', 'wait');
+    return;
+  }
   if (s.gate) {
-    $('gate').hidden = false; $('gate-text').textContent = `Holding (${s.gate.reason}): ${s.gate.note}`;
+    $('gate').hidden = false; $('gate-h').textContent = 'Roster check'; $('gate-text').textContent = `Holding (${s.gate.reason}): ${s.gate.note}`;
+    $('gate-more').textContent = "The room opens once the check that this PC doesn't play in the match passes.";
     $('room').hidden = true; setStatus('Roster check', 'warn');
     return;
   }
@@ -811,7 +822,36 @@ function renderClips(s) {
     return { el: b, update({ name, on }) { b.textContent = name; b.dataset.cmd = `:scene ${name}`; b.setAttribute('aria-pressed', String(on)); b.title = `Switch OBS to ${name}`; } };
   });
   sync($('clips'), o.clips.map((c) => ({ s, c })), (x) => x.c.id, makeClip);
+  renderOverlay(s.overlay);
 }
+
+/** What the stream overlay shows now: [text, look]. */
+function overlayNote(o) {
+  if (state.stage?.scene !== 'live') return ['A full-screen scene is on stream, so these are hidden.', ''];
+  if (!o.teamBar && !o.card && !o.popups && !o.feed) return ['Every piece is off.', ''];
+  if (o.hidden) return [`Hidden on stream: ${o.hidden}.`, 'warn'];
+  if (o.estimated) return ['Timed on an estimated delay, so it can run ahead of the picture. Press Kill on screen at the next kill.', 'warn'];
+  return ['On stream, timed to the picture.', ''];
+}
+function renderOverlay(o) {
+  $('overlay-row').hidden = !localRoom || !o;
+  if (!o) return;
+  for (const [id, piece, on] of [['b-ov-bar', 'bar', o.teamBar], ['b-ov-card', 'card', o.card], ['b-ov-popups', 'popups', o.popups], ['b-ov-feed', 'feed', o.feed]]) {
+    $(id).setAttribute('aria-pressed', String(on)); $(id).dataset.cmd = `:overlay ${piece} ${on ? 'off' : 'on'}`;
+  }
+  const [note, kind] = overlayNote(o);
+  if ($('ov-note').textContent !== note) $('ov-note').textContent = note;
+  $('ov-note').dataset.kind = kind;
+}
+$('ov-copy').addEventListener('click', async () => {
+  const b = $('ov-copy');
+  let said = 'Could not copy';
+  try {
+    const res = await fetch('/api/overlay/link', { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(8000) });
+    if (res.ok && await copyText((await res.json()).url)) said = 'Copied';
+  } catch { /* said below */ }
+  b.textContent = said; setTimeout(() => { b.textContent = 'Copy OBS link'; }, 2000);
+});
 
 async function setObs(body) {
   const buttons = $('obs-form').querySelectorAll('button');
@@ -835,6 +875,268 @@ $('obs-form').addEventListener('submit', (e) => { e.preventDefault(); setObs({ a
 $('obs-off').addEventListener('click', () => setObs({ address: null }));
 $('obs-close').addEventListener('click', () => $('obs-dialog').close());
 $('obs-dialog').addEventListener('close', () => { $('obs-password').value = ''; });
+
+// ---------- Match setup ----------
+
+const SIDES = ['amber', 'sapphire'];
+/** The logos in the form, as PNG data URLs; the other fields hold their own values. */
+const logos = { amber: null, sapphire: null };
+/** The list of finished games as the open form has it, and whether its sides were swapped: the server swaps its own list. */
+let setupGames = []; let setupSwapped = false; let hadGames = false;
+const won = (side) => setupGames.filter((g) => g.winner === side).length;
+const setupCall = async (init = {}, path = '/api/show') => {
+  const res = await fetch(path, { ...init, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(8000) });
+  const answer = await res.json();
+  if (!res.ok) throw new Error(answer.error ?? 'Could not reach the observer.');
+  return answer;
+};
+function setLogo(side, url) {
+  logos[side] = url;
+  const img = $(`ms-${side}-logo`);
+  img.hidden = !url; $(`ms-${side}-clear`).hidden = !url;
+  if (url) img.src = url; else img.removeAttribute('src');
+}
+/** Games won only count in a series, up to what wins it. */
+function limitWins() {
+  const n = Number($('ms-bestof').value); const most = n ? Math.ceil(n / 2) : 0;
+  for (const side of SIDES) { const i = $(`ms-${side}-wins`); i.max = String(most); i.disabled = !n; const listed = won(side); i.min = String(n ? listed : 0); i.value = String(Math.max(n ? listed : 0, Math.min(most, Number(i.value)))); }
+}
+function fillSetup(s) {
+  setupGames = s.games ?? setupGames;
+  $('ms-bestof').value = s.bestOf === null ? '' : String(s.bestOf);
+  for (const side of SIDES) { $(`ms-${side}-name`).value = s[side].name ?? ''; $(`ms-${side}-wins`).value = String(s[side].wins); setLogo(side, s[side].logo); }
+  limitWins();
+}
+const readSetup = () => ({
+  bestOf: $('ms-bestof').value ? Number($('ms-bestof').value) : null,
+  ...Object.fromEntries(SIDES.map((side) => [side, { name: $(`ms-${side}-name`).value, wins: Number($(`ms-${side}-wins`).value), logo: logos[side] }])),
+});
+/** A picture file as a small PNG, whatever kind it was: the overlay shows it at 46 px. */
+async function logoFrom(file) {
+  const img = new Image();
+  img.src = await new Promise((resolve, reject) => { const r = new FileReader(); r.onload = () => resolve(r.result); r.onerror = reject; r.readAsDataURL(file); });
+  await img.decode();
+  const w = img.naturalWidth || 256; const h = img.naturalHeight || 256;
+  for (const box of [256, 128]) {
+    const k = Math.min(1, box / Math.max(w, h));
+    const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    const url = c.toDataURL('image/png');
+    if (url.length <= 400_000) return url;
+  }
+  throw new Error('too large');
+}
+$('ms-open').addEventListener('click', async () => {
+  $('ms-error').textContent = ''; $('ms-save').disabled = true; $('setup-dialog').showModal();
+  try { const s = await setupCall(); setupSwapped = false; hadGames = s.games.length > 0; fillSetup(s); $('ms-save').disabled = false; } catch (e) { $('ms-error').textContent = e.message; }
+});
+$('ms-bestof').addEventListener('change', limitWins);
+$('ms-swap').addEventListener('click', () => {
+  const s = readSetup(); setupSwapped = !setupSwapped;
+  fillSetup({ ...s, amber: s.sapphire, sapphire: s.amber, games: setupGames.map((g) => ({ ...g, winner: g.winner === 'amber' ? 'sapphire' : 'amber' })) });
+});
+$('ms-reset').addEventListener('click', () => { const none = { name: null, logo: null, wins: 0 }; fillSetup({ bestOf: null, amber: none, sapphire: none, games: [] }); });
+$('ms-new').addEventListener('click', () => { const s = readSetup(); fillSetup({ ...s, amber: { ...s.amber, wins: 0 }, sapphire: { ...s.sapphire, wins: 0 }, games: [] }); });
+$('ms-close').addEventListener('click', () => $('setup-dialog').close());
+for (const side of SIDES) {
+  $(`ms-${side}-clear`).addEventListener('click', () => setLogo(side, null));
+  $(`ms-${side}-file`).addEventListener('change', async (e) => {
+    const file = e.target.files[0]; e.target.value = '';
+    if (!file) return;
+    $('ms-error').textContent = '';
+    try { setLogo(side, await logoFrom(file)); } catch { $('ms-error').textContent = `Could not read ${file.name} as a picture. Try a PNG.`; }
+  });
+}
+$('setup-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  $('ms-error').textContent = ''; $('ms-save').disabled = true;
+  try { await setupCall({ method: 'POST', body: JSON.stringify({ ...readSetup(), swapped: setupSwapped, ...(hadGames && !setupGames.length ? { games: [] } : {}) }) }); $('setup-dialog').close(); }
+  catch (err) { $('ms-error').textContent = err.message; }
+  finally { $('ms-save').disabled = false; }
+});
+
+// ---------- Scenes ----------
+
+const SCENES = { live: 'Live match', soon: 'Starting soon', casters: 'Casters', matchup: 'Match-up', key: 'Key players', break: 'Break', result: 'Game result', mvp: 'MVP', winner: 'Series winner' };
+const TIMED = ['soon', 'break'];
+const HINTS = {
+  soon: 'Team names, logos and the score come from Match setup.', break: 'The score comes from Match setup, the games from Game result.',
+  matchup: 'The players fill in once a match has loaded on stream.', winner: 'The games come from Game result.',
+  mvp: "From the last game under Game result. The first choice is a suggestion from its stats.", key: 'Their numbers stay as they are when you press Put on stream.',
+};
+/** What is on stream, with the countdown's end by this browser's clock. */
+let onStream = { scene: 'live', endsAt: null };
+const streamLeft = () => (onStream.endsAt === null ? null : Math.max(0, (onStream.endsAt - Date.now()) / 1000));
+function renderStream(stage) {
+  onStream = { scene: stage.scene, endsAt: stage.left === null ? null : Date.now() + stage.left * 1000 };
+  $('stream-bar').hidden = !localRoom; $('stream-bar').dataset.scene = stage.scene;
+  $('st-name').textContent = SCENES[stage.scene] ?? stage.scene;
+  $('st-left').textContent = stage.left === null ? '' : stage.left > 0 ? countdown(stage.left) : 'Time is up';
+  $('st-more').hidden = stage.left === null;
+  $('st-names').disabled = stage.scene !== 'live'; $('st-names').dataset.casters = stage.casters; $('st-names').setAttribute('aria-pressed', String(!!stage.names));
+  for (const b of document.querySelectorAll('[data-scene].chip-btn')) b.setAttribute('aria-pressed', String(b.dataset.scene === stage.scene));
+  $('sd-now').textContent = `On stream now: ${SCENES[stage.scene]}`;
+}
+const putOn = async (body) => renderStream(await setupCall({ method: 'POST', body: JSON.stringify(body) }, '/api/scene'));
+
+let picked = 'live'; let sceneShow = null; let lineup = null; let seen = null; let pool = null; const drawPreview = sceneStage($('sd-stage'));
+const typedMinutes = () => ($('sd-minutes').value === '' ? null : Number($('sd-minutes').value));
+function preview() {
+  for (const b of document.querySelectorAll('[data-pick]')) b.setAttribute('aria-pressed', String(b.dataset.pick === picked));
+  $('sd-fields').hidden = picked === 'live' || picked === 'result'; $('gr').hidden = picked !== 'result';
+  $('sd-timer').hidden = !TIMED.includes(picked); $('sd-hint').textContent = HINTS[picked] ?? '';
+  $('sd-casters').hidden = picked !== 'casters'; document.querySelector('.scene-grid').classList.toggle('wide', picked === 'casters');
+  const casters = readCasters().filter((c) => c.name);
+  if (picked === 'casters') $('sd-hint').textContent = camHint(casters);
+  $('sd-mvp').hidden = picked !== 'mvp'; $('sd-key').hidden = picked !== 'key';
+  const missing = !sceneShow ? '' : picked === 'live' ? 'The game, with the overlay'
+    : picked === 'casters' && !casters.length ? 'Type the casters\' names, and they show here.'
+    : picked === 'result' && !sceneShow.games.length ? 'Confirm who won, and the result shows here.'
+      : picked === 'winner' && sceneShow.bestOf === null ? 'Choose the series length in Match setup first.'
+        : picked === 'winner' && !seriesWinner(sceneShow) ? 'Nobody has won the series yet.'
+          : picked === 'mvp' && !mvpGame() ? "Confirm a game with its players' stats under Game result first."
+            : picked === 'key' && !(pool?.amber.players.length && pool.sapphire.players.length) ? 'Choose the players once a match has been shown.' : '';
+  $('sd-game').hidden = !missing; $('sd-game').textContent = missing;
+  $('sd-put').disabled = !sceneShow || (!!missing && picked !== 'live');
+  if (!sceneShow) return;
+  $('sd-stage').style.transform = `scale(${$('sd-preview').clientWidth / 1920})`;
+  const show = { ...sceneShow, lineup, casters, event: $('sd-event').value.trim() || null, round: $('sd-round').value.trim() || null };
+  if (!missing && picked === 'mvp') show.games = [...show.games.slice(0, -1), { ...mvpGame(), mvp: mvpPick() }];
+  if (!missing && picked === 'key') { const k = keyPick(); show.key = { time: pool.time, amber: pool.amber.players[k.amber], sapphire: pool.sapphire.players[k.sapphire] }; }
+  const min = typedMinutes();
+  drawPreview(missing ? 'live' : picked, show, min > 0 ? min * 60 : null, JSON.stringify([show.event, show.round, picked === 'matchup' && lineup, picked === 'key' && show.key, picked === 'casters' && casters, show.games]) + sceneShow.opened);
+}
+
+/** The four rows of the form, empty ones too. */
+const readCasters = () => [...$('sd-casters').children].map((row) => { const [name, role, cam] = row.querySelectorAll('input'); return { name: name.value.trim(), role: role.value.trim() || null, cam: cam.checked }; });
+function fillCasters(list) {
+  [...$('sd-casters').children].forEach((row, i) => { const [name, role, cam] = row.querySelectorAll('input'); const c = list[i]; name.value = c?.name ?? ''; role.value = c?.role ?? ''; cam.checked = c?.cam ?? true; });
+}
+/** Where the webcams go in OBS. */
+function camHint(casters) {
+  const spaces = camSpaces(casters); const [first] = spaces;
+  if (!first) return casters.length ? 'Without a webcam a hero stands in.' : 'Up to four. Tick Webcam for a see-through space.';
+  return `In OBS (1920 × 1080), put each webcam below the overlay in the source list. Size ${first.w} × ${first.h}, position (x, y): ${spaces.map((s) => `${s.name} ${s.x}, ${s.y}`).join('; ')}.`;
+}
+
+/** The last game, when it has the players' stats to choose an MVP from. */
+const mvpGame = () => { const g = sceneShow.games.at(-1); return g?.stats && g.stats.amber.players.length + g.stats.sapphire.players.length ? g : null; };
+const mvpPick = () => { const [side, player] = $('sd-mvp-who').value.split('/'); return { side, player: Number(player) }; };
+const keyPick = () => ({ amber: Number($('sd-key-amber').value), sapphire: Number($('sd-key-sapphire').value) });
+/** Fills a list of players, and keeps the choice while the same players are in it. */
+function fillPlayers(select, options, first) {
+  const is = JSON.stringify(options);
+  if (select.dataset.is === is) return;
+  select.dataset.is = is;
+  select.replaceChildren(...options.map(([value, label]) => new Option(label, value))); select.value = first;
+}
+function renderPlayers() {
+  const name = (side) => sceneShow[side].name ?? (side === 'amber' ? 'Amber' : 'Sapphire');
+  const who = (p) => (p.name && p.hero ? `${p.name} (${p.hero})` : p.name ?? p.hero ?? 'Unknown player');
+  const g = mvpGame();
+  if (g) {
+    const order = g.winner === 'amber' ? SIDES : [...SIDES].reverse(); const at = g.mvp ?? { side: g.winner, player: bestPlayer(g.stats[g.winner].players) };
+    // The game's number too: the same players in the next game get a new suggestion.
+    $('sd-mvp-who').dataset.is = $('sd-mvp-who').dataset.game === JSON.stringify([sceneShow.games.length, g]) ? $('sd-mvp-who').dataset.is : '';
+    $('sd-mvp-who').dataset.game = JSON.stringify([sceneShow.games.length, g]);
+    fillPlayers($('sd-mvp-who'), order.flatMap((side) => g.stats[side].players.map((p, i) => [`${side}/${i}`, `${name(side)}: ${who(p)}`])), `${at.side}/${at.player}`);
+  }
+  for (const side of SIDES) {
+    $(`sd-key-${side}-l`).textContent = name(side);
+    if (pool) fillPlayers($(`sd-key-${side}`), pool[side].players.map((p, i) => [String(i), who(p)]), String(bestPlayer(pool[side].players)));
+  }
+}
+
+/** The game's length and stats boxes follow the match on stream until the person changes them. */
+let typedTime = false; let typedStats = false;
+function renderGames() {
+  if (!sceneShow) return;
+  const name = (side) => sceneShow[side].name ?? (side === 'amber' ? 'Amber' : 'Sapphire');
+  const fresh = seen && !seen.recorded;
+  $('gr-seen').textContent = !seen ? 'No match has been shown yet, so there are no stats to add. You can still say who won.'
+    : seen.recorded ? `The match just shown (${mmss(seen.time)}) is in the list.`
+      : !seen.ended ? `The match is still running on stream, at ${mmss(seen.time)}.`
+        : seen.winner ? `The match has ended on stream: the Patron fell to ${name(seen.winner)} at ${mmss(seen.time)}.`
+          : `The match has ended, at ${mmss(seen.time)}. Who won isn't in its data.`;
+  if (!typedTime) $('gr-time').value = fresh && seen.ended ? mmss(seen.time) : '';
+  $('gr-stats').disabled = !fresh;
+  if (!fresh) $('gr-stats').checked = false; else if (!typedStats) $('gr-stats').checked = seen.ended;
+  for (const side of SIDES) {
+    $(`gr-${side}`).textContent = `${name(side)} won`;
+    $(`gr-${side}`).classList.toggle('likely', !!fresh && seen.ended && seen.winner === side);
+  }
+  const list = JSON.stringify([sceneShow.games.map((g) => [g.winner, g.time]), name('amber'), name('sapphire'), sceneShow.amber.wins, sceneShow.sapphire.wins]);
+  if ($('gr-list').dataset.is === list) return; // a button under the pointer or in focus stays
+  $('gr-list').dataset.is = list;
+  $('gr-list').replaceChildren(...sceneShow.games.map((g, i) => {
+    const li = document.createElement('li'); li.className = g.winner;
+    const what = document.createElement('span'); what.textContent = `Game ${gameNumber(sceneShow, i)}: ${name(g.winner)} won${g.time === null ? '' : `, ${mmss(g.time)}`}`;
+    const button = (label, body) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'chip-btn'; b.textContent = label; b.addEventListener('click', () => changeGames(body)); return b; };
+    li.append(what, button('Other team won', { turn: i }), button('Remove', { remove: i }));
+    return li;
+  }));
+}
+function takeGames(r) {
+  // The match goes on; what the person typed in this dialog stays.
+  sceneShow = { ...r.show, opened: sceneShow?.opened ?? Date.now() }; lineup = r.lineup; seen = r.seen; pool = r.pool;
+  renderGames(); renderPlayers(); preview();
+}
+async function changeGames(body) {
+  $('sd-error').textContent = '';
+  for (const b of $('gr').querySelectorAll('button')) b.disabled = true;
+  try { const r = await setupCall({ method: 'POST', body: JSON.stringify(body) }, '/api/game'); typedTime = typedStats = false; takeGames(r); }
+  catch (e) { $('sd-error').textContent = e.message; } finally { for (const b of $('gr').querySelectorAll('button')) b.disabled = false; }
+}
+for (const side of SIDES) $(`gr-${side}`).addEventListener('click', () => {
+  const at = $('gr-time').value.trim(); const m = /^(\d{1,3}):([0-5]\d)$/.exec(at);
+  if (at && !m) { $('sd-error').textContent = 'Length: minutes and seconds, for example 38:05.'; return; }
+  void changeGames({ winner: side, time: m ? Number(m[1]) * 60 + Number(m[2]) : null, stats: $('gr-stats').checked });
+});
+$('gr-time').addEventListener('input', () => { typedTime = true; });
+$('gr-stats').addEventListener('change', () => { typedStats = true; });
+// Enter in the length would put a scene on stream.
+$('gr-time').addEventListener('keydown', (e) => { if (e.key === 'Enter') e.preventDefault(); });
+setInterval(() => {
+  if (!$('scene-dialog').open || !sceneShow || !['result', 'matchup', 'key'].includes(picked)) return;
+  const was = sceneShow;
+  // Not over a change made while this was on its way.
+  setupCall({}, '/api/game').then((r) => { if (sceneShow === was) takeGames(r); }, () => {});
+}, 2000);
+/** Minutes to start from, for each scene; the last typed ones after that. */
+const minutes = { live: '', soon: '10', casters: '', matchup: '', key: '', break: '5', result: '', mvp: '', winner: '' };
+function pick(scene) { minutes[picked] = $('sd-minutes').value; picked = scene; $('sd-minutes').value = minutes[scene]; preview(); }
+async function openScenes(scene) {
+  $('sd-error').textContent = ''; sceneShow = null; typedTime = typedStats = false;
+  $('scene-dialog').showModal(); pick(scene); $('sd-put').focus();
+  try {
+    const r = await setupCall({}, '/api/game'); const { show } = r;
+    $('sd-event').value = show.event ?? ''; $('sd-round').value = show.round ?? ''; fillCasters(show.casters);
+    takeGames(r); $('sd-put').focus();
+  } catch (e) { $('sd-error').textContent = e.message; }
+}
+for (const b of document.querySelectorAll('[data-scene].chip-btn')) b.addEventListener('click', () => openScenes(b.dataset.scene));
+for (const b of document.querySelectorAll('[data-pick]')) b.addEventListener('click', () => pick(b.dataset.pick));
+for (const id of ['sd-minutes', 'sd-event', 'sd-round', 'sd-mvp-who', 'sd-key-amber', 'sd-key-sapphire']) $(id).addEventListener('input', preview);
+$('sd-casters').addEventListener('input', preview);
+$('st-names').addEventListener('click', (e) => {
+  if (e.currentTarget.dataset.casters === '0') { openScenes('casters'); return; }
+  putOn({ names: e.currentTarget.getAttribute('aria-pressed') !== 'true' }).catch((err) => addLog(`not changed: ${err.message}`, 'bad'));
+});
+new ResizeObserver(preview).observe($('sd-preview'));
+$('sd-close').addEventListener('click', () => $('scene-dialog').close());
+$('scene-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  $('sd-error').textContent = ''; $('sd-put').disabled = true;
+  const min = typedMinutes();
+  try {
+    await putOn(picked === 'live' ? { scene: 'live' } : { scene: picked, seconds: min === null || !TIMED.includes(picked) ? null : min * 60, event: $('sd-event').value, round: $('sd-round').value,
+      ...(picked === 'mvp' ? { mvp: mvpPick() } : picked === 'key' ? { key: keyPick() } : picked === 'casters' ? { casters: readCasters() } : {}) });
+    $('scene-dialog').close();
+  } catch (err) { $('sd-error').textContent = err.message; } finally { $('sd-put').disabled = false; }
+});
+$('st-more').addEventListener('click', () => {
+  putOn({ scene: onStream.scene, seconds: Math.min(4 * 3600, streamLeft() + 60) }).catch((e) => addLog(`not changed: ${e.message}`, 'bad'));
+});
 
 /**
  * A log line with a portrait before each hero it names the way the spectator names one, `name (Hero, Team, slot N)`

@@ -186,6 +186,19 @@ main.stale .program, main.stale .team, main.stale .center, main.stale .clips { o
 .gate h2 { margin: 0 0 6px; font-size: 16px; color: var(--warn); }
 .gate p { margin: 0 0 6px; }
 
+/* What is on stream, and the scenes: there between matches too. */
+.stream-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 12px 16px 0; padding: 8px 14px; }
+.st-now { display: flex; align-items: baseline; gap: 10px; }
+.st-now b { font: 900 15px/1 var(--display); font-synthesis: none; text-transform: uppercase; letter-spacing: .04em; }
+.st-left { font: 700 15px/1 var(--mono); font-variant-numeric: tabular-nums; }
+.stream-bar[data-scene]:not([data-scene="live"]) { border-color: var(--brass); }
+.stream-bar[data-scene]:not([data-scene="live"]) .st-now b { color: var(--brass-hi); }
+.st-scenes, .st-tools { display: flex; flex-wrap: wrap; gap: 6px; }
+:is(.st-scenes, .st-tools) .chip-btn[aria-pressed="true"] { background: var(--brass); border-color: var(--brass); color: var(--bg); }
+.st-tools { margin-left: auto; }
+.stream-bar .chip-btn, #scene-dialog .chip-btn { height: 30px; padding: 0 12px; font-size: 12px; }
+body.idle .facts { visibility: hidden; }
+
 /* ---------- On air ---------- */
 
 .program {
@@ -484,6 +497,9 @@ main.stale .program, main.stale .team, main.stale .center, main.stale .clips { o
 
 .clips { display: flex; flex-direction: column; padding: 12px; }
 .clips-tools { margin-left: auto; display: flex; gap: 6px; }
+/* The overlay's switches */
+.overlay-row { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline; gap: 6px 10px; margin-bottom: 8px; }
+.overlay-row .clips-note { grid-column: 1 / -1; margin: 0; }
 .clips .chip-btn[aria-pressed="true"] { background: var(--brass); border-color: var(--brass); color: var(--bg); }
 .clips-note { margin: 0 0 8px; font-size: 12.5px; color: var(--muted); }
 .clips-note[data-kind="warn"] { color: var(--warn); }
@@ -507,6 +523,51 @@ main.stale .program, main.stale .team, main.stale .center, main.stale .clips { o
 .obs-error { color: #ff9a8e; }
 .obs-error:empty { display: none; }
 .obs-buttons { display: flex; gap: 8px; }
+
+/* ---------- Scenes ---------- */
+
+#scene-dialog { width: min(1080px, calc(100vw - 24px)); max-height: calc(100vh - 40px); overflow: hidden auto; }
+#scene-dialog .btn { margin-top: 0; }
+.scene-grid { display: grid; grid-template-columns: minmax(220px, 280px) minmax(0, 1fr); gap: 18px; align-items: start; }
+.scene-grid.wide { grid-template-columns: minmax(280px, 400px) minmax(0, 1fr); }
+.caster-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+.caster-row .input { margin-bottom: 8px; }
+.caster-row .gr-check { margin-bottom: 8px; font-size: 12.5px; }
+.scene-preview .sc-cam:not(.sc-aside)::after { content: "Webcam"; position: absolute; inset: 0; display: grid; place-items: center; font-size: 44px; color: #a89d8b; }
+.scene-fields { display: grid; gap: 8px; min-width: 0; }
+.scene-fields .input { width: 100%; min-width: 0; margin-bottom: 6px; }
+.scene-fields p { margin: 0; font-size: 12.5px; }
+.scene-preview { position: relative; aspect-ratio: 16 / 9; overflow: hidden; border: 1px solid var(--line); background: var(--bg); }
+.scene-preview > p { position: absolute; inset: 0; margin: 0; display: grid; place-content: center; color: var(--muted); }
+.scene-preview > p { padding: 20px; text-align: center; }
+#sd-stage { transform-origin: 0 0; }
+.gr-check { display: flex; align-items: center; gap: 8px; }
+.gr-check:has(:disabled) { color: var(--muted); }
+#scene-dialog .gr-win { width: 100%; height: auto; min-height: 38px; padding: 8px 12px; background: var(--side); border-color: var(--side); color: #0a0805; clip-path: none; overflow-wrap: anywhere; }
+.gr-win.amber, .gr-list .amber { --side: #e8a33a; }
+.gr-win.sapphire, .gr-list .sapphire { --side: #7fb0f5; }
+.gr-win.likely { outline: 3px solid var(--text); outline-offset: 2px; }
+.gr-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.gr-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 0 6px 10px; border-left: 4px solid var(--side); font-size: 13px; }
+.gr-list li > span { flex: 1 1 100%; overflow-wrap: anywhere; }
+@media (max-width: 760px) { .scene-grid { grid-template-columns: minmax(0, 1fr); } }
+
+/* ---------- Match setup ---------- */
+
+#setup-dialog { width: min(720px, calc(100vw - 24px)); max-height: calc(100vh - 40px); overflow: hidden auto; }
+.sides { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 14px; }
+.side-form { display: grid; gap: 8px; min-width: 0; margin: 0; padding: 12px 14px 14px; border: 1px solid var(--line); border-top: 4px solid var(--side); }
+.side-form.amber { --side: #e8a33a; }
+.side-form.sapphire { --side: #7fb0f5; }
+.side-form legend { padding: 0 6px; font-weight: 700; }
+.side-form .input { width: 100%; min-width: 0; }
+.logo-form, .setup-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.logo-form label { display: inline-flex; align-items: center; cursor: pointer; }
+.logo-form .sr:focus-visible, .logo-form:has(.sr:focus-visible) label { outline: 2px solid var(--side); outline-offset: 2px; }
+/* On the side's own colour, as on stream: a dark logo on a dark box would look missing. */
+.logo-box { display: grid; place-items: center; width: 56px; height: 56px; background: var(--side); }
+.logo-box img { max-width: 46px; max-height: 46px; }
+#setup-dialog .btn { margin-top: 0; }
 
 /* ---------- Token dialog ---------- */
 

@@ -1,5 +1,8 @@
-import { describe, expect, it } from 'vitest';
-import { PORTRAIT_RETRY_MS, portraitSource } from '../src/observer/portraits.js';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
+import { gameArt, PORTRAIT_RETRY_MS, portraitSource } from '../src/observer/portraits.js';
 
 // SYNTHETIC TEST DATA only: a fake hero assets API with made-up addresses and bytes.
 
@@ -33,7 +36,67 @@ function fakeApi(o: { listFails?: number } = {}) {
   return { calls, fetchImpl };
 }
 
+describe('abilities and items (portraits.ts)', () => {
+  const ability = (id: number, n: number) => ({ type: 'ability', id, class_name: `ab_${n}`, image_webp: `https://img.test/ab${n}.webp` });
+  const api = (fails = 0) => {
+    const calls: string[] = [];
+    const fetchImpl = (async (url: string) => {
+      calls.push(url);
+      if (url.endsWith('/assets/heroes')) return fails-- > 0 ? new Response('busy', { status: 503 }) : Response.json([{ id: 7, items: { signature1: 'ab_1', signature2: 'ab_2', signature3: 'ab_3', signature4: 'ab_4' } }, { id: 8, items: { signature1: 'ab_1' } }, null]);
+      if (url.endsWith('/assets/items')) return Response.json([ability(14, 4), ability(11, 1), ability(13, 3), ability(12, 2), { type: 'upgrade', id: 50, class_name: 'up', item_slot_type: 'spirit', shop_image_webp: 'https://img.test/shop.webp', image_webp: 'https://img.test/plain.webp' }, { type: 'upgrade', id: 51, image_webp: 'http://img.test/no.webp' }, null]);
+      return new Response('RIFF', { headers: { 'content-type': 'image/webp' } });
+    }) as typeof fetch;
+    return { calls, fetchImpl };
+  };
+
+  it('gives a hero\'s abilities in key order and an item\'s kind once the lists have loaded', async () => {
+    const a = api(); const art = gameArt('https://api.test/', a.fetchImpl);
+    expect(a.calls).toEqual([]);
+    expect(art.kit(7)).toBeNull();
+    await vi.waitFor(() => expect(art.kit(7)).toEqual([11, 12, 13, 14]));
+    expect(art.kit(8)).toBeNull(); // not all four are known
+    expect([art.itemKind(50), art.itemKind(51), art.itemKind(11)]).toEqual(['spirit', null, null]);
+    expect((await art.icon(50))?.type).toBe('image/webp');
+    await art.icon(50); await art.icon(11);
+    expect(await art.icon(51)).toBeNull(); // not https: never fetched
+    expect(await art.icon(999)).toBeNull();
+    expect(a.calls).toEqual(['https://api.test/v1/assets/heroes', 'https://api.test/v1/assets/items', 'https://img.test/shop.webp', 'https://img.test/ab1.webp']);
+  });
+
+  it('tries the lists again a minute after a failure', async () => {
+    let now = 0; const a = api(1); const art = gameArt('https://api.test', a.fetchImpl, () => now);
+    expect(await art.icon(50)).toBeNull();
+    expect(await art.icon(50)).toBeNull();
+    expect(a.calls).toHaveLength(2);
+    now = PORTRAIT_RETRY_MS;
+    expect(await art.icon(50)).not.toBeNull();
+  });
+});
+
 describe('hero portraits (portraits.ts)', () => {
+  it("serves a render from the user's folder by hero name or ID, and only raster images", async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'renders-')); const png = Buffer.from('\x89PNG....', 'latin1'); const webp = Buffer.from('RIFF....WEBP', 'latin1');
+    const heroes = [{ id: 17, name: 'Grey Talon' }, { id: 69, name: 'The Doorman' }, { id: 18, name: 'Mo & Krill' }, { id: 5, name: 'Bad' }, { id: 9, name: 'None' }];
+    const api = (async () => Response.json(heroes)) as unknown as typeof fetch;
+    try {
+      const get = portraitSource('https://api.test', api, undefined, dir);
+      expect(await get(17, 'render')).toBeNull();
+      writeFileSync(join(dir, 'GreyTalon.webp'), webp); writeFileSync(join(dir, 'Doorman.png'), png); writeFileSync(join(dir, '18.png'), png); writeFileSync(join(dir, 'Bad.png'), '<svg/>');
+      expect(await get(17, 'render')).toEqual({ type: 'image/webp', body: webp }); // no restart needed
+      expect((await get(69, 'render'))?.type).toBe('image/png'); expect((await get(18, 'render'))?.type).toBe('image/png');
+      expect(await get(5, 'render')).toBeNull(); expect(await get(9, 'render')).toBeNull();
+      expect(await portraitSource('https://api.test', api, undefined, join(dir, 'gone'))(17, 'render')).toBeNull();
+      expect(await portraitSource('https://api.test', api)(17, 'render')).toBeNull();
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it('gives the gloat picture, or the card without one', async () => {
+    const api = (async (url: string) => (url.endsWith('/heroes') ? Response.json([{ id: 1, images: { hero_card_gloat_webp: 'https://img.test/g.webp', icon_hero_card: 'https://img.test/c.png' } }, { id: 2, images: { icon_hero_card: 'https://img.test/c.png' } }])
+      : new Response(url, { headers: { 'content-type': 'image/png' } }))) as unknown as typeof fetch;
+    const get = portraitSource('https://api.test', api);
+    expect(String((await get(1, 'gloat'))?.body)).toBe('https://img.test/g.webp'); expect(String((await get(2, 'gloat'))?.body)).toBe('https://img.test/c.png');
+  });
+
   it('serves the icon and card a hero has, WebP first, and fetches each once', async () => {
     const api = fakeApi();
     const get = portraitSource('https://api.test/', api.fetchImpl);

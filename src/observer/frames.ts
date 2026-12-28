@@ -64,6 +64,27 @@ export interface KillEvent {
   firstBlood: boolean;
 }
 
+/** A trained ability: its live-events ID and how many of its three upgrades it has. */
+export interface AbilityState { id: number; tier: number }
+/**
+ * What the overlay's player card shows beyond the director's own needs, null until the stream has said it. The stream has
+ * no cooldown but the ultimate's, and no unspent souls or respawn time.
+ */
+export interface HeroStats {
+  level: number | null; kills: number | null; deaths: number | null; assists: number | null; lastHits: number | null; heroDamage: number | null;
+  /** Item IDs in the order the stream lists them. */
+  items: readonly number[];
+  abilities: readonly AbilityState[];
+  /** Seconds until a trained ultimate is ready, 0 when it is. */
+  ultIn: number | null;
+  /**
+   * The highest health seen since the stream last changed `max_health`, or that when it's higher: the reported maximum
+   * lags (two recordings: health was above it in 23-95 % of a hero's updates, up to three times it).
+   */
+  healthPeak: number | null;
+}
+export const noStats = (): HeroStats => ({ level: null, kills: null, deaths: null, assists: null, lastHits: null, heroDamage: null, items: [], abilities: [], ultIn: null, healthPeak: null });
+
 interface HeroState {
   controller: number; pawn: number | null; slot: number | null; name: string | null; team: number | null; heroId: number | null;
   position: [number, number, number] | null; positionAt: number | null;
@@ -83,6 +104,7 @@ interface HeroState {
   damageTaken: number; damageDealt: number; decayAt: number;
   /** `ultimate_cooldown_end` (server clock: tick / 64, not game time) and `ultimate_trained`; last cast, game time. */
   ultEnd: number | null; ultTrained: boolean | null; ultCastAt: number | null;
+  stats: HeroStats;
 }
 
 interface ObjectiveState {
@@ -109,6 +131,7 @@ export interface HeroFrame {
   ultReady: boolean | null;
   /** Game time of the hero's last ultimate cast (a jump of its cooldown end), null before one. */
   ultCastAt: number | null;
+  stats: HeroStats;
 }
 
 export interface ObjectiveFrame {
@@ -237,7 +260,7 @@ export class WorldModel {
   private hero(ctrl: number): HeroState {
     let h = this.heroes.get(ctrl);
     if (!h) {
-      h = { controller: ctrl, pawn: null, slot: null, name: null, team: null, heroId: null, position: null, positionAt: null, velocity: [0, 0, 0], health: null, maxHealth: null, alive: true, diedAt: null, killedBy: null, heroPawn: null, ctrlPawn: null, linked: false, away: false, deaths: [], netWorth: null, heroDamageTotal: null, damageTaken: 0, damageDealt: 0, decayAt: this.time ?? 0, ultEnd: null, ultTrained: null, ultCastAt: null };
+      h = { controller: ctrl, pawn: null, slot: null, name: null, team: null, heroId: null, position: null, positionAt: null, velocity: [0, 0, 0], health: null, maxHealth: null, alive: true, diedAt: null, killedBy: null, heroPawn: null, ctrlPawn: null, linked: false, away: false, deaths: [], netWorth: null, heroDamageTotal: null, damageTaken: 0, damageDealt: 0, decayAt: this.time ?? 0, ultEnd: null, ultTrained: null, ultCastAt: null, stats: noStats() };
       this.heroes.set(ctrl, h);
     }
     return h;
@@ -270,6 +293,23 @@ export class WorldModel {
       if (h.heroDamageTotal !== null && dmg > h.heroDamageTotal) h.damageDealt += dmg - h.heroDamageTotal;
       h.heroDamageTotal = dmg;
     }
+    const s = h.stats;
+    s.kills = num(d.kills) ?? s.kills; s.deaths = num(d.deaths) ?? s.deaths; s.assists = num(d.assists) ?? s.assists;
+    s.lastHits = num(d.last_hits) ?? s.lastHits; s.heroDamage = dmg ?? s.heroDamage;
+    // The lists come with every update: the old one is kept while nothing changed, since the overlay keeps minutes of them.
+    if (Array.isArray(d.upgrades)) {
+      const items = d.upgrades.filter((x): x is number => typeof x === 'number');
+      if (items.length !== s.items.length || items.some((x, i) => x !== s.items[i])) s.items = items;
+    }
+    if (Array.isArray(d.ability_upgrades)) {
+      const list: AbilityState[] = [];
+      for (const a of d.ability_upgrades as Array<Record<string, unknown> | null>) {
+        const id = num(a?.ability_id);
+        // Not unlocked: another hero's ability, borrowed for a while.
+        if (id !== null && a!.unlocked === true) list.push({ id, tier: Math.max(0, Math.min(3, num(a!.tier) ?? 0)) });
+      }
+      if (list.length !== s.abilities.length || list.some((x, i) => x.id !== s.abilities[i]!.id || x.tier !== s.abilities[i]!.tier)) s.abilities = list;
+    }
     if (typeof d.ultimate_trained === 'boolean') h.ultTrained = d.ultimate_trained;
     // The cooldown end is on the server clock (tick / 64): read on game time, 104 of 234 casts in three recordings came
     // before the previous end; on the server clock 8 did. A cast is a forward jump from a ready state.
@@ -296,7 +336,9 @@ export class WorldModel {
     const h = this.hero(ctrl);
     if (ctrlField !== null) { h.pawn = idx; h.heroPawn = idx; if (h.ctrlPawn === idx) h.linked = true; }
     h.team = num(d.team) ?? h.team; h.heroId = num(d.hero_id) ?? h.heroId;
-    h.maxHealth = num(d.max_health) ?? h.maxHealth;
+    const max = num(d.max_health);
+    if (max !== null && max !== h.maxHealth) { h.maxHealth = max; h.stats.healthPeak = max; }
+    h.stats.level = num(d.level) ?? h.stats.level;
     if (delta === 'deleted') { h.position = null; h.positionAt = null; h.velocity = [0, 0, 0]; return; }
 
     const hp = num(d.health);
@@ -304,6 +346,7 @@ export class WorldModel {
       this.decayHero(h, t);
       if (h.health !== null && hp < h.health) h.damageTaken += h.health - hp;
       h.health = hp;
+      if (hp > (h.stats.healthPeak ?? 0)) h.stats.healthPeak = hp;
       if (hp <= 0) { if (h.alive) this.die(h, t); }
       else if (!h.alive && this.respawned(h, idx, t)) {
         h.alive = true; h.diedAt = null; h.killedBy = null; h.velocity = [0, 0, 0]; h.positionAt = null; h.away = false;
@@ -413,6 +456,7 @@ export class WorldModel {
         damageTaken: h.damageTaken, damageDealt: h.damageDealt, netWorth: h.netWorth,
         ultReady: h.ultTrained === null || h.ultEnd === null ? null : h.ultTrained && this.tick / TICKS_PER_SECOND >= h.ultEnd,
         ultCastAt: h.ultCastAt,
+        stats: { ...h.stats, ultIn: h.ultTrained && h.ultEnd !== null ? Math.max(0, h.ultEnd - this.tick / TICKS_PER_SECOND) : null },
       });
     }
     const objectives: ObjectiveFrame[] = [];

@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Stream overlay</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/overlay.css">
+  <link rel="stylesheet" href="/scenes.css">
+  <script type="module" src="/overlay.js"></script>
+</head>
+<body>
+  <div id="stage">
+    <div id="scene"></div>
+    <div id="bar" class="bar" hidden>
+      <div class="side amber"><img id="logo-amber" class="logo" alt="" hidden><span id="team-amber" class="team">Amber</span><span id="pips-amber" class="pips"></span><span id="heroes-amber" class="row"></span><span id="souls-amber" class="souls"></span><span class="kills"><b id="kills-amber"></b>Kills</span></div>
+      <span id="rejuv-amber" class="rejuv amber" hidden></span><span id="rejuv-sapphire" class="rejuv sapphire" hidden></span>
+      <div class="mid"><span id="clock"></span><span id="lead" class="lead"></span></div>
+      <div class="side sapphire"><img id="logo-sapphire" class="logo" alt="" hidden><span id="team-sapphire" class="team">Sapphire</span><span id="pips-sapphire" class="pips"></span><span id="heroes-sapphire" class="row"></span><span id="souls-sapphire" class="souls"></span><span class="kills"><b id="kills-sapphire"></b>Kills</span></div>
+    </div>
+    <div id="popups" class="popups"></div>
+    <div id="feed" class="feed"></div>
+    <div id="names" class="names" hidden></div>
+    <div id="card" class="card" hidden>
+      <span id="card-badge" class="badge"></span><span id="card-level" class="level"></span>
+      <div class="who">
+        <div class="top"><span id="card-name" class="name"></span><span id="card-hero" class="hero"></span><span id="card-souls" class="worth"></span></div>
+        <div class="hp"><b id="card-hp"></b><span id="card-health"></span></div>
+        <div class="mid-row">
+          <div id="card-abilities" class="abilities"></div><span id="card-chip" class="chip" hidden></span>
+          <div class="nums">
+            <div class="kda" id="card-kda"></div>
+            <div class="small"><span>DMG <b id="card-damage"></b></span><span>LH <b id="card-lh"></b></span></div>
+          </div>
+        </div>
+        <div id="card-items" class="items"></div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

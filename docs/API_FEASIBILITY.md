@@ -36,6 +36,7 @@ Tracking is reliable when either (a) the lobby is created through deadlock-api's
 | Player match history | ✅ | `GET /v1/players/{account_id}/match-history` | none | default | Profile enrichment only |
 | Live broadcast URL | ✅ | `GET /v1/matches/{match_id}/live/url` returns broadcast URL + `lobby_id` | key optional | anon: 6/h per IP; key: 10/10min, 50/h | Never call per browser; one backend subscription |
 | Hero data/assets | ✅ | `GET /v1/assets/heroes` (assets API). Checked 2026-12-08 without `only_active`: 65 heroes, 62 with `images.icon_image_small` (128×128 PNG, `_webp` variant ~10 KB), 61 with `images.icon_hero_card` (280×380, `_webp` ~50 KB), on `assets-bucket.deadlock-api.com` | none | default | Seed hero roster; cache; portraits served by upstream CDN — check licence, fallback to initials. The control room loads them through the spectator at runtime (`portraits.ts`); none are stored |
+| Ability and item data/assets | ✅ | `GET /v1/assets/items` (about 7 MB). Checked 2026-12-28: every ability and item ID in two recordings resolved. A hero's four abilities are `items.signature1`–`signature4` in `/v1/assets/heroes`, by class name | none | default | Loaded by the spectator at runtime for the overlay (`portraits.ts`); none are stored |
 | Hero bans in public stats | ✅ | `/v1/analytics/hero-ban-stats` | none | default | Not needed for PUG |
 | API keys | ✅ | `X-API-Key` header (UUID), via Patreon tier | — | raises limits | Store server-side only (`DEADLOCK_API_KEY`) |
 
@@ -51,6 +52,9 @@ GC broadcast → so it is subject to the live/url spectate quota and to whatever
 | Hero selection | ✅ | `player_controller.hero_id` |
 | Hero bans | ✅ | `banned_heroes` event (`banned_hero_ids`) |
 | K / D / A, net worth, hero damage | ✅ | `player_controller` |
+| Level, last hits, denies, items, abilities with their upgrade tier (0–3), ultimate cooldown end | ✅ (recordings of December 2026) | `player_pawn.level`; `player_controller.last_hits`, `denies`, `upgrades` (item IDs), `ability_upgrades` (`ability_id`, `unlocked`, `tier`), `ultimate_cooldown_end`. An entry with `unlocked` false is a borrowed ability. No cooldown for other abilities or items |
+| Max health | ⚠️ | `player_pawn.max_health` lags: health was above it in 23–95 % of a hero's updates in two recordings |
+| Who won the Rejuvenator, the Rift or the Soul Urn | ❌ | Not in live-events. The live SQL endpoint has it (below) |
 | "Souls" | ⚠️ | net worth is exposed; unspent souls not documented → show net worth, mark souls unavailable |
 | Team score | ✅ | `team.score` |
 | Objectives | ✅ | `destroyable_building`, `boss_tier2/3`, `mid_boss`, `trooper_barrack_boss` health → infer destruction on `_deleted` / health 0 |
@@ -60,6 +64,24 @@ GC broadcast → so it is subject to the live/url spectate quota and to whatever
 | Spectator delay | ⚠️ | not documented; broadcast is inherently delayed (Source 2 tv_delay). Display "delay unknown" + our own configurable public delay |
 | Private custom matches | ⚠️ **Unverified** | depends on whether GC returns a broadcast for private lobbies. Lobby create option `is_publicly_visible` exists — recommend setting it true for tracked PUGs. Must be tested with a real match |
 | Hosted vs self-hosted | ✅ | Docker image `ghcr.io/deadlock-api/deadlock-api/live-events:latest`, port 3000, optional `DEADLOCK_API_KEY`. Hosted URL not verified → configure via `LIVE_EVENTS_URL` |
+
+### Live SQL (`GET /v1/matches/demo/live/query`)
+
+SQL over the same public broadcast, as SSE: `query`, and `broadcast_url` (with `match_id` instead it counts against the spectate quota). No key
+needed. Limits: 20 requests a minute per IP, 16 streams per client. Filters only, no grouping or ordering. Messages without a `tick` are notes,
+such as "Broadcast relay not ready yet". Used by `objectives.ts` for the overlay only. Checked 2026-12-28 on live public matches, and through
+`POST /v1/matches/demo/query` (the same tables) on finished matches 148478851, 146497072 and 147640516:
+
+| Data | Status | Source |
+|---|---|---|
+| Its ticks against live-events | ✅ | The same: 10 of 10 rows on one broadcast. The rows came 2–11 s before live-events' |
+| Clock | ✅ | `game_time` is the game's clock less `m_flGameStartTime` (recording of 148478851) |
+| Bosses | ✅ | `BossKilledEvent`: `objective_team` lost it. Times match the official results. `entity_killed_class` 5 guardian, 29 walker, 8 Mid-Boss, 28 shrine; **30 base guardian and 31 Patron are inferred** from when and where they fall |
+| A match's end | ✅ | The live-events stream sends an `end` event about 40 s after the Patron falls (recordings of 145759954 and 145183388: 40.5 and 40.8 s after its official time). It has no winner |
+| Final stats | ✅ | In those two recordings the last kills, deaths and assists were the official ones for all 24 players. Souls differ for some players, by up to 239, always higher: they grow after the Patron falls |
+| Rejuvenator | ✅ | `RejuvStatusEvent` `event_type` 4: `user_team` picked up one of the three charges after `killing_team` killed the Mid-Boss, so both teams can get some. 5 (a charge used) and 6 (over) are inferred and unused. `CCitadelGameRulesProxy` has each team's count and expiry, 180 s after the pickup |
+| Rift | ✅ | `m_nKothScoringTeam` with a new `m_timeKothScoring`. It keeps the old winner until the next Rift |
+| Soul Urn | ⚠️ inferred | `CurrencyChangedEvent` source 33: ten payments in about 2 s to one team, 20–85 s after each urn was picked up; 10 of 10 deliveries in two matches. No event names the winner |
 
 ## 4. Deadlock Labs draft (`deadlocklabs.gg/draft-pick/`)
 

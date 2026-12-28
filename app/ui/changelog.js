@@ -2,6 +2,17 @@
 // Updates window, what opens after an update, and the notes in the update feed (app/scripts/setup.mjs).
 export const CHANGELOG = [
   {
+    version: '0.1.6', date: '28 December 2026', title: 'Stream overlay, scenes and fight clips',
+    changes: [
+      'New stream overlay for OBS: team bar, player card, kill feed and objective pop-ups, timed to the picture. Press "Copy OBS link" in the control room and add it as a Browser source, 1920 x 1080.',
+      'Full-screen scenes from the same OBS source: Starting soon, Casters with spaces for webcams, Match-up, Key players, Break, Game result, MVP and Series winner. A scene changes only when you change it.',
+      '"Match setup" sets team names, logos, series length and score. You confirm who won each game, and the score follows.',
+      '"Caster names" shows your casters over the live match for 12 seconds.',
+      'Connect OBS to save a clip of each fight the camera showed, and to switch OBS scenes from the control room.',
+      'The overlay and the clips were tested in OBS on a made-up match, not yet on a live one. Try them off stream first.',
+    ],
+  },
+  {
     version: '0.1.5', date: '15 December 2026', title: 'Fewer game crashes, and crash reports',
     changes: [
       'The camera keeps well clear of heroes who may be dead on screen. Switching to a dead hero is the likely cause of Deadlock crashing while the observer runs. When the picture delay is only estimated, you will see fewer cuts.',

@@ -9,6 +9,7 @@
   <title>Control room · Deadlock Observer</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 2 4 8v9c0 6.5 5 11.5 12 13 7-1.5 12-6.5 12-13V8Z' fill='%2315120e' stroke='%23d4a24c' stroke-width='2'/%3E%3Cpath d='M8 16.5s3-4.5 8-4.5 8 4.5 8 4.5-3 4.5-8 4.5-8-4.5-8-4.5Z' fill='none' stroke='%23ece2cc' stroke-width='1.8'/%3E%3Ccircle cx='16' cy='16.5' r='2.4' fill='%23d4a24c'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/scenes.css">
   <script type="module" src="/app.js"></script>
 </head>
 <body>
@@ -66,9 +67,30 @@
     <div id="status" class="status" role="status" data-kind="wait"><span class="lamp" aria-hidden="true"></span><span id="status-text">Connecting…</span></div>
   </header>
 
+  <section id="stream-bar" class="stream-bar card" aria-label="Stream" hidden>
+    <div class="st-now" role="status"><span class="eyebrow">On stream</span><b id="st-name">Live match</b><span id="st-left" class="st-left"></span></div>
+    <button type="button" id="st-more" class="chip-btn" title="One more minute on the countdown" hidden>+1 min</button>
+    <div class="st-scenes" role="group" aria-label="Scenes">
+      <button type="button" class="chip-btn" data-scene="live">Live match</button>
+      <button type="button" class="chip-btn" data-scene="soon">Starting soon</button>
+      <button type="button" class="chip-btn" data-scene="casters">Casters</button>
+      <button type="button" class="chip-btn" data-scene="matchup">Match-up</button>
+      <button type="button" class="chip-btn" data-scene="key">Key players</button>
+      <button type="button" class="chip-btn" data-scene="break">Break</button>
+      <button type="button" class="chip-btn" data-scene="result">Game result</button>
+      <button type="button" class="chip-btn" data-scene="mvp">MVP</button>
+      <button type="button" class="chip-btn" data-scene="winner">Series winner</button>
+    </div>
+    <div class="st-tools">
+      <button type="button" id="st-names" class="chip-btn" aria-pressed="false" title="Shows the casters' names over the live match for 12 seconds">Caster names</button>
+      <button type="button" id="ms-open" class="chip-btn" title="Team names, logos and the series score">Match setup</button>
+      <button type="button" id="ov-copy" class="chip-btn" title="In OBS on this PC: add a Browser source with this address, 1920 wide and 1080 high">Copy OBS link</button>
+    </div>
+  </section>
+
   <div id="gate" class="gate card ornate" role="status" hidden>
     <svg class="i i-lg" aria-hidden="true"><use href="#i-alert"/></svg>
-    <div><h2>Roster check</h2><p id="gate-text"></p><p class="muted">The room opens once the check that this PC doesn't play in the match passes.</p></div>
+    <div><h2 id="gate-h">Roster check</h2><p id="gate-text"></p><p id="gate-more" class="muted"></p></div>
   </div>
 
   <section id="remote-banner" class="card remote-banner" data-kind="wait" hidden>
@@ -193,6 +215,16 @@
       </header>
       <p id="clips-note" class="clips-note" role="status"></p>
       <div id="scenes-row" class="scenes" role="group" aria-label="OBS scenes" hidden><span class="eyebrow">Scene</span><div id="scenes" class="scene-list"></div></div>
+      <div id="overlay-row" class="overlay-row" role="group" aria-label="Stream overlay" hidden>
+        <span class="eyebrow">Overlay</span>
+        <div class="scene-list">
+          <button type="button" id="b-ov-bar" class="chip-btn" aria-pressed="false" title="Team names, heroes, souls and the match clock, at the top of the stream">Team bar</button>
+          <button type="button" id="b-ov-card" class="chip-btn" aria-pressed="false" title="The hero on camera, at the bottom left of the stream">Player card</button>
+          <button type="button" id="b-ov-popups" class="chip-btn" aria-pressed="false" title="Objectives a team wins, under the team bar for a few seconds">Pop-ups</button>
+          <button type="button" id="b-ov-feed" class="chip-btn" aria-pressed="false" title="The last kills, at the top right of the stream">Kill feed</button>
+        </div>
+        <p id="ov-note" class="clips-note" role="status"></p>
+      </div>
       <ol id="clips" class="clip-list"></ol>
     </section>
   </main>
@@ -229,6 +261,120 @@
         <button type="submit" class="btn btn-primary">Connect</button>
         <button type="button" id="obs-off" class="btn btn-danger" hidden>Disconnect</button>
         <button type="button" id="obs-close" class="btn btn-ghost">Cancel</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="scene-dialog" class="card ornate" aria-labelledby="sd-h">
+    <form id="scene-form" autocomplete="off">
+      <h2 id="sd-h">Scenes</h2>
+      <p>The preview shows what viewers will see. Nothing changes on stream until you press Put on stream.</p>
+      <div class="scene-grid">
+        <div class="scene-fields">
+          <div class="st-scenes" role="group" aria-label="Scene">
+            <button type="button" class="chip-btn" data-pick="live">Live match</button>
+            <button type="button" class="chip-btn" data-pick="soon">Starting soon</button>
+            <button type="button" class="chip-btn" data-pick="casters">Casters</button>
+            <button type="button" class="chip-btn" data-pick="matchup">Match-up</button>
+            <button type="button" class="chip-btn" data-pick="key">Key players</button>
+            <button type="button" class="chip-btn" data-pick="break">Break</button>
+            <button type="button" class="chip-btn" data-pick="result">Game result</button>
+            <button type="button" class="chip-btn" data-pick="mvp">MVP</button>
+            <button type="button" class="chip-btn" data-pick="winner">Series winner</button>
+          </div>
+          <div id="sd-fields" class="scene-fields">
+            <div id="sd-timer">
+              <label class="label" for="sd-minutes">Countdown, minutes</label>
+              <input id="sd-minutes" class="input" type="number" min="1" max="180" step="1" placeholder="None">
+            </div>
+            <div id="sd-mvp">
+              <label class="label" for="sd-mvp-who">Player</label>
+              <select id="sd-mvp-who" class="input"></select>
+            </div>
+            <div id="sd-key">
+              <label class="label" id="sd-key-amber-l" for="sd-key-amber"></label>
+              <select id="sd-key-amber" class="input"></select>
+              <label class="label" id="sd-key-sapphire-l" for="sd-key-sapphire"></label>
+              <select id="sd-key-sapphire" class="input"></select>
+            </div>
+            <div id="sd-casters" role="group" aria-label="Casters">
+              <div class="caster-row"><input class="input" maxlength="40" placeholder="Name" aria-label="Caster 1, name" spellcheck="false"><input class="input" maxlength="40" placeholder="Role" aria-label="Caster 1, role" spellcheck="false"><label class="gr-check"><input type="checkbox" checked aria-label="Caster 1, webcam"> Webcam</label></div>
+              <div class="caster-row"><input class="input" maxlength="40" placeholder="Name" aria-label="Caster 2, name" spellcheck="false"><input class="input" maxlength="40" placeholder="Role" aria-label="Caster 2, role" spellcheck="false"><label class="gr-check"><input type="checkbox" checked aria-label="Caster 2, webcam"> Webcam</label></div>
+              <div class="caster-row"><input class="input" maxlength="40" placeholder="Name" aria-label="Caster 3, name" spellcheck="false"><input class="input" maxlength="40" placeholder="Role" aria-label="Caster 3, role" spellcheck="false"><label class="gr-check"><input type="checkbox" checked aria-label="Caster 3, webcam"> Webcam</label></div>
+              <div class="caster-row"><input class="input" maxlength="40" placeholder="Name" aria-label="Caster 4, name" spellcheck="false"><input class="input" maxlength="40" placeholder="Role" aria-label="Caster 4, role" spellcheck="false"><label class="gr-check"><input type="checkbox" checked aria-label="Caster 4, webcam"> Webcam</label></div>
+            </div>
+            <label class="label" for="sd-event">Event</label>
+            <input id="sd-event" class="input" maxlength="60" spellcheck="false">
+            <label class="label" for="sd-round">Round</label>
+            <input id="sd-round" class="input" maxlength="40" placeholder="Semifinal" spellcheck="false">
+            <p id="sd-hint" class="muted"></p>
+          </div>
+          <div id="gr" class="scene-fields" hidden>
+            <p id="gr-seen" role="status"></p>
+            <label class="label" for="gr-time">Length</label>
+            <input id="gr-time" class="input" placeholder="38:05" maxlength="8" inputmode="numeric" spellcheck="false">
+            <label class="gr-check"><input id="gr-stats" type="checkbox"> Show the players' stats</label>
+            <span class="label">Who won?</span>
+            <button type="button" id="gr-amber" class="btn gr-win amber"></button>
+            <button type="button" id="gr-sapphire" class="btn gr-win sapphire"></button>
+            <p class="muted">Pressing one adds the game to the list and to the series score.</p>
+            <ol id="gr-list" class="gr-list"></ol>
+          </div>
+        </div>
+        <div id="sd-preview" class="scene-preview" aria-label="Preview"><p id="sd-game"></p><div id="sd-stage"></div></div>
+      </div>
+      <p id="sd-error" class="obs-error" role="alert"></p>
+      <div class="setup-row">
+        <button type="submit" id="sd-put" class="btn btn-primary">Put on stream</button>
+        <button type="button" id="sd-close" class="btn btn-ghost">Close</button>
+        <span id="sd-now" class="muted"></span>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="setup-dialog" class="card ornate" aria-labelledby="ms-h">
+    <form id="setup-form" autocomplete="off">
+      <h2 id="ms-h">Match setup</h2>
+      <p>Shown on the stream's team bar and scenes. Nothing changes on stream until you press Update stream.</p>
+      <div class="sides">
+        <fieldset class="side-form amber">
+          <legend>Amber side</legend>
+          <label class="label" for="ms-amber-name">Team name</label>
+          <input id="ms-amber-name" class="input" maxlength="40" placeholder="Amber" spellcheck="false">
+          <label class="label" for="ms-amber-wins">Games won</label>
+          <input id="ms-amber-wins" class="input" type="number" min="0" max="0" step="1" value="0" required>
+          <div class="logo-form">
+            <span class="logo-box"><img id="ms-amber-logo" alt="Amber side logo" hidden></span>
+            <label class="chip-btn" for="ms-amber-file">Choose logo</label>
+            <input id="ms-amber-file" class="sr" type="file" accept="image/*">
+            <button type="button" id="ms-amber-clear" class="chip-btn" hidden>Remove</button>
+          </div>
+        </fieldset>
+        <fieldset class="side-form sapphire">
+          <legend>Sapphire side</legend>
+          <label class="label" for="ms-sapphire-name">Team name</label>
+          <input id="ms-sapphire-name" class="input" maxlength="40" placeholder="Sapphire" spellcheck="false">
+          <label class="label" for="ms-sapphire-wins">Games won</label>
+          <input id="ms-sapphire-wins" class="input" type="number" min="0" max="0" step="1" value="0" required>
+          <div class="logo-form">
+            <span class="logo-box"><img id="ms-sapphire-logo" alt="Sapphire side logo" hidden></span>
+            <label class="chip-btn" for="ms-sapphire-file">Choose logo</label>
+            <input id="ms-sapphire-file" class="sr" type="file" accept="image/*">
+            <button type="button" id="ms-sapphire-clear" class="chip-btn" hidden>Remove</button>
+          </div>
+        </fieldset>
+      </div>
+      <div class="setup-row">
+        <label class="label" for="ms-bestof">Series</label>
+        <select id="ms-bestof" class="input">
+          <option value="">No series score</option><option value="1">Best of 1</option><option value="3">Best of 3</option><option value="5">Best of 5</option><option value="7">Best of 7</option>
+        </select>
+        <button type="button" id="ms-swap" class="chip-btn" title="The teams changed sides: swaps names, logos and games won">Swap sides</button>
+        <button type="button" id="ms-new" class="chip-btn" title="Games won back to 0 and the list of games emptied; names and logos stay">New series</button>
+        <button type="button" id="ms-reset" class="chip-btn">Clear all</button>
+      </div>
+      <p id="ms-error" class="obs-error" role="alert"></p>
+      <div class="setup-row">
+        <button type="submit" id="ms-save" class="btn btn-primary">Update stream</button>
+        <button type="button" id="ms-close" class="btn btn-ghost">Close</button>
       </div>
     </form>
   </dialog>

@@ -272,7 +272,7 @@ async function spectate(args: string[]) {
     leadSec: num('lead', values.lead, null), anticipationSec: anticipation, plan: !values['no-plan'],
     framing: !!values.framing, overview: !!values.overview, cleanFeed: !!values['clean-feed'],
     restoreCfg: values['clean-feed'] && port !== null ? restoreCfgPath() : null,
-    controlPort: control,
+    controlPort: control, objectives: true,
     obs: obs ? { address: obs, password: env('OBS_PASSWORD') ?? null } : null, autoClips: !values['no-auto-clips'], clipKills,
     playcast: !!values.playcast, picture: watch, tvDebug: !values['no-tv-debug'], signal: stopSignal(),
     thisPc: pcAccounts(systemSteamReader()),
@@ -308,7 +308,7 @@ function report(args: string[]) {
   const saved = saveReport({
     dataDir, settingsPath, recordingsDir: resolve(dataDir, s.outDir), steamDir: steamRoot(steam),
     deadlockDir: s.deadlockDir ? resolve(dataDir, s.deadlockDir) : findDeadlock(steam),
-    version: values['app-version'] ?? 'run from source', secrets: [key, s.obsPassword, env('OBS_PASSWORD')].filter((x): x is string => !!x),
+    version: values['app-version'] ?? 'run from source', secrets: [key, s.overlayKey, s.obsPassword, env('OBS_PASSWORD')].filter((x): x is string => !!x),
   }, values.out ? userPath(values.out) : base);
   console.log(values.app ? appLine({ t: 'report', ...saved }) : `Saved ${saved.path} (${saved.files} files). Share it privately: crash dumps can hold personal details.`);
 }

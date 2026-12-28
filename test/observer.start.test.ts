@@ -209,6 +209,35 @@ describe('observer start: the whole launcher', () => {
     return { code, o: got as SpectateOptions | null };
   };
 
+  it("gives the desktop app's control room a fixed port and keeps the overlay's key, so its link in OBS stays the same", async () => {
+    const path = tempSettings();
+    const run = async (free: (prefer: number) => number) => {
+      const f = fake({ answers: ['41234567', ''] });
+      let got: SpectateOptions | null = null;
+      await runStart({ settingsPath: path, deps: { ...f.deps, freePort: async (p) => free(p) }, spectate: async (o) => { got = o; }, apiUrl: 'http://api.invalid', onControlRoom: () => {} });
+      return { o: got as SpectateOptions | null, text: f.text() };
+    };
+    const first = await run((p) => p);
+    const room = (r: typeof first) => r.o!.room!.o;
+    expect(room(first).port).toBe(41730);
+    expect(first.o).toMatchObject({ overlay: { teamBar: true, card: true, popups: true, feed: true }, objectives: true });
+    expect(room(first).overlayKey).toMatch(/^[\w-]{32}$/);
+    expect(first.text).not.toContain(room(first).overlayKey);
+    first.o!.onOverlay!({ teamBar: true, card: false, popups: false, feed: false });
+    const show = { event: 'Cup', round: null, bestOf: 5 as const, amber: { name: 'A', logo: null, wins: 2 }, sapphire: { name: 'B', logo: null, wins: 0 } };
+    room(first).onShow!(show);
+    const stage = { scene: 'break' as const, endsAt: null, at: Date.now() };
+    room(first).onStage!(stage);
+    const second = await run((p) => p);
+    expect(second.o).toMatchObject({ overlay: { teamBar: true, card: false, popups: false, feed: false } });
+    expect(room(second)).toMatchObject({ port: 41730, overlayKey: room(first).overlayKey, show, stage });
+    // The port is taken: another for this start, said, and not kept.
+    const third = await run(() => 50123);
+    expect(room(third).port).toBe(50123);
+    expect(third.text).toMatch(/Port 41730 is taken/);
+    expect(loadSettings(path).settings.overlayPort).toBe(41730);
+  });
+
   it('asks only for the match and how the client watches, then starts the spectator and remembers the match', async () => {
     const path = tempSettings();
     const first = fake({ answers: ['abc', '41234567', ''] });

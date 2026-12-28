@@ -1,0 +1,228 @@
+import { TICKS_PER_SECOND, type HeroStats, type KillEvent, type WorldFrame } from './frames.js';
+import type { ObjectiveLog, Popup, Rejuv } from './objectives.js';
+import type { AbilityKit, ItemKind } from './portraits.js';
+import type { GameTeam, Side } from './show.js';
+import type { SyncSource } from './sync.js';
+
+/**
+ * The stream overlay's data: the team bar, the player card, the kill feed and the pop-ups for objective wins (the page is `web/control/overlay.html`, a browser source in
+ * OBS). Telemetry runs ahead of the picture, so everything here comes from the moment the picture has reached, never from
+ * the newest telemetry: a viewer must not see a death or a health bar move before it happens on screen. When that moment
+ * isn't known, nothing is shown.
+ */
+
+/** Hero state is kept this often, in game seconds, so the overlay is at most this much late on top of its margin. */
+const STEP_SEC = 0.25;
+/** How long it is kept. The picture has been measured up to 99 s behind telemetry (OBSERVER.md, sixth run). */
+const KEEP_SEC = 300;
+/** Kept state older than this at the picture's moment isn't shown: telemetry has a hole there, or trails the picture. */
+const MAX_AGE_SEC = 5;
+
+/** A kill stays in the feed this long, in game seconds, and this many show at once. */
+export const FEED_SEC = 8;
+const MAX_FEED = 5;
+
+/** Shown this much later than the picture's clock says, by how far off that clock can be. */
+export const BEHIND_ESTIMATED_SEC = 5;
+export const BEHIND_UNSURE_SEC = 3;
+export const BEHIND_LOG_SEC = 1.5;
+
+export interface OverlayHero {
+  controller: number; slot: number | null; name: string | null; team: number; heroId: number | null;
+  alive: boolean; health: number | null; netWorth: number | null; ultReady: boolean | null; stats: HeroStats;
+}
+/** `kills`: the last few seconds', oldest first. */
+export interface OverlayMoment { time: number; tick: number; heroes: OverlayHero[]; kills: KillEvent[] }
+
+/** The heroes' recent state by game time. */
+export class OverlayHistory {
+  private kept: Array<Omit<OverlayMoment, 'kills'>> = [];
+  private kills: KillEvent[] = [];
+
+  add(frame: Pick<WorldFrame, 'time' | 'tick' | 'heroes' | 'kills'>) {
+    // Time went back (another match on the same stream): what was kept after this moment never happens.
+    while (this.kept.length && this.kept[this.kept.length - 1]!.time > frame.time) this.kept.pop();
+    while (this.kills.length && this.kills[this.kills.length - 1]!.time > frame.time) this.kills.pop();
+    // Before the frames in between are skipped: a kill is in one frame only.
+    this.kills.push(...frame.kills);
+    const last = this.kept[this.kept.length - 1];
+    if (last && frame.time - last.time < STEP_SEC) return;
+    this.kept.push({
+      time: frame.time, tick: frame.tick,
+      heroes: frame.heroes.map((h) => ({
+        controller: h.controller, slot: h.slot, name: h.name, team: h.team, heroId: h.heroId,
+        alive: h.alive, health: h.health, netWorth: h.netWorth, ultReady: h.ultReady, stats: h.stats,
+      })),
+    });
+    const from = this.kept.findIndex((m) => m.time >= frame.time - KEEP_SEC);
+    if (from > 0) this.kept.splice(0, from);
+    while (this.kills.length && this.kills[0]!.time < frame.time - KEEP_SEC - FEED_SEC) this.kills.shift();
+  }
+
+  /** The newest moment kept. */
+  get end(): number | null { return this.kept[this.kept.length - 1]?.time ?? null; }
+
+  /** The newest state at or before game time `t`, never a later one; null without one from the last few seconds before it. */
+  at(t: number): OverlayMoment | null {
+    let lo = 0; let hi = this.kept.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (this.kept[mid]!.time <= t) lo = mid + 1; else hi = mid; }
+    const m = this.kept[lo - 1];
+    // Kills up to the same moment, so one shows together with its death on the bar.
+    return m && t - m.time <= MAX_AGE_SEC ? { ...m, kills: this.kills.filter((k) => k.time <= m.time && m.time - k.time <= FEED_SEC) } : null;
+  }
+}
+
+/** What the session knows about the picture now. */
+export interface OverlayInput {
+  /** The roster check is still running (or this PC plays): nothing may be shown. */
+  gated: boolean;
+  /** The picture is a lobby spectator slot, which runs ahead of telemetry. */
+  lobby: boolean;
+  /** The game time the picture shows, by its clock, and where that clock comes from. */
+  clientTime: number | null; source: SyncSource | null;
+  /** The clock may be a few seconds off; it is placed by the client's log file (whole seconds). */
+  unsure: boolean; coarse: boolean;
+  /** The client's picture has stopped, so its clock runs on without it. */
+  stopped: boolean;
+  /** Telemetry stopped arriving. */
+  stale: boolean;
+  /** The hero the camera is on; null when unknown, or when it shows no single hero. */
+  onAir: number | null;
+}
+export interface OverlaySwitches { teamBar: boolean; card: boolean; popups: boolean; feed: boolean }
+
+export interface OverlayTeam {
+  /** The heroes' sums; null while one hero's is unknown. */
+  souls: number | null; kills: number | null;
+  /** The team's Rejuvenator; null without one, or when it isn't known. */
+  rejuv: Rejuv | null;
+  heroes: Array<{ controller: number; heroId: number | null; hero: string | null; alive: boolean; hpRatio: number | null; ultReady: boolean }>;
+}
+/** `tier` null: not trained yet. The fourth is the ultimate. */
+export interface OverlayAbility { id: number; tier: number | null }
+export interface OverlayCard {
+  controller: number; team: number; heroId: number | null; hero: string | null; name: string | null; alive: boolean;
+  hpRatio: number | null; health: number | null; level: number | null; souls: number | null;
+  kills: number | null; deaths: number | null; assists: number | null; heroDamage: number | null; lastHits: number | null;
+  ultReady: boolean; ultIn: number | null;
+  /** The hero's four abilities in key order; null while it isn't known which they are. */
+  abilities: OverlayAbility[] | null;
+  items: Array<{ id: number; kind: ItemKind }>;
+}
+/** The public game data the card needs (portraits.ts); null for what isn't loaded or known. */
+export interface OverlayCatalog { kit(heroId: number): AbilityKit | null; itemKind(id: number): ItemKind | null }
+export interface FeedHero { controller: number; team: number; heroId: number | null; hero: string | null; name: string | null }
+/** `killer` null: no player got the kill (a guardian, a trooper), or it isn't known who did. */
+export interface FeedKill { id: string; killer: FeedHero | null; assists: FeedHero[]; victim: FeedHero; firstBlood: boolean }
+export interface OverlayView {
+  bar: { time: number; amber: OverlayTeam; sapphire: OverlayTeam } | null;
+  card: OverlayCard | null;
+  /** Objectives just won, newest first. */
+  popups: Popup[];
+  /** The last kills, newest first. */
+  feed: FeedKill[];
+}
+
+/** Why the overlay has nothing to show, or null when it does. */
+export function overlayHidden(i: OverlayInput): string | null {
+  if (i.gated) return 'the roster check is still running';
+  if (i.lobby) return 'a lobby spectator slot runs ahead of telemetry';
+  if (i.clientTime === null || i.source === null || i.source === 'assumed') return 'the picture delay is unknown';
+  if (i.stopped) return 'the picture has stopped';
+  if (i.stale) return 'telemetry has stopped';
+  return null;
+}
+
+/** The game time to show: the picture's, less a margin for how sure its clock is. Null when nothing may be shown. */
+export function overlayTime(i: OverlayInput): number | null {
+  if (overlayHidden(i) !== null) return null;
+  return i.clientTime! - (i.source === 'estimated' ? BEHIND_ESTIMATED_SEC : i.unsure ? BEHIND_UNSURE_SEC : i.coarse ? BEHIND_LOG_SEC : 0);
+}
+/** The state to show. */
+export function overlayMoment(history: OverlayHistory, i: OverlayInput): OverlayMoment | null {
+  const t = overlayTime(i);
+  return t === null ? null : history.at(t);
+}
+
+/** How the match stands at a moment, for the match-up and the game's result. `ended`: the Patron has fallen, to `winner`. */
+export interface MatchScore extends Record<Side, GameTeam> { time: number; ended: boolean; winner: Side | null }
+
+/**
+ * The score at game time `t`. Telemetry goes on for about 40 s after the Patron falls, so from then on it's the score at
+ * the fall: in two recorded matches its kills, deaths and assists were the official ones for all 24 players.
+ */
+export function matchScore(history: OverlayHistory, wins: ObjectiveLog, t: number, heroName: (id: number) => string): MatchScore | null {
+  const now = history.at(t);
+  if (!now?.heroes.length) return null;
+  const fell = wins.patron(now.tick);
+  // To a tenth, as a tick is 0.016 s: 25:00 must not read as 24:59.
+  const time = fell ? Math.round((now.time - (now.tick - fell.tick) / TICKS_PER_SECOND) * 10) / 10 : now.time;
+  const m = fell ? history.at(time) ?? now : now;
+  const team = (n: number): GameTeam => {
+    const heroes = m.heroes.filter((h) => h.team === n).sort((a, b) => (a.slot ?? 99) - (b.slot ?? 99) || a.controller - b.controller);
+    return {
+      souls: total(heroes, (h) => h.netWorth), kills: total(heroes, (h) => h.stats.kills),
+      players: heroes.map((h) => ({
+        name: h.name, heroId: h.heroId, hero: h.heroId === null ? null : heroName(h.heroId),
+        kills: h.stats.kills, deaths: h.stats.deaths, assists: h.stats.assists, heroDamage: h.stats.heroDamage, souls: h.netWorth,
+      })),
+    };
+  };
+  return { time, ended: fell !== null, winner: fell && (fell.team === 2 ? 'amber' : 'sapphire'), amber: team(2), sapphire: team(3) };
+}
+
+/** A team's sum. With a hero missing it would be a wrong number, not an old one: null then. */
+const total = (heroes: OverlayHero[], of: (h: OverlayHero) => number | null) => heroes.reduce<number | null>((a, h) => { const v = of(h); return a === null || v === null ? null : a + v; }, heroes.length ? 0 : null);
+
+/** What the overlay page draws. `heroName`: a hero's name by id. `wins`: the objectives (objectives.ts), when they're read. */
+export function overlayView(m: OverlayMoment | null, onAir: number | null, on: OverlaySwitches, heroName: (id: number) => string, catalog: OverlayCatalog, wins: ObjectiveLog | null = null): OverlayView {
+  if (!m) return { bar: null, card: null, popups: [], feed: [] };
+  const rejuv = wins?.rejuv(m.tick, m.time);
+  const named = (id: number | null) => (id === null ? null : heroName(id));
+  const team = (n: number, rejuv: Rejuv | null): OverlayTeam => {
+    const heroes = m.heroes.filter((h) => h.team === n).sort((a, b) => (a.slot ?? 99) - (b.slot ?? 99) || a.controller - b.controller);
+    return {
+      souls: total(heroes, (h) => h.netWorth), kills: total(heroes, (h) => h.stats.kills), rejuv,
+      heroes: heroes.map((h) => ({ controller: h.controller, heroId: h.heroId, hero: named(h.heroId), alive: h.alive, hpRatio: life(h).hpRatio, ultReady: ultUp(h) })),
+    };
+  };
+  const h = on.card && onAir !== null ? m.heroes.find((x) => x.controller === onAir) : undefined;
+  return {
+    bar: on.teamBar && m.heroes.length ? { time: m.time, amber: team(2, rejuv?.amber ?? null), sapphire: team(3, rejuv?.sapphire ?? null) } : null,
+    card: h ? card(h, named(h.heroId), catalog) : null,
+    popups: on.popups && wins ? wins.popups(m.tick, (c) => m.heroes.find((x) => x.controller === c)?.team ?? null) : [],
+    feed: on.feed ? feed(m, named) : [],
+  };
+}
+
+function feed(m: OverlayMoment, named: (id: number | null) => string | null): FeedKill[] {
+  const who = (controller: number | null): FeedHero | null => {
+    const h = m.heroes.find((x) => x.controller === controller);
+    return h ? { controller: h.controller, team: h.team, heroId: h.heroId, hero: named(h.heroId), name: h.name } : null;
+  };
+  return m.kills.slice().reverse().flatMap((k) => {
+    const victim = who(k.victim);
+    if (!victim) return [];
+    const killer = k.attacker === k.victim ? null : who(k.attacker);
+    return [{ id: `${k.tick}-${victim.controller}`, killer, assists: k.assisters.flatMap((c) => who(c) ?? []), victim, firstBlood: k.firstBlood }];
+  }).slice(0, MAX_FEED);
+}
+
+const ultUp = (h: OverlayHero) => h.alive && h.ultReady === true;
+/** Health, and its share of the highest seen (`healthPeak`). A dead hero's pawn can still report some. */
+function life(h: OverlayHero) {
+  const health = h.alive ? h.health : 0; const peak = h.stats.healthPeak;
+  return { health, hpRatio: health === null || !peak ? null : Math.max(0, Math.min(1, health / peak)) };
+}
+
+function card(h: OverlayHero, hero: string | null, catalog: OverlayCatalog): OverlayCard {
+  const { level, kills, deaths, assists, heroDamage, lastHits, ultIn } = h.stats;
+  const kit = h.heroId === null ? null : catalog.kit(h.heroId);
+  return {
+    controller: h.controller, team: h.team, heroId: h.heroId, hero, name: h.name, alive: h.alive,
+    ...life(h), level, souls: h.netWorth,
+    kills, deaths, assists, heroDamage, lastHits, ultReady: ultUp(h), ultIn,
+    abilities: kit && kit.map((id) => ({ id, tier: h.stats.abilities.find((a) => a.id === id)?.tier ?? null })),
+    items: h.stats.items.flatMap((id) => { const kind = catalog.itemKind(id); return kind ? [{ id, kind }] : []; }),
+  };
+}

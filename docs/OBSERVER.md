@@ -507,7 +507,7 @@ the match (`matchFrom`: `client` or `typed`), Deadlock's folder (`deadlockDir`; 
 `downloadAhead` (how many fragments ahead, 0 to 8; 3 by default, 0 turns it off), `aheadLiveEventsUrl` (its live-events,
 `http://localhost:3002`) and `proxyPort` (3129), `plan` (`true` by default; `false` is `--no-plan`), and `framing`, `overview` and
 `cleanFeed` (the P3 options below; `false` by default), and `controlPort` (the control API below; `null`, off, by default), and `obsAddress`, `obsPassword`,
-`autoClips` and `clipKills` (OBS, below). A
+`autoClips` and `clipKills` (OBS, below), and `overlayTeamBar`, `overlayCard`, `overlayKey` and `overlayPort` (the stream overlay, below). A
 correction typed during a run (`:offset`, `:target`) is saved there for next time. `DEADLOCK_API_KEY` stays in `.env`.
 
 ### Following the client
@@ -991,7 +991,9 @@ can run unattended; `:quit` or Ctrl+C does.
 The first piece of the broadcast tools (a control room, a phone remote, overlays): one way in for every screen, built on the
 commands above, so a screen can do what the terminal does and nothing the agent doesn't already guard. `--control 3131` (or
 `"controlPort": 3131` in the launcher's settings) starts a small HTTP server in the spectator, `control.ts`, with Node's own
-`http` and no new dependency. Without it nothing listens, as before.
+`http` and no new dependency. Without it nothing listens, as before. With the launcher and the desktop app the server
+belongs to the whole start (`room.ts`): each match plugs into it, and between matches the page, the overlay, the match
+setup and the scenes go on working. Remote access and the log lines still end with their match.
 
 - **Local by default.** It listens on `127.0.0.1` and answers only requests that name it (`127.0.0.1:<port>` or
   `localhost:<port>`, against DNS rebinding) and carry `Authorization: Bearer <token>`. The spectator prints the token at
@@ -999,7 +1001,8 @@ commands above, so a screen can do what the terminal does and nothing the agent 
   a new one. A request from another site's page (its `Origin`) is refused, and there are no CORS headers, so a web page
   can't drive the camera through the browser. The API carries telemetry ahead of the picture (who the director wants next,
   the run's log), which must stay with the staff. The optional phone listener below uses separate credentials.
-- `GET /api/state`: JSON. While the roster is being checked, only `{ gate }`, as the terminal shows. Then: the hold and
+- `GET /api/state`: JSON. Always `stage` (the scene on stream and the seconds left). Between matches only `idle` besides. While the
+  roster is being checked, only `{ gate }`, as the terminal shows. Then: the hold and
   pause, the hero on air, the director's mode, action, reason and the hero it wants, the picture (where it comes from, the
   delay and where it came from, the game time it shows, the newest telemetry), the console's state, counts of cuts, queued
   decisions, framing lines and overviews, the clean feed's state, the targeting, and the roster (entity index, slot, name,
@@ -1012,17 +1015,29 @@ commands above, so a screen can do what the terminal does and nothing the agent 
   which only the terminal sends, and an empty line (use `:mark` for a kill on screen).
 - `GET /api/events`: server-sent events, `state` (the snapshot above) every second and `log` (`{at, line}`) for each line
   the run prints. Send the token as a header: read it with `fetch`, not `EventSource`, which can't send one. At most 8 at once.
-- `GET /`, `/app.js`, `/style.css`: the control room page (below), without the token. It holds no data. Nothing else in its
+- `GET /overlay` (with its files), `GET /api/overlay` and `GET /api/overlay/show`: the stream overlay (below), with its own key.
+- `GET /icon/<id>`: an ability's or item's icon for the overlay, without a key, this PC only.
+- `GET` and `POST /api/show`: the match setup for the overlay (below), this PC only.
+- `GET /api/game`: the setup, the match-up's players (`lineup`) and the match last shown (`seen`: its score at the picture, whether it has
+  ended there, and who won when that's known). `POST` with `{"winner": "amber"|"sapphire", "time", "stats"}` adds a finished game (`time` in
+  seconds; `stats` true: with the players' numbers), `{"remove": 0}` takes one off the list and `{"turn": 0}` gives it to the other team. This PC only.
+- `POST /api/scene` with `{"scene": "live"|"soon"|"casters"|"matchup"|"key"|"break"|"result"|"mvp"|"winner", "seconds", "event", "round"}`: puts a scene on stream (below), this PC only. All
+  but `scene` can be left out. `key` takes `"key": {"amber": 0, "sapphire": 0}` (places in `pool` of `GET /api/game`) and `mvp` takes
+  `"mvp": {"side": "amber", "player": 0}` (a place in the last game's stats). `casters` takes up to four `"casters": [{"name", "role", "cam"}]`. `{"names": true}` alone shows the
+  casters' names over the live match for 12 s, and `false` takes them off.
+- `GET /`, `/app.js`, `/style.css`, `/scenes.js`, `/scenes.css`: the control room page (below), without the token. It holds no data. Nothing else in its
   folder is served.
-- `GET /hero/<hero id>/icon` and `/hero/<hero id>/card`: a hero's portrait for the page, also without the token. An
+- `GET /hero/<hero id>/icon`, `/card`, `/gloat` and `/render`: a hero's portrait for the page, also without the token. An
   `<img>` can't send one, and a portrait is the same public art for everyone. `portraits.ts` fetches it from
   deadlock-api (`GET /v1/assets/heroes`, then the image) the first time a screen asks, and keeps it in memory for the run.
-  - `icon` is `icon_image_small`, a 128×128 face; `card` is `icon_hero_card`, the 280×380 card portrait. WebP when
-    offered.
+  - `icon` is `icon_image_small`, a 128×128 face; `card` is `icon_hero_card`, the 280×380 card portrait; `gloat` is
+    `hero_card_gloat`, the same size, the hero celebrating. All 42 playable heroes have both, with a clear background (checked
+    2026-12-28). WebP when offered.
+  - `render` is a large picture from the folder `observer-renders` (**Hero renders** below); 404 when it has none.
   - Only raster images (WebP, PNG, JPEG) over https, at most 1 MB: an SVG from this server's address could run script.
   - Nothing is fetched until a screen asks. A failure is kept for a minute, then tried again; until then the answer is
     404 and the page shows the hero's letters.
-  - No artwork is stored in the repository or on disk.
+  - No artwork is stored in the repository, and none is written to disk.
 
 ```powershell
 $h = @{ Authorization = 'Bearer <token>' }
@@ -1076,6 +1091,128 @@ On 28 December 2026 also with a real OBS 32.2.1 on the same PC and a made-up fig
 asked for and an automatic one, both saved as whole 1080p files with sound. Then, with the keyframe allowance and a 20 s buffer, a made-up 60 s fight was saved in two
 parts, each asked for 7.5 s after its first kill, in files of 17.8 and 15.2 s; and the scene buttons switched to another scene and
 back. Not yet with a real OBS: a refused password, reconnecting, a buffer of 45 s, and a live match.
+
+### Stream overlay
+
+A transparent page for OBS with four pieces: the **team bar** (teams, heroes, kills, souls, the match clock and the souls lead) at the top, **pop-ups** under it when a team wins an objective, the **kill feed** at the top right, and the **player card** (the hero on camera) at the bottom left.
+
+In the team bar the dead are struck out, a small bar under each hero is their health, and a red diamond on one means their ultimate is ready.
+A team's kills are its heroes' kills added up. The souls lead is in the colour of the team that's ahead.
+
+The kill feed shows up to five kills, newest first, for 8 s of game time each: the killer, small portraits of who assisted, and the victim, each in
+their team's colour. The first blood is named. "DIED" means no player is known to have got the kill. A kill shows together with its death on the bar.
+
+**Objectives** (`objectives.ts`). While a team has the Rejuvenator, a marker under its half of the bar shows the charges left and the time.
+A pop-up in the winner's colour stays 7 s for the Rejuvenator (taken, or stolen from the team that killed the Mid-Boss), the Rift, the Soul Urn,
+guardians, walkers, base guardians, shrines and the Patron; the Mid-Boss's death has no team. At most three show at once, and wins of one kind
+within 10 s are counted in one. live-events doesn't say who won the first three, so all of this comes from deadlock-api's live SQL endpoint
+([evidence](API_FEASIBILITY.md); the urn's winner is inferred from its payout). It opens four streams on the same public broadcast after the
+roster check, and needs the broadcast's address. If it fails, the log says so and only the marker and pop-ups are missing. The camera never uses it.
+
+The card shows the player, hero, level, souls, health, kills / deaths / assists, hero damage (DMG), last hits (LH), the four abilities with a
+mark for each of their three upgrades, and the items, underlined by kind (orange weapon, green vitality, purple spirit). The ultimate counts
+down its cooldown and turns red when it's ready; an ability not trained yet is faded. What the telemetry doesn't have isn't there: cooldowns
+of the other three abilities and of items, unspent souls, and the respawn time. Healing is left out, since what the stream's two healing
+totals count is unclear.
+
+The health bars are measured against the highest health seen since the stream last changed `max_health`, because that figure lags: in two
+recordings a hero's health was above it in 23–95 % of updates, up to three times as high, and the bar would have stayed full while they were
+hurt. So the bar can still be a little off, and the number is the health itself. The director still uses the reported maximum.
+
+Icons come from deadlock-api while the spectator runs (`portraits.ts`); none are in the repository. Without them the tiles stay dark, and
+without its ability and item lists the card shows the ultimate as text and no items.
+
+1. Control room, the stream strip at the top: **Copy OBS link** (this PC only).
+2. OBS on the same PC: add a **Browser** source, paste the link, width 1920, height 1080, above the game capture. Turn on "Refresh browser
+   when scene becomes active": a source loaded before the spectator ran stays empty until it's refreshed.
+3. On the Clips card, **Team bar**, **Player card**, **Pop-ups** and **Kill feed** turn each piece on and off (`:overlay bar|card|popups|feed on|off`, host only). The choice is kept.
+
+**Match setup** (the stream strip; host only) sets each side's team name, logo and games won, and the series length (best of 1, 3, 5 or 7).
+Nothing changes on stream until **Update stream**. **Swap sides** is for teams that change sides between games. Without a name the side's own
+shows; the score boxes show from a best of 3. The score is yours: type it here, or confirm each winner under **Game result** (below), which
+counts the win too. **Swap sides** moves the games already won along with their teams. **New series** clears the score and the list of games
+and keeps the names and logos. A logo can be any picture the
+browser opens; the page makes it a PNG of at most 256 px, and it shows at 46 px on the side's colour, so a logo with a transparent background
+suits best. It's all kept in `observer-match.json` beside the settings (not committed), for the next match and start; with `spectate
+--control` it lasts for the run.
+
+**Scenes** (the stream strip; host only). A scene fills the whole page, in the same OBS source, so OBS needs no change:
+
+| Scene | Shows |
+|---|---|
+| **Live match** | The game, with the pieces above |
+| **Starting soon** | Both teams, the event, the round, the series length and a countdown |
+| **Casters** | Up to four casters with their names and roles, a see-through space for each webcam, both teams and the score |
+| **Match-up** | Both teams with their players and heroes, once a match has loaded and the picture shows it; until then the names and logos |
+| **Key players** | One player of each team side by side: heroes, kills, deaths, assists, hero damage and souls, the better number brighter |
+| **Break** | A countdown, both teams, their games won, the next game's number (from a best of 3; not once the series is won) and the games so far |
+| **Game result** | The last game's winner, its length and the score, the winners' heroes, and each player's kills, deaths, assists, hero damage and souls |
+| **MVP** | One player of the last game: their hero's picture, kills, deaths, assists, souls, hero damage, where those stand in the game, and their part in the team's kills and damage |
+| **Series winner** | The team that won the series, the score and every game's winner and length |
+
+Pick one, type what it asks for (minutes for a countdown, the event, the round), look at the preview, and press **Put on stream**. Only that changes
+the scene: the observer never does it by itself, not when a match starts, ends or the countdown reaches zero (it then says "Any moment now" or
+"Back any moment"). **+1 min** lengthens a running countdown. While a scene is on, the live pieces are neither shown nor sent to the page.
+
+**Casters.** Type the names and roles under **Casters**; they are kept for the next match. Each webcam stays in OBS, *below* the overlay in the
+source list (and above the game capture), where it shows through its space. The panel gives the size and position to type in OBS (right-click the
+webcam, Transform, Edit Transform) for a 1920×1080 canvas; they change with the number of casters. The spaces are 16:9. Untick **Webcam** for
+someone without one and a hero stands in. A space with nothing under it shows the game.
+**Caster names** in the strip shows the names over the live match, beside the player card, for 12 s; press it again to take them off sooner.
+
+**Who won** is yours to confirm, under **Game result**. Once the match has ended *on stream* the panel fills in its length, ticks the players'
+stats and outlines the likely winner: the team whose attack brought the Patron down. Before that it says only that the match is still running.
+Pressing **<team> won** adds the game to the list and one win to the score; **Put on stream** is a separate press. A game in the list can be given
+to the other team or removed, which corrects the score too. Without a series only the last game is kept, and no score is shown. Games you
+typed into the score only are counted but not listed; Break and Series winner then leave the list of games out.
+
+**MVP** and **Key players** are your choice too. The lists start on a suggestion: the player with the largest share of their team's kills and
+assists, hero damage and souls together, less their share of its deaths. It's the observer's own sum, not the game's. An MVP needs a game
+in the list with its players' stats. Key players come from the match on stream, at the picture's moment, or between matches from the last
+one; their numbers stay as they were when you pressed **Put on stream**.
+
+**Hero art.** Match-up, Key players, Game result, MVP and Series winner show the heroes that were played. Where that
+isn't known, and on Starting soon and Break, the heroes are decoration: a group picked at random, one changing every few seconds.
+
+**Hero renders.** The API's largest hero picture is 280×380, soft when it fills a third of the screen. For the decoration, Key players and MVP put larger
+ones in a folder `observer-renders` beside the settings file: PNG, WebP or JPEG, a clear background, up to 12 MB, named after the hero (`Grey
+Talon.png`, `GreyTalon.webp`) or their ID (`17.png`). They show without a restart; a hero without one keeps the card. The folder is not
+committed: the art is Valve's, so check that you may use what you put there. About 1500 px tall is plenty for a 1080p stream.
+
+**Stats as graphics.** Bars in Game result and MVP are measured against the most in that game, and in Key players against the higher of the two.
+MVP's rings are the player's part in the team's kills (kills and assists) and in its hero damage.
+
+The score is the one at the moment the Patron fell; telemetry goes on for about 40 s after it. At a match's end the picture is still behind
+telemetry, so the observer goes on counting until the picture gets there. If the picture's delay isn't known, or the Patron's fall wasn't
+seen, there is no likely winner. If this PC turns out to be playing in the match, nothing of it is kept.
+
+The strip works between matches while the observer follows a client, and before the first match. A start for one typed match ends with that
+match, and the control room with it. The page then keeps the scene and its countdown, and so it does when the app is closed or restarted: to
+take it off with the app closed, hide the source in OBS. A scene put on in the last 6 hours is still there at the next start
+(`observer-scene.json` beside the settings, not committed); after that it's Live match. Music and webcams stay in OBS.
+
+**Nothing runs ahead of the picture** (`overlay.ts`). Telemetry does, so the spectator keeps the heroes' last 5 minutes and the objective wins, and the overlay gets the
+state at the game time the picture has reached, or up to 0.25 s before it. It never gets a later one.
+
+| Picture delay | Overlay |
+|---|---|
+| Measured, your mark, or set by you | At the picture |
+| From the client's log file, or unsure after a slow buffer line or `:cuts` | 1.5 s or 3 s later |
+| Only estimated | 5 s later, with a warning in the control room: on the sixth run the picture fell to 99 s behind telemetry while the estimate stayed at 4–27 s, so it can still run ahead. A `:mark` fixes that |
+| Unknown or assumed, a lobby spectator slot, a stopped picture, stopped telemetry, the roster check | Hidden; the control room says why |
+
+The card is also hidden while the camera is paused, during an overview, and with the game's console disconnected, since whose view it is
+isn't known then. It follows the spectator's own commands: a hero picked by hand in the game isn't noticed. A team's souls or kills show as "–" while
+one hero's are unknown.
+
+**The link** has its own key after `#`. It reads `/api/overlay` and nothing else: it can't send commands, change scenes or see the state or log. Remote guests
+can't reach it. It stays the same across starts: the launcher keeps the key (`overlayKey`; set it to null for a new one), and the desktop app
+uses port 41730 (`overlayPort`) unless `controlPort` is set. If another program has that port, the app takes a free one for that start and says so.
+With `spectate --control` the key is new each run. Crash reports have the key removed.
+
+Tested in `observer.overlay.test.ts` and `observer.objectives.test.ts`, with whole runs on the synthetic match. The team bar, the card, the kill feed and every scene but Casters were seen in a real OBS (browser source) on a made-up match; the pop-ups, the marker, Casters and the caster names only in a browser. None of it was seen during a live match yet.
+**Not yet on a live match**: where the pieces sit against Deadlock's own spectator display is unchecked, and so is the timing against a real
+picture.
 
 ### Control room
 
@@ -1155,8 +1292,7 @@ took its hero 3.5 s before the fight reached the picture and handed back after i
 the command box, the token prompt and the disconnected state worked. The portraits were checked the same way, with
 deadlock-api's real images, at 1600×900, 1280×800 and phone size. Not yet with a live client. Limits: a cue shows one
 hero, so the director doesn't choose shots within the fight while it runs; the hero stats are telemetry, ahead of the
-picture; in follow mode the server starts again with each match, on the same port and token, and the page reconnects by
-itself.
+picture; in follow mode the server stays up between matches, and the page says it's waiting for one.
 
 ### What it leaves behind
 
@@ -1170,7 +1306,7 @@ app window's last five logs (`logs/app-*.log` in its data folder; ten are kept).
 Nothing is sent anywhere. Deadlock starts `console.log` afresh at every launch, so follow mode copies it to
 `match-<id>-deadlock-log-<stamp>.log` beside the recordings when the game closes during a match (ten are kept).
 
-`app.json` is never included. The API key, the OBS password, control tokens, invite links, Windows user names, Steam IDs and network addresses
+`app.json` is never included. The API key, the OBS password, control tokens, the overlay key, invite links, Windows user names, Steam IDs and network addresses
 are taken out of the logs; player names stay. Dumps are the game's memory and can't be cleaned, so the zip is for sharing privately.
 
 ### Safety
@@ -1326,7 +1462,9 @@ Settled: an `-insecure` client can't use a lobby's spectator slot (the fourth ru
 | The desktop app with a live client (built, §7) | A live run from the app: a live match through deadlock-api with download-ahead, following the client, the API key dialog. Checked on a dry run of a recording only; the whole app's memory over a real run isn't measured yet |
 | Phone remote on a live client (built) | Optional LAN listener and pairing from the control room; tested with synthetic sessions. Still needs a physical phone through Windows Firewall during a live match |
 | OBS clips in a live match (built, §7) | A live run with OBS open: that clips on a measured picture delay hold the whole fight |
-| Overlays for the stream | Hero state at the picture's moment rather than telemetry's, so nothing on stream runs ahead of the match |
+| The stream overlay in a live match (team bar, player card and match setup built, §7) | A live run with it in OBS: its place against the game's own spectator display, and its timing against the picture |
+| Overlay kill feed and fight banner | The overlay checked live first |
+| A casters scene and name strip for the overlay; the other scenes are built (§7) | Being built in stages |
 | Pressing the cut key from a program | Steam's automation clause (Subscriber Agreement 4.C); the observer account owner's decision |
 | Joining a match automatically with a bot account | Steam and game coordinator automation; not planned |
 
@@ -1334,14 +1472,14 @@ Settled: an `-insecure` client can't use a lobby's spectator slot (the fourth ru
 
 `src/observer/` — `frames.ts`, `engagements.ts`, `scoring.ts`, `director.ts`, `planner.ts`, `camera.ts`, `profiles.ts`, `metrics.ts`,
 `run.ts`, `replay.ts`, `service.ts`, `access.ts`, the spectator agent's `netcon.ts`, `sync.ts`, `agent.ts`, `framing.ts`, `spectate.ts`, its control
-API `control.ts` with `upcoming.ts` for the coming fights and the cue (the control room page is `web/control`), `obs.ts` and `clips.ts` for OBS, and its
+API `control.ts` with `upcoming.ts` for the coming fights and the cue (the control room page is `web/control`), `obs.ts` and `clips.ts` for OBS, `overlay.ts` for the stream overlay (its page is there too, and the scenes' drawing, `scenes.js`), `room.ts` for what stays up between matches, `show.ts` for its match setup, and its
 launcher `start.ts` (with `gamelog.ts` for the game's log, `steam.ts` for Steam's folders and accounts, and `keybinds.ts` for the
 numpad fallback), `fetchtest.ts` for the broadcast download test, `relayproxy.ts` for download-ahead, and the `replay`,
 `spectate`, `start`, `keybinds`, `fetchtest` and `ahead` commands in `cli.ts`. `observer.cmd` at the repo root runs `start`, and `observer-fetchtest.cmd` runs `fetchtest`. The listener hook is in
 `live/ingestor.ts` (`LiveListener`), the routes and the WebSocket topic in `app.ts`, the access rule in `auth/rbac.ts`
 (`observerDenial`). Tests with synthetic, labelled fixtures in `test/observer.director.test.ts`, `observer.planner.test.ts`,
 `observer.service.test.ts`, `observer.spectator.test.ts`, `observer.framing.test.ts`, `observer.start.test.ts`, `observer.follow.test.ts`,
-`observer.keybinds.test.ts`, `observer.fetchtest.test.ts`, `observer.relayproxy.test.ts`, `observer.control.test.ts`, `observer.clips.test.ts` and `observer.upcoming.test.ts`. The console is
+`observer.keybinds.test.ts`, `observer.fetchtest.test.ts`, `observer.relayproxy.test.ts`, `observer.control.test.ts`, `observer.clips.test.ts`, `observer.overlay.test.ts` and `observer.upcoming.test.ts`. The console is
 `apps/web/src/pages/ObserverConsole.vue`.
 
 The desktop app (§7, Desktop app) is in `app/`: the window's page in `app/ui` (`index.html`, `app.js`, `activity.js` for the

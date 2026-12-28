@@ -1,0 +1,233 @@
+import { createHash } from 'node:crypto';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+
+/**
+ * The match setup: what the broadcast's staff type in for the stream overlay (team names, logos, the series score). None of
+ * it comes from telemetry, so it can't spoil anything the staff don't. Kept in a file of its own beside the settings.
+ */
+export const BEST_OF = [1, 3, 5, 7] as const;
+export type BestOf = (typeof BEST_OF)[number];
+export interface ShowTeam {
+  /** Null shows the side's own name, Amber or Sapphire. */
+  name: string | null;
+  /** A PNG data URL, made small by the control room page. */
+  logo: string | null;
+  wins: number;
+}
+export type Side = 'amber' | 'sapphire';
+export interface GamePlayer { name: string | null; heroId: number | null; hero: string | null; kills: number | null; deaths: number | null; assists: number | null; heroDamage: number | null; souls: number | null }
+export interface GameTeam { souls: number | null; kills: number | null; players: GamePlayer[] }
+/**
+ * A finished game, its winner confirmed by a person. The sides are the ones the teams have in the setup now, not in that
+ * game: swapping sides swaps them here too, so a game stays with its team. `time`: its length in seconds.
+ */
+export interface Game { winner: Side; time: number | null; stats: Record<Side, GameTeam> | null; mvp: Pick | null }
+/** A player by place in the game's stats. */
+export interface Pick { side: Side; player: number }
+/** One player of each team, as they stood `time` seconds into their match. */
+export interface KeyPlayers { time: number | null; amber: GamePlayer; sapphire: GamePlayer }
+/** Someone who comments on the match. `cam`: the Casters scene leaves a see-through space for their webcam. */
+export interface Caster { name: string; role: string | null; cam: boolean }
+/**
+ * `bestOf` null: no series, so no score is shown. `event` and `round` show on the full-screen scenes. `games`: in order;
+ * the games won can be more than are listed, when they were typed. `key`: the players last put on stream as key players.
+ */
+export interface Show { event: string | null; round: string | null; amber: ShowTeam; sapphire: ShowTeam; bestOf: BestOf | null; games: Game[]; key: KeyPlayers | null; casters: Caster[] }
+
+const MAX_NAME = 40;
+const MAX_EVENT = 60;
+/** Characters in a logo's data URL (about 300 kB of picture). */
+export const MAX_LOGO = 400_000;
+
+export const emptyShow = (): Show => ({ event: null, round: null, amber: { name: null, logo: null, wins: 0 }, sapphire: { name: null, logo: null, wins: 0 }, bestOf: null, games: [], key: null, casters: [] });
+export const winsNeeded = (bestOf: BestOf) => Math.ceil(bestOf / 2);
+
+/** One line of typed text, tidied; null when there is none. */
+function line(v: unknown, label: string, what: string, max: number): string | null {
+  if (v === null || v === undefined) return null;
+  if (typeof v !== 'string') throw new Error(`${label}: ${what} must be text.`);
+  const t = v.replace(/[\s\p{Cc}]+/gu, ' ').trim();
+  if (t.length > max) throw new Error(`${label}: at most ${max} characters${what === 'it' ? '' : ` in ${what}`}.`);
+  return t || null;
+}
+
+const swap = <T>(o: Record<Side, T>): Record<Side, T> => ({ amber: o.sapphire, sapphire: o.amber });
+export const swapSides = <T extends { winner: Side | null }>(g: T & Partial<Record<Side, GameTeam>>): T => ({ ...g, winner: g.winner && other(g.winner), ...(g.amber && g.sapphire ? swap({ amber: g.amber, sapphire: g.sapphire }) : {}) });
+export const swapGame = (g: Game): Game => ({ ...g, winner: other(g.winner), stats: g.stats && swap(g.stats), mvp: g.mvp && { ...g.mvp, side: other(g.mvp.side) } });
+export const swapKey = (k: KeyPlayers | null): KeyPlayers | null => k && { ...k, ...swap(k) };
+export const other = (s: Side): Side => (s === 'amber' ? 'sapphire' : 'amber');
+
+/** Who has won the series; null while it goes on, or without one. */
+export function seriesWinner(s: Show): Side | null {
+  if (s.bestOf === null) return null;
+  const most = winsNeeded(s.bestOf);
+  return s.amber.wins === most ? 'amber' : s.sapphire.wins === most ? 'sapphire' : null;
+}
+
+/** The show with one more game, and its win counted. Without a series only the last game is kept. */
+export function addGame(s: Show, g: Game): Show {
+  if (s.bestOf === null) return { ...s, games: [g] };
+  if (seriesWinner(s)) throw new Error('This series is already won. Press New series in Match setup first.');
+  return { ...s, games: [...s.games, g], [g.winner]: { ...s[g.winner], wins: s[g.winner].wins + 1 } };
+}
+/** Takes game `i` off the list, and its win off the score. */
+export function removeGame(s: Show, i: unknown): Show {
+  const g = s.games[i as number];
+  if (!g) throw new Error("That game isn't in the list any more.");
+  return { ...s, games: s.games.filter((x) => x !== g), ...(s.bestOf === null ? {} : { [g.winner]: { ...s[g.winner], wins: s[g.winner].wins - 1 } }) };
+}
+/** Game `i` was won by the other team after all. */
+export function turnGame(s: Show, i: unknown): Show {
+  const g = s.games[i as number];
+  if (!g) throw new Error("That game isn't in the list any more.");
+  const to = other(g.winner);
+  return {
+    ...s, games: s.games.map((x) => (x === g ? { ...g, winner: to } : x)),
+    ...(s.bestOf === null ? {} : { [g.winner]: { ...s[g.winner], wins: s[g.winner].wins - 1 }, [to]: { ...s[to], wins: s[to].wins + 1 } }),
+  };
+}
+
+/** The last game's MVP, chosen by a person. */
+export function setMvp(s: Show, v: unknown): Show {
+  const g = s.games.at(-1);
+  if (!g?.stats) throw new Error("MVP: the last game has no players' stats. Confirm a game with its stats under Game result first.");
+  const mvp = pick(v, g.stats);
+  if (!mvp) throw new Error("MVP: that player isn't in the last game.");
+  return { ...s, games: [...s.games.slice(0, -1), { ...g, mvp }] };
+}
+function pick(v: unknown, stats: Record<Side, GameTeam>): Pick | null {
+  const o = (v ?? {}) as Record<string, unknown>;
+  if ((o.side !== 'amber' && o.side !== 'sapphire') || !Number.isInteger(o.player) || !stats[o.side].players[o.player as number]) return null;
+  return { side: o.side, player: o.player as number };
+}
+
+const MAX_GAMES = 7;
+const MAX_PLAYERS = 12;
+const MAX_GAME_SEC = 10 * 3600;
+export function parseGame(v: unknown): Game {
+  const g = (v ?? {}) as Record<string, unknown>; const time = g.time ?? null;
+  if (g.winner !== 'amber' && g.winner !== 'sapphire') throw new Error('Game: say who won.');
+  if (time !== null && (typeof time !== 'number' || !(time >= 0 && time <= MAX_GAME_SEC))) throw new Error('Length: minutes and seconds, for example 38:05.');
+  const stats = g.stats as Record<Side, unknown> | null | undefined;
+  const read = stats ? { amber: gameTeam(stats.amber), sapphire: gameTeam(stats.sapphire) } : null;
+  return { winner: g.winner, time, stats: read, mvp: read && pick(g.mvp, read) };
+}
+const num = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? x : null);
+function gamePlayer(v: unknown): GamePlayer {
+  const p = (v ?? {}) as Record<string, unknown>; const str = (x: unknown) => (typeof x === 'string' ? x.slice(0, 100) : null);
+  return { name: str(p.name), heroId: num(p.heroId), hero: str(p.hero), kills: num(p.kills), deaths: num(p.deaths), assists: num(p.assists), heroDamage: num(p.heroDamage), souls: num(p.souls) };
+}
+function gameTeam(v: unknown): GameTeam {
+  const t = v as Record<string, unknown> | null | undefined;
+  if (!t || !Array.isArray(t.players) || t.players.length > MAX_PLAYERS) throw new Error("Game: its players can't be read.");
+  return { souls: num(t.souls), kills: num(t.kills), players: t.players.map(gamePlayer) };
+}
+
+function keyPlayers(v: unknown): KeyPlayers | null {
+  const k = v as Record<string, unknown> | null | undefined;
+  return k?.amber && k.sapphire ? { time: num(k.time), amber: gamePlayer(k.amber), sapphire: gamePlayer(k.sapphire) } : null;
+}
+
+export const MAX_CASTERS = 4;
+/** The casters as typed; rows left empty are dropped. */
+export function parseCasters(v: unknown): Caster[] {
+  const list = v ?? [];
+  if (!Array.isArray(list) || list.length > MAX_CASTERS) throw new Error(`Casters: at most ${MAX_CASTERS}.`);
+  return list.flatMap((x, i) => {
+    const c = (x ?? {}) as Record<string, unknown>; const label = `Caster ${i + 1}`;
+    const name = line(c.name, label, 'the name', MAX_NAME); const role = line(c.role, label, 'the role', MAX_NAME);
+    if (!name && role) throw new Error(`${label}: type the name too.`);
+    return name ? [{ name, role, cam: c.cam !== false }] : [];
+  });
+}
+
+/** Checks a setup from the page or the file; throws what's wrong, in words for the person who typed it. */
+export function parseShow(v: unknown): Show {
+  const o = (v ?? {}) as Record<string, unknown>;
+  const bestOf = o.bestOf ?? null;
+  if (bestOf !== null && !BEST_OF.includes(bestOf as BestOf)) throw new Error(`Best of: ${BEST_OF.join(', ')}, or no series.`);
+  const most = bestOf === null ? 0 : winsNeeded(bestOf as BestOf);
+  const team = (side: 'amber' | 'sapphire'): ShowTeam => {
+    const label = side === 'amber' ? 'Amber side' : 'Sapphire side';
+    const t = o[side] as Record<string, unknown> | null | undefined;
+    if (!t || typeof t !== 'object') throw new Error(`${label}: missing.`);
+    const name = line(t.name, label, 'the team name', MAX_NAME); const logo = t.logo ?? null;
+    if (logo !== null && (typeof logo !== 'string' || !/^data:image\/png;base64,[A-Za-z0-9+/]+=*$/.test(logo))) throw new Error(`${label}: that logo isn't a picture this can show.`);
+    if (logo !== null && logo.length > MAX_LOGO) throw new Error(`${label}: that logo is too large.`);
+    // Without a series there is no score to keep.
+    const wins = bestOf === null ? 0 : t.wins ?? 0;
+    if (typeof wins !== 'number' || !Number.isInteger(wins) || wins < 0 || wins > most) throw new Error(`${label}: games won must be 0 to ${most} in a best of ${bestOf}.`);
+    return { name, logo, wins };
+  };
+  const list = o.games ?? [];
+  if (!Array.isArray(list) || list.length > MAX_GAMES) throw new Error("The list of games can't be read.");
+  const show: Show = { event: line(o.event, 'Event', 'it', MAX_EVENT), round: line(o.round, 'Round', 'it', MAX_NAME), amber: team('amber'), sapphire: team('sapphire'), bestOf: bestOf as BestOf | null, games: list.map(parseGame), key: keyPlayers(o.key), casters: parseCasters(o.casters) };
+  if (most && show.amber.wins === most && show.sapphire.wins === most) throw new Error(`Only one team can win ${most} games in a best of ${bestOf}.`);
+  if (bestOf === null) {
+    if (show.games.length > 1) throw new Error(`${show.games.length} games are listed, so this is a series. New series clears them.`);
+  } else for (const side of ['amber', 'sapphire'] as const) {
+    const won = show.games.filter((g) => g.winner === side).length;
+    if (won > show[side].wins) throw new Error(`${side === 'amber' ? 'Amber' : 'Sapphire'} side: the list of games has ${won} won. Remove one under Game result, or press New series.`);
+  }
+  return show;
+}
+
+/** Changes whenever the setup does, so the overlay page fetches it, logos and all, only then. */
+export const showVersion = (s: Show) => createHash('sha256').update(JSON.stringify(s)).digest('base64url').slice(0, 12);
+
+/** The kept setup; an empty one without a file, or with one that can't be read (`problem` says why). */
+export function loadShow(path: string): { show: Show; problem: string | null } {
+  let text: string;
+  try { text = readFileSync(path, 'utf8'); } catch { return { show: emptyShow(), problem: null }; }
+  try { return { show: parseShow(JSON.parse(text)), problem: null }; } catch (e) { return { show: emptyShow(), problem: `${path} can't be used (${(e as Error).message}), so the overlay starts without team names.` }; }
+}
+
+function save(path: string, v: unknown) {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, `${JSON.stringify(v, null, 2)}\n`);
+}
+export const saveShow = (path: string, s: Show) => save(path, s);
+
+/** What fills the stream: the game with the overlay (`live`), or a full-screen scene. */
+export const SCENES = ['live', 'soon', 'casters', 'matchup', 'key', 'break', 'result', 'mvp', 'winner'] as const;
+export type Scene = (typeof SCENES)[number];
+/** The scenes with a countdown. */
+const TIMED: readonly Scene[] = ['soon', 'break'];
+/** Why a scene can't be shown with this setup, or null when it can. */
+export function sceneProblem(scene: Scene, s: Show): string | null {
+  if (scene === 'casters' && !s.casters.length) return 'Casters: type at least one name first.';
+  if (scene === 'result' && !s.games.length) return 'Game result: confirm who won first.';
+  if (scene === 'mvp' && !s.games.some((g) => g.mvp)) return 'MVP: choose the player first.';
+  if (scene === 'key' && !s.key) return 'Key players: choose one from each team first.';
+  if (scene === 'winner' && !seriesWinner(s)) return s.bestOf === null ? 'Series winner: choose the series length in Match setup first.' : "Series winner: nobody has won the series yet.";
+  return null;
+}
+/** The scene on stream since `at`; its countdown runs to `endsAt` (null: none). Both in ms since 1970. */
+export interface Stage { scene: Scene; endsAt: number | null; at: number }
+
+const MAX_COUNTDOWN_SEC = 4 * 3600;
+/** After a restart the scene goes on, so a crash in a break doesn't show the game; not one left from another day. */
+const STAGE_KEPT_MS = 6 * 3600_000;
+
+export const liveStage = (): Stage => ({ scene: 'live', endsAt: null, at: 0 });
+/** Seconds left on the countdown, 0 once it ran out. */
+export const stageLeft = (s: Stage, now = Date.now()) => (s.endsAt === null ? null : Math.max(0, (s.endsAt - now) / 1000));
+
+/** `{"scene": "break", "seconds": 300}` from the control room; without `seconds` there is no countdown. */
+export function parseStage(o: Record<string, unknown>, now = Date.now()): Stage {
+  if (!SCENES.includes(o.scene as Scene)) throw new Error(`Scene: ${SCENES.join(', ')}.`);
+  const sec = o.seconds ?? null;
+  if (sec !== null && (typeof sec !== 'number' || !(sec > 0 && sec <= MAX_COUNTDOWN_SEC))) throw new Error('Countdown: up to 4 hours, or empty for none.');
+  return { scene: o.scene as Scene, endsAt: sec === null || !TIMED.includes(o.scene as Scene) ? null : now + sec * 1000, at: now };
+}
+
+export function loadStage(path: string, now = Date.now()): Stage {
+  try {
+    const s = JSON.parse(readFileSync(path, 'utf8')) as Stage;
+    const recent = typeof s.at === 'number' && s.at <= now && now - s.at < STAGE_KEPT_MS;
+    if (recent && SCENES.includes(s.scene) && (s.endsAt === null || Number.isFinite(s.endsAt))) return { scene: s.scene, endsAt: s.endsAt, at: s.at };
+  } catch { /* none kept, or not readable: the live match */ }
+  return liveStage();
+}
+export const saveStage = (path: string, s: Stage) => save(path, s);

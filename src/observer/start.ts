@@ -17,6 +17,8 @@ import { obsAddress } from './obs.js';
 import { keepGameLog } from './report.js';
 import { DEFAULT_PROFILE, loadProfile } from './profiles.js';
 import { isBroadcastHost } from './record.js';
+import { Room } from './room.js';
+import { loadShow, loadStage, saveShow, saveStage } from './show.js';
 import { aheadNote, startRelayProxy, type RelayProxy } from './relayproxy.js';
 import type { RunSummary, SpectateOptions, SpectateResult } from './spectate.js';
 import { consoleLogPath, findDeadlock, pcAccounts, type PcAccounts, type SteamReader } from './steam.js';
@@ -87,6 +89,18 @@ export interface ObserverSettings {
   /** With OBS connected, save a clip of each fight on camera with at least `clipKills` kills. */
   autoClips: boolean;
   clipKills: number;
+  /** The stream overlay's pieces that are on (overlay.ts). */
+  overlayTeamBar: boolean;
+  overlayCard: boolean;
+  overlayPopups: boolean;
+  overlayFeed: boolean;
+  /** The key in the overlay's link, made once and kept so the browser source in OBS keeps working. Null: made at the next start. */
+  overlayKey: string | null;
+  /**
+   * The desktop app's control API port when `controlPort` is null: fixed, since the overlay's link holds it. Taken by another
+   * program, a free port is used for that start.
+   */
+  overlayPort: number;
   /**
    * How the observer client watches: the spectator loads the broadcast (`playcast`), someone loaded the broadcast
    * (`broadcast`: the Watch tab, or playcast typed in the console), or someone took a lobby spectator slot (`lobby`,
@@ -108,6 +122,7 @@ export const DEFAULT_SETTINGS: ObserverSettings = {
   liveEventsUrl: 'http://localhost:3000', downloadAhead: 3, aheadLiveEventsUrl: 'http://localhost:3002', proxyPort: 3129, port: 2121, target: 'entity', slotOffset: 0, anticipationSec: 1.5, leadSec: null, plan: true,
   framing: false, overview: false, cleanFeed: false, controlPort: null,
   obsAddress: null, obsPassword: null, autoClips: true, clipKills: 2,
+  overlayTeamBar: true, overlayCard: true, overlayPopups: true, overlayFeed: true, overlayKey: null, overlayPort: 41730,
   watch: 'playcast', lastMatch: null, outDir: 'recordings', profile: null, matchFrom: 'client', deadlockDir: null,
 };
 
@@ -149,6 +164,12 @@ export function loadSettings(path: string): { settings: ObserverSettings; existe
   take('obsPassword', (v) => v === null || typeof v === 'string', 'text or null');
   take('autoClips', (v) => typeof v === 'boolean', 'true or false');
   take('clipKills', int(1, 12), 'a whole number from 1 to 12');
+  take('overlayTeamBar', (v) => typeof v === 'boolean', 'true or false');
+  take('overlayCard', (v) => typeof v === 'boolean', 'true or false');
+  take('overlayPopups', (v) => typeof v === 'boolean', 'true or false');
+  take('overlayFeed', (v) => typeof v === 'boolean', 'true or false');
+  take('overlayKey', (v) => v === null || (typeof v === 'string' && /^[\w-]{16,100}$/.test(v)), 'at least 16 letters and digits, or null');
+  take('overlayPort', int(1024, 65535), 'a port number (1024-65535)');
   // "spectator" (before broadcast and lobby were told apart) meant a slot in the lobby, the safe reading: cuts are held.
   if (r.watch === 'spectator') r.watch = 'lobby';
   take('watch', (v) => v === 'playcast' || v === 'broadcast' || v === 'lobby', '"playcast", "broadcast" or "lobby"');
@@ -215,8 +236,8 @@ export interface StartDeps {
   relayProxy(o: { port: number; ahead: number }): Promise<RelayProxy>;
   /** Starts a program in the background with these variables added to the environment, its output going to `logPath`. */
   background?(file: string, env: Record<string, string>, logPath: string): Background;
-  /** A port on 127.0.0.1 that nothing listens on now. */
-  freePort?(): Promise<number>;
+  /** A port on 127.0.0.1 that nothing listens on now: `prefer` if it's free, otherwise any. */
+  freePort?(prefer: number): Promise<number>;
   platform: NodeJS.Platform;
   home?: string;
 }
@@ -520,8 +541,8 @@ export interface StartOptions {
   /** The bundled live-events program (the desktop app), started on this PC instead of a Docker container. */
   liveEventsExe?: string | null;
   /**
-   * The control room's address (with its token), each time a run starts its control API: the desktop app opens it. With
-   * this set, the control API is on even when "controlPort" is null, on a free port kept for the whole start.
+   * The control room's address (with its token), once it listens: the desktop app opens it. With this set, the control
+   * API is on even when "controlPort" is null, on a free port.
    */
   onControlRoom?: (url: string) => void;
   /** The running spectator in brief, once a second (the desktop app's launcher shows it). */
@@ -600,11 +621,25 @@ async function launch(o: StartOptions, s: ObserverSettings, feed: Feed): Promise
   saveSettings(o.settingsPath, s);
   d.endQuestions();
 
-  // One control API token for this start, kept across the matches it follows (each run's server takes it again). The
-  // desktop app always gets a control room; its port, picked once, is kept too, so the open room reconnects by itself.
-  const controlToken = randomBytes(24).toString('base64url');
-  const controlPort = s.controlPort ?? (o.onControlRoom && d.freePort ? await d.freePort() : null);
-  const onControl = o.onControlRoom ? (url: string, token: string) => o.onControlRoom!(controlRoomUrl(url, token)) : undefined;
+  // One control room for this start, across the matches it follows and between them (room.ts). The desktop app always
+  // gets one. The stream overlay's key is kept across starts: its link is in OBS.
+  const controlPort = s.controlPort ?? (o.onControlRoom && d.freePort ? await d.freePort(s.overlayPort) : null);
+  if (s.controlPort === null && controlPort !== null && controlPort !== s.overlayPort) {
+    d.log(`Port ${s.overlayPort} is taken, so the control room is on ${controlPort} this time. A stream overlay already in OBS needs the new link from the control room.`);
+  }
+  if (controlPort !== null && !s.overlayKey) { s.overlayKey = randomBytes(24).toString('base64url'); saveSettings(o.settingsPath, s); }
+  // The match setup typed in the control room, kept across matches and starts.
+  const showPath = join(dirname(o.settingsPath), 'observer-match.json');
+  const stagePath = join(dirname(o.settingsPath), 'observer-scene.json');
+  const { show, problem } = loadShow(showPath);
+  if (problem) d.log(problem);
+  const room = controlPort === null ? undefined : new Room({
+    port: controlPort, overlayKey: s.overlayKey ?? undefined, apiUrl: o.apiUrl, print: d.log,
+    onOpen: (url, token) => o.onControlRoom?.(controlRoomUrl(url, token)),
+    show, onShow: (next) => saveShow(showPath, next),
+    renders: join(dirname(o.settingsPath), 'observer-renders'),
+    stage: loadStage(stagePath), onStage: (next) => saveStage(stagePath, next),
+  });
   const options = (match: { matchId?: string; broadcastUrl?: string }, playcast: boolean, picture: Picture, signal: AbortSignal | undefined): SpectateOptions => ({
     stream: {
       matchId: match.matchId, broadcastUrl: match.broadcastUrl, liveEventsUrl: feed.url, apiUrl: o.apiUrl, apiKey: o.apiKey,
@@ -616,10 +651,12 @@ async function launch(o: StartOptions, s: ObserverSettings, feed: Feed): Promise
     leadSec: s.leadSec, anticipationSec: s.anticipationSec, plan: s.plan,
     framing: s.framing, overview: s.overview, cleanFeed: s.cleanFeed,
     restoreCfg: s.cleanFeed && deadlockDir ? join(cfgDir(deadlockDir), RESTORE_CFG) : null,
-    controlPort, controlToken, onControl,
+    room,
     obs: s.obsAddress ? { address: s.obsAddress, password: s.obsPassword } : null, autoClips: s.autoClips, clipKills: s.clipKills,
     onObs: (login) => { s.obsAddress = login?.address ?? null; s.obsPassword = login?.password ?? null; saveSettings(o.settingsPath, s); },
     onAutoClips: (on) => { s.autoClips = on; saveSettings(o.settingsPath, s); },
+    overlay: { teamBar: s.overlayTeamBar, card: s.overlayCard, popups: s.overlayPopups, feed: s.overlayFeed }, objectives: true,
+    onOverlay: (on) => { s.overlayTeamBar = on.teamBar; s.overlayCard = on.card; s.overlayPopups = on.popups; s.overlayFeed = on.feed; saveSettings(o.settingsPath, s); },
     playcast, picture, tvDebug: true, signal, thisPc, cutCfg,
     gameLog: dry || !deadlockDir ? null : consoleLogPath(deadlockDir),
     feedNote: proxy ? (long: boolean) => aheadNote(proxy.stats(), long) : undefined,
@@ -632,19 +669,24 @@ async function launch(o: StartOptions, s: ObserverSettings, feed: Feed): Promise
     },
   });
   d.log('');
-  if (follow) {
-    return followClient(game!, d, o.signal, (matchId, signal, kind, broadcastUrl) => {
-      s.lastMatch = matchId; saveSettings(o.settingsPath, s);
-      // The client already shows the match (someone spectated it), so no playcast. Joined through a lobby, it watches
-      // from a spectator slot; loaded another way, it's taken to be the broadcast. The Watch tab's log line names the
-      // broadcast itself, so the spectator reads that one and needs no deadlock-api lookup. Refused by the match server
-      // (-insecure), the client is in the hideout: the spectator loads the broadcast, once the roster check passes.
-      if (kind === 'refused') return o.spectate(options({ matchId }, true, 'broadcast', signal));
-      return o.spectate(options({ matchId, broadcastUrl: broadcastUrl ?? undefined }, false, kind === 'formed' ? 'lobby' : 'broadcast', signal));
-    }, thisPc.ids.length > 0 || thisPc.names.length > 0, { canPlaycast: !dry, keepLog: (id) => keepGameLog(game!.path, resolve(dir, s.outDir), id) });
-  }
-  await o.spectate(options(m!, !dry && s.watch === 'playcast', s.watch === 'lobby' ? 'lobby' : 'broadcast', o.signal));
-  return 0;
+  await room?.open();
+  // What it does between matches shows in the control room's log too.
+  const both: StartDeps = room ? { ...d, log: (l) => { d.log(l); room.log(l); } } : d;
+  try {
+    if (follow) {
+      return await followClient(game!, both, o.signal, (matchId, signal, kind, broadcastUrl) => {
+        s.lastMatch = matchId; saveSettings(o.settingsPath, s);
+        // The client already shows the match (someone spectated it), so no playcast. Joined through a lobby, it watches
+        // from a spectator slot; loaded another way, it's taken to be the broadcast. The Watch tab's log line names the
+        // broadcast itself, so the spectator reads that one and needs no deadlock-api lookup. Refused by the match server
+        // (-insecure), the client is in the hideout: the spectator loads the broadcast, once the roster check passes.
+        if (kind === 'refused') return o.spectate(options({ matchId }, true, 'broadcast', signal));
+        return o.spectate(options({ matchId, broadcastUrl: broadcastUrl ?? undefined }, false, kind === 'formed' ? 'lobby' : 'broadcast', signal));
+      }, thisPc.ids.length > 0 || thisPc.names.length > 0, { canPlaycast: !dry, keepLog: (id) => keepGameLog(game!.path, resolve(dir, s.outDir), id) });
+    }
+    await o.spectate(options(m!, !dry && s.watch === 'playcast', s.watch === 'lobby' ? 'lobby' : 'broadcast', o.signal));
+    return 0;
+  } finally { await room?.close(); }
 }
 
 const hhmmss = () => new Date().toTimeString().slice(0, 8);
@@ -867,11 +909,14 @@ function systemWorld(): Omit<StartDeps, 'ask' | 'endQuestions' | 'log'> {
       }).finally(() => process.off('exit', stop));
       return { exited, stop };
     },
-    freePort: () => new Promise((resolvePort, reject) => {
-      const s = createServer();
-      s.once('error', reject);
-      s.listen(0, '127.0.0.1', () => { const { port } = s.address() as AddressInfo; s.close(() => resolvePort(port)); });
-    }),
+    freePort: (prefer) => {
+      const probe = (want: number) => new Promise<number>((resolvePort, reject) => {
+        const s = createServer();
+        s.once('error', reject);
+        s.listen(want, '127.0.0.1', () => { const { port } = s.address() as AddressInfo; s.close(() => resolvePort(port)); });
+      });
+      return probe(prefer).catch(() => probe(0));
+    },
     gameRunning: () => new Promise((resolveRunning) => {
       if (process.platform !== 'win32') { resolveRunning(null); return; }
       execFile('tasklist', ['/FI', 'IMAGENAME eq deadlock.exe', '/NH', '/FO', 'CSV'], { encoding: 'utf8', windowsHide: true, timeout: 10_000 },

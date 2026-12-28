@@ -4,6 +4,9 @@ dist/
 .env.*
 !.env.example
 observer-settings*.json
+observer-match.json
+observer-scene.json
+observer-renders/
 recordings/
 *.log
 coverage/

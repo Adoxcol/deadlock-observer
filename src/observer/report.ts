@@ -40,7 +40,7 @@ export function clean(text: string, secrets: readonly string[] = []): string {
   let t = text;
   for (const s of secrets) if (s.length >= 6) t = t.split(s).join('<removed>');
   return t
-    .replace(/((?:token|api[-_]?key|authorization)["']?\s*[=:]\s*["']?(?:bearer\s+)?)[\w.~+/-]{6,}/gi, '$1<removed>')
+    .replace(/((?:token|api[-_]?key|overlay[-_]?key|#key|authorization)["']?\s*[=:]\s*["']?(?:bearer\s+)?)[\w.~+/-]{6,}/gi, '$1<removed>')
     // The OBS password in the settings file: any text up to its closing quote.
     .replace(/("obsPassword"\s*:\s*")(?:[^"\\]|\\.)*/g, '$1<removed>')
     .replace(/#join=\d+/gi, '#join=<removed>')
@@ -108,7 +108,7 @@ export function collectReport(s: ReportSources): ReportEntry[] {
     'observer/app-*.log     What the app\'s window showed.',
     'observer/*-console-*   What the observer sent to the game, and the game\'s answers, with times.',
     '',
-    'PRIVACY: share this privately. The API key, OBS password, control links, invite codes, Windows user names, Steam IDs and network',
+    'PRIVACY: share this privately. The API key, OBS password, control and overlay links, invite codes, Windows user names, Steam IDs and network',
     'addresses are taken out of the logs. Player names stay in. Crash dumps hold part of the game\'s memory and can\'t be',
     'cleaned: delete the dumps folders from the zip if you don\'t want to share them.',
     '',

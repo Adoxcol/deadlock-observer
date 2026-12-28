@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { NullController, plannedCommands } from '../src/observer/camera.js';
 import { initialState, step, teamBalance, type Decision, type DirectorCommand, type DirectorState } from '../src/observer/director.js';
 import { detectEngagements, emptyTracker, timeToContact, trackEngagements } from '../src/observer/engagements.js';
-import { StreamStartFix, WorldModel, type HeroFrame, type ObjectiveFrame, type WorldFrame } from '../src/observer/frames.js';
+import { noStats, StreamStartFix, WorldModel, type HeroFrame, type ObjectiveFrame, type WorldFrame } from '../src/observer/frames.js';
 import { computeMetrics, teamMetrics, type Segment } from '../src/observer/metrics.js';
 import { DEFAULT_PROFILE, resolveProfile, type DirectorConfig } from '../src/observer/profiles.js';
 import { formatReplay, replayRecording } from '../src/observer/replay.js';
@@ -16,7 +16,7 @@ const P = DEFAULT_PROFILE;
 function hero(controller: number, team: number, x: number, y = 0, o: Partial<HeroFrame> = {}): HeroFrame {
   const h: HeroFrame = {
     controller, slot: controller, name: `p${controller}`, team, heroId: null, alive: true, diedAt: null, killedBy: null,
-    position: [x, y, 0], velocity: [0, 0, 0], health: 1000, maxHealth: 1000, hpRatio: 1, damageTaken: 0, damageDealt: 0, netWorth: null, ultReady: null, ultCastAt: null, ...o,
+    position: [x, y, 0], velocity: [0, 0, 0], health: 1000, maxHealth: 1000, hpRatio: 1, damageTaken: 0, damageDealt: 0, netWorth: null, ultReady: null, ultCastAt: null, stats: noStats(), ...o,
   };
   if (o.health !== undefined && o.hpRatio === undefined) h.hpRatio = h.health! / h.maxHealth!;
   return h;

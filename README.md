@@ -17,7 +17,7 @@ On Windows, double-click `observer.cmd` for the guided launcher. It checks the g
 
 The same launcher in a window, for staff who'd rather not use a terminal. It needs no Node.js, Docker or repository: the app folder holds `Deadlock Observer.exe` (a small Tauri window), `observer.exe` (the observer packed with Node.js) and `live-events.exe` (a Windows build of deadlock-api's live-events). The observer starts live-events and the download-ahead proxy itself, on this PC only.
 
-To use it, unzip `deadlock-observer-<version>-windows-x64.zip`, keep its files together, and run `Deadlock Observer.exe`. Press Start and answer its questions. Once the spectator runs, the control room opens in a second window. The programs aren't signed, so SmartScreen may ask before the first start.
+To use it, unzip `deadlock-observer-<version>-windows-x64.zip`, keep its files together, and run `Deadlock Observer.exe`. Press Start and answer its questions. Then the control room opens in a second window. The programs aren't signed, so SmartScreen may ask before the first start.
 
 For phone controls, open **Remote room** in the PC control room and press **Create invite link**. Your crew scan the QR code or open the link, type a name and wait; you press **Let them control** or **Watch only**. They install nothing. One person controls the camera at a time, and using a camera control on the PC takes it back. Invites last 30 minutes, and access resets each match. Internet links are experimental: they use Cloudflare Quick Tunnels, with no uptime guarantee. On a trusted Wi-Fi you can share without Cloudflare instead.
 
@@ -66,6 +66,8 @@ npm run observer -- ahead
 ```
 
 With OBS's WebSocket server and replay buffer on, the control room can save a clip of each fight the camera showed and switch scenes ([how](docs/OBSERVER.md#obs-fight-clips-and-scenes)). This is tested with a real OBS on a made-up match, not yet during a live one.
+
+A stream overlay (team bar, player card, kill feed and objective pop-ups) runs as a browser source in OBS, timed to the picture so it doesn't spoil the match ([how](docs/OBSERVER.md#stream-overlay)). The same source has full-screen scenes: Starting soon and Break with a countdown, the casters with spaces for their webcams, the match-up, key players, a game's result, its MVP and the series winner. They work between matches too, and you confirm each winner. The overlay has been shown in a real OBS on a made-up match, not yet during a live one.
 
 `observer-fetchtest.cmd` diagnoses broadcast download speed. The guided launcher supports download-ahead, camera framing and lookahead planning. See the [observer guide](docs/OBSERVER.md) and [recording/test kit](docs/OBSERVER_TEST_KIT.md) for options and verification limits. Camera features marked unverified still need testing on a live client; extraction does not change those guarantees.
 
