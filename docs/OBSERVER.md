@@ -1063,12 +1063,14 @@ Tested with a fake session and a dry run of the synthetic match (`observer.contr
 
 The spectator can save OBS's replay buffer after each fight the camera showed. It talks to the WebSocket server built into OBS 28
 and later (`obs.ts`; what was checked is in [API_FEASIBILITY.md](API_FEASIBILITY.md) §9). **Tested with a real
-OBS (32.2.1) on a made-up match, not yet during a live one.**
+OBS on a made-up match (32.2.1) and during one live match (33.0.3).**
 
 1. In OBS: Tools > WebSocket Server Settings > Enable WebSocket server. Show Connect Info has the password.
 2. In OBS: Settings > Output > Replay Buffer: turn it on. A clip holds up to the buffer's length, so 45 s or more suits most fights
    (OBS's default is 20 s). It starts on a video keyframe, so it can be shorter: a 20 s buffer gave clips of 14 and 15 s.
    A keyframe interval of 1 or 2 s (Settings > Output, Advanced mode) keeps it close to the full length. The spectator starts the buffer when it connects. Stopped in OBS afterwards, it stays stopped.
+   A new length counts only once the buffer is stopped and started in OBS. Until then the spectator goes on with the old one, and the
+   Clips card says so. If the length was changed before the spectator connected, it can't tell: restart the buffer to be sure.
 3. In the control room: **Connect OBS** on the Clips card. Or `"obsAddress"` and `"obsPassword"` in the launcher's settings, or
    `--obs <host:port>` with the password in `OBS_PASSWORD`. OBS may be on another PC; the connection isn't encrypted, so keep it
    on your own network.
@@ -1097,11 +1099,15 @@ Tested in `observer.clips.test.ts`: the client against a made-up OBS, the timing
 On 28 December 2026 also with a real OBS 32.2.1 on the same PC and a made-up fight: the password, starting the replay buffer, a clip
 asked for and an automatic one, both saved as whole 1080p files with sound. Then, with the keyframe allowance and a 20 s buffer, a made-up 60 s fight was saved in two
 parts, each asked for 7.5 s after its first kill, in files of 17.8 and 15.2 s; and the scene buttons switched to another scene and
-back. Not yet with a real OBS: a refused password, reconnecting, a buffer of 45 s, and a live match.
+back. The same day on a live match (OBS 33.0.3): with 45 s set but the buffer not restarted, two clips of 12 and 15 s missed kills, which
+led to the rule on a new length above; after a restart, clips of 42 and 44 s held all three and all six kills of their fights. Not yet
+with a real OBS: a refused password, reconnecting, and the message about a new length.
 
 ### Stream overlay
 
 A transparent page for OBS with five pieces: the **team bar** (teams, heroes, kills, souls, the match clock and the souls lead) at the top, **pop-ups** under it when a team wins an objective, the **kill feed** at the top right, the **player card** (the hero on camera) at the bottom left, and the **minimap** at the bottom right.
+
+A long team or player name gets smaller, then goes over two lines; it's cut short only when even that is too little.
 
 In the team bar the dead are struck out, a small bar under each hero is their health, and a red diamond on one means their ultimate is ready.
 A team's kills are its heroes' kills added up. The souls lead is in the colour of the team that's ahead.
@@ -1130,8 +1136,9 @@ hurt. So the bar can still be a little off, and the number is the health itself.
 The minimap shows every living hero where they are at the picture's moment, ringed in their team's colour; the hero on camera is larger with
 a white ring. The dead aren't on it. Under them it draws the game's own map: the streets, the three lanes, and the standing guardians, walkers,
 shrines and Patrons in the teams' colours. A lane has a team's colour up to its furthest standing tower and is grey between the two, where the
-game's follows the troopers. The guardians in front of each base aren't in telemetry, so they aren't drawn; nor are the urn, the rift or
-camps. Both teams always show: it has no fog of war. The picture, size and lanes come from
+game's follows the troopers. The pale dots are the neutral camps that are up, larger for stronger ones, and
+the pale diamond in the middle is the Mid-Boss while it's up. The guardians in front of each base aren't in telemetry, so they aren't drawn; nor are
+the urn and the rift. Both teams always show: it has no fog of war. The picture, size and lanes come from
 deadlock-api ([evidence](API_FEASIBILITY.md)); without them there is no minimap. Seen in a real OBS on a live match (162273696).
 
 Icons come from deadlock-api while the spectator runs (`portraits.ts`); none are in the repository. Without them the tiles stay dark, and

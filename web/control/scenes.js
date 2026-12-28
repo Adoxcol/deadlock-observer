@@ -28,6 +28,8 @@ const nameOf = (show, side, own) => show[side].name ?? own;
 const other = (side) => (side === 'amber' ? 'sapphire' : 'amber');
 const souls = (n) => (n === null ? '–' : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(Math.round(n)));
 const whole = (n) => (n === null ? '–' : String(n));
+/** A name that may go on at a second line after an underscore, not only at a space. The mark it adds is invisible. */
+export const breakable = (name) => name.replace(/_(?=[^_\u200b])/g, '_\u200b');
 export const mmss = (sec) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
 /** A hero's portrait, with the hero's letter until it loads or when there is none. */
 function face(p) {

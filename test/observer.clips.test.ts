@@ -52,6 +52,31 @@ describe('OBS client (obs.ts)', () => {
     await expect(c.saveReplay()).rejects.toThrow(/isn't running/);
   });
 
+  it('counts on a new buffer length only once the buffer is restarted in OBS', async () => {
+    const o = await fake({ bufferSec: '20' });
+    const { c, logs } = client(o);
+    await vi.waitFor(() => expect(c.status).toMatchObject({ buffer: 'active', bufferSec: 20, bufferNextSec: null }));
+    o.bufferSec = '45';
+    await vi.waitFor(() => expect(c.status).toMatchObject({ buffer: 'active', bufferSec: 20, bufferNextSec: 45 }));
+    await new Promise((r) => setTimeout(r, 120));
+    expect(c.status.bufferSec).toBe(20);
+    expect(logs.filter((l) => /still holds 20 s.*45 s/.test(l))).toHaveLength(1);
+    o.buffer = 'stopped'; o.event('ReplayBufferStateChanged', { outputActive: false });
+    await vi.waitFor(() => expect(c.status.buffer).toBe('stopped'));
+    o.buffer = 'active'; o.event('ReplayBufferStateChanged', { outputActive: true });
+    await vi.waitFor(() => expect(c.status).toMatchObject({ buffer: 'active', bufferSec: 45, bufferNextSec: null }));
+  });
+
+  it('reads the length again at a restart too quick for the poll', async () => {
+    const o = await fake({ bufferSec: '20' });
+    const { c, logs } = client(o);
+    await vi.waitFor(() => expect(c.status).toMatchObject({ buffer: 'active', bufferSec: 20 }));
+    o.bufferSec = '60';
+    o.event('ReplayBufferStateChanged', { outputActive: false }); o.event('ReplayBufferStateChanged', { outputActive: true });
+    await vi.waitFor(() => expect(c.status).toMatchObject({ buffer: 'active', bufferSec: 60, bufferNextSec: null }));
+    expect(logs.at(-1)).toMatch(/holds up to the last 60 s/);
+  });
+
   it('stops trying after a refused password, and says so once', async () => {
     const o = await fake({ password: 'right' });
     const { c, logs } = client(o, 'wrong');

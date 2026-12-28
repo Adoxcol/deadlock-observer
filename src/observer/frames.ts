@@ -149,11 +149,37 @@ export interface ObjectiveFrame {
   damage: number;
 }
 
+/** A neutral camp with at least one creature left. `size`: 1 to 3, by its strongest creature. */
+export interface CampFrame { x: number; y: number; size: 1 | 2 | 3 }
+
+interface Neutral { spawned: number | null; x: number; y: number; maxHealth: number }
+
+/** Creatures of one camp spawn together, this close to another of it (checked on three recordings, December 2026). */
+const CAMP_LINK = 450;
+/** The strongest creature's health from which a camp is the middle or the large size: it grows over a match, but the three never met. */
+const CAMP_SIZES = [320, 1000] as const;
+
+/** The camps the living neutrals make up. A camp keeps its place while it's being cleared only as far as who is left allows. */
+function campsOf(neutrals: readonly Neutral[]): CampFrame[] {
+  const left = new Set(neutrals); const camps: CampFrame[] = [];
+  for (const first of neutrals) {
+    if (!left.delete(first)) continue;
+    const camp = [first];
+    for (const a of camp) for (const b of left) if (a.spawned === b.spawned && Math.hypot(a.x - b.x, a.y - b.y) <= CAMP_LINK) { left.delete(b); camp.push(b); }
+    const mean = (of: (n: Neutral) => number) => camp.reduce((s, n) => s + of(n), 0) / camp.length;
+    const most = Math.max(...camp.map((n) => n.maxHealth));
+    camps.push({ x: mean((n) => n.x), y: mean((n) => n.y), size: most >= CAMP_SIZES[1] ? 3 : most >= CAMP_SIZES[0] ? 2 : 1 });
+  }
+  return camps;
+}
+
 export interface WorldFrame {
   time: number; tick: number; paused: boolean;
   /** Heroes on the two playing teams, sorted by controller index. */
   heroes: HeroFrame[];
   objectives: ObjectiveFrame[];
+  /** The neutral camps that are up. */
+  camps?: readonly CampFrame[];
   schedule: Schedule;
   /** Kills since the previous frame. */
   kills: KillEvent[];
@@ -236,6 +262,9 @@ export class WorldModel {
   private heroes = new Map<number, HeroState>();
   private pawnToCtrl = new Map<number, number>();
   private objectives = new Map<string, ObjectiveState>();
+  private neutrals = new Map<number, Neutral>();
+  /** Kept until a neutral spawns or falls. */
+  private camps: CampFrame[] | null = null;
   private pendingKills: KillEvent[] = [];
   private seenKills = new Set<string>();
   private midBossKills: number[] = [];
@@ -262,6 +291,7 @@ export class WorldModel {
     if (idx === null) return;
     if (ent.type === 'player_controller') this.controller(idx, data, now, tick);
     else if (ent.type === 'player_pawn') this.pawn(idx, data, ent.delta, now);
+    else if (ent.type === 'trooper_neutral') this.neutral(idx, data, ent.delta);
     else if (OBJECTIVE_TYPES.has(ent.type)) this.objective(ent.type, idx, data, ent.delta, now);
   }
 
@@ -424,6 +454,19 @@ export class WorldModel {
     if (delta === 'deleted') o.alive = false;
   }
 
+  private neutral(idx: number, d: Record<string, unknown>, delta: string) {
+    if (delta === 'created') {
+      const p = vec3(d.position);
+      if (!p || num(d.health) === 0) return;
+      this.neutrals.set(idx, { spawned: num(d.create_time), x: p[0], y: p[1], maxHealth: num(d.max_health) ?? 0 });
+    } else {
+      const hp = num(d.health);
+      if (delta === 'updated' && (hp === null || hp > 0)) return;
+      if (!this.neutrals.delete(idx)) return;
+    }
+    this.camps = null;
+  }
+
   private kill(d: Record<string, unknown>, t: number) {
     const resolve = (raw: number | null): number | null => {
       if (raw === null || raw < 0) return null;
@@ -474,7 +517,8 @@ export class WorldModel {
     }
     const kills = this.pendingKills; this.pendingKills = [];
     const stale = nowMs !== undefined && (this.lastReceiptMs === null || nowMs - this.lastReceiptMs > this.cfg.staleSec * 1000);
-    return { time: t, tick: this.tick, paused: this.paused, heroes, objectives, schedule: this.schedule(objectives), kills, stale };
+    this.camps ??= campsOf([...this.neutrals.values()]);
+    return { time: t, tick: this.tick, paused: this.paused, heroes, objectives, camps: this.camps, schedule: this.schedule(objectives), kills, stale };
   }
 
   private schedule(objectives: ObjectiveFrame[]): Schedule {

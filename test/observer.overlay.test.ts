@@ -12,7 +12,7 @@ import { runSpectate } from '../src/observer/spectate.js';
 import { Room } from '../src/observer/room.js';
 import { addGame, emptyShow, liveStage, loadShow, loadStage, MAX_LOGO, parseCasters, parseShow, parseStage, removeGame, saveShow, saveStage, sceneProblem, seriesWinner, setMvp, showVersion, stageLeft, swapGame, turnGame, type Game, type Show, type Stage } from '../src/observer/show.js';
 // @ts-expect-error a plain page script, without types
-import { bestPlayer, camSpaces } from '../web/control/scenes.js';
+import { bestPlayer, breakable, camSpaces } from '../web/control/scenes.js';
 import { syntheticRecording } from './fixtures/observerSynthetic.js';
 
 // SYNTHETIC TEST DATA only: made-up heroes, and the synthetic match (fixtures) for a whole run.
@@ -102,6 +102,34 @@ describe('overlay state at the picture (overlay.ts)', () => {
     ]);
     expect(overlayView(h.at(1), null, { ...both, map: false }, name, catalog).mapBase).toBeNull();
     expect(overlayView(h.at(1), null, both, name, none).mapBase).toBeNull();
+  });
+
+  it('lets a long name go on at a second line after an underscore', () => {
+    expect(breakable('The_wandering_observer').split('\u200b')).toEqual(['The_', 'wandering_', 'observer']);
+    expect(breakable(breakable('a_b'))).toBe('a_\u200bb');
+    for (const same of ['Fern', 'two words', 'end_', 'end__']) expect(breakable(same)).toBe(same);
+  });
+
+  it('puts the camps that are up and the Mid-Boss on the map', () => {
+    const w = new WorldModel(DEFAULT_PROFILE.world);
+    const neutral = (delta: string, entity_index: number, health: number, o: object = {}) => w.apply(`trooper_neutral_entity_${delta}`, { tick: 640, game_time: 10, entity_index, health, ...o });
+    neutral('create', 1, 150, { max_health: 150, create_time: 5, position: [1000, 1000, 0] });
+    neutral('create', 2, 400, { max_health: 400, create_time: 5, position: [1400, 1000, 0] });
+    neutral('create', 3, 2000, { max_health: 2000, create_time: 5, position: [1000, 5000, 0] });
+    neutral('create', 4, 150, { max_health: 150, create_time: 9, position: [1100, 5000, 0] }); // next to it, from another spawn
+    neutral('create', 5, 0, { max_health: 150, create_time: 5, position: [0, 0, 0] });
+    w.apply('mid_boss_entity_create', { tick: 640, game_time: 10, entity_index: 9, health: 500, max_health: 500, team: 4, position: [0, 0, -800] });
+    const base = () => {
+      const h = new OverlayHistory(); h.add({ ...w.frame()!, heroes: [hero(1, 2)] });
+      return overlayView(h.at(10), null, both, name, { ...none, mapRadius: () => 10_000 }).mapBase!;
+    };
+    expect(base().camps).toEqual([{ x: 0.56, y: 0.45, size: 2 }, { x: 0.55, y: 0.25, size: 3 }, { x: 0.555, y: 0.25, size: 1 }]);
+    expect(base().midBoss).toEqual({ x: 0.5, y: 0.5 });
+    // Hurt isn't down. One falls, one leaves the stream, and the boss dies.
+    neutral('update', 1, 20); neutral('update', 2, 0); neutral('leave', 3, 90);
+    w.apply('mid_boss_entity_update', { tick: 640, game_time: 10, entity_index: 9, health: 0 });
+    expect(base().camps).toEqual([{ x: 0.55, y: 0.45, size: 1 }, { x: 0.555, y: 0.25, size: 1 }]);
+    expect(base().midBoss).toBeNull();
   });
 
   it('runs later the less sure the picture\'s clock is', () => {
