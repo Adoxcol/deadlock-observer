@@ -33,7 +33,7 @@ const LOOK_MS = 1000;
 /** How long the strip with the casters' names stays over the match. */
 const NAMES_MS = 12_000;
 const mmss = (sec: number) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
-const NOTHING = { bar: null, card: null, popups: [], feed: [] };
+const NOTHING = { bar: null, card: null, popups: [], feed: [], map: null, mapBase: null };
 
 /**
  * The control room and the stream overlay's server, for as long as the launcher runs: match setup and the full-screen
@@ -64,7 +64,7 @@ export class Room {
     this.server = new ControlServer({
       port: o.port, token: o.token, overlayKey: o.overlayKey, pages: CONTROL_ROOM,
       // Fetched from deadlock-api only when a screen shows a hero.
-      portraits: portraitSource(o.apiUrl, undefined, undefined, o.renders ?? null), icons: this.art.icon,
+      portraits: portraitSource(o.apiUrl, undefined, undefined, o.renders ?? null), icons: this.art.icon, map: this.art.map,
       handlers: {
         state: () => ({ ...(this.session ? this.session.state() as object : { at: Date.now(), gate: null, idle: true }), stage: this.stageNow() }),
         // Under a full-screen scene nothing of the match is sent at all.

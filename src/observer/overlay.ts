@@ -1,11 +1,11 @@
 import { TICKS_PER_SECOND, type HeroStats, type KillEvent, type WorldFrame } from './frames.js';
 import type { ObjectiveLog, Popup, Rejuv } from './objectives.js';
-import type { AbilityKit, ItemKind } from './portraits.js';
+import type { AbilityKit, ItemKind, LanePath } from './portraits.js';
 import type { GameTeam, Side } from './show.js';
 import type { SyncSource } from './sync.js';
 
 /**
- * The stream overlay's data: the team bar, the player card, the kill feed and the pop-ups for objective wins (the page is `web/control/overlay.html`, a browser source in
+ * The stream overlay's data: the team bar, the player card, the kill feed, the minimap and the pop-ups for objective wins (the page is `web/control/overlay.html`, a browser source in
  * OBS). Telemetry runs ahead of the picture, so everything here comes from the moment the picture has reached, never from
  * the newest telemetry: a viewer must not see a death or a health bar move before it happens on screen. When that moment
  * isn't known, nothing is shown.
@@ -30,16 +30,17 @@ export const BEHIND_LOG_SEC = 1.5;
 export interface OverlayHero {
   controller: number; slot: number | null; name: string | null; team: number; heroId: number | null;
   alive: boolean; health: number | null; netWorth: number | null; ultReady: boolean | null; stats: HeroStats;
+  position: [number, number, number] | null;
 }
 /** `kills`: the last few seconds', oldest first. */
-export interface OverlayMoment { time: number; tick: number; heroes: OverlayHero[]; kills: KillEvent[] }
+export interface OverlayMoment { time: number; tick: number; heroes: OverlayHero[]; towers: OverlayTower[]; kills: KillEvent[] }
 
 /** The heroes' recent state by game time. */
 export class OverlayHistory {
   private kept: Array<Omit<OverlayMoment, 'kills'>> = [];
   private kills: KillEvent[] = [];
 
-  add(frame: Pick<WorldFrame, 'time' | 'tick' | 'heroes' | 'kills'>) {
+  add(frame: Pick<WorldFrame, 'time' | 'tick' | 'heroes' | 'kills'> & Partial<Pick<WorldFrame, 'objectives'>>) {
     // Time went back (another match on the same stream): what was kept after this moment never happens.
     while (this.kept.length && this.kept[this.kept.length - 1]!.time > frame.time) this.kept.pop();
     while (this.kills.length && this.kills[this.kills.length - 1]!.time > frame.time) this.kills.pop();
@@ -51,8 +52,13 @@ export class OverlayHistory {
       time: frame.time, tick: frame.tick,
       heroes: frame.heroes.map((h) => ({
         controller: h.controller, slot: h.slot, name: h.name, team: h.team, heroId: h.heroId,
-        alive: h.alive, health: h.health, netWorth: h.netWorth, ultReady: h.ultReady, stats: h.stats,
+        // One who was already dead when the stream began has no place yet, and telemetry's first word on them is the respawn.
+        alive: h.alive && h.position !== null, health: h.health, netWorth: h.netWorth, ultReady: h.ultReady, stats: h.stats, position: h.position,
       })),
+      towers: (frame.objectives ?? []).flatMap((o) => {
+        const kind = TOWERS[o.type];
+        return kind && o.alive && o.position && (o.team === 2 || o.team === 3) ? [{ kind, team: o.team, x: o.position[0], y: o.position[1] }] : [];
+      }),
     });
     const from = this.kept.findIndex((m) => m.time >= frame.time - KEEP_SEC);
     if (from > 0) this.kept.splice(0, from);
@@ -89,7 +95,7 @@ export interface OverlayInput {
   /** The hero the camera is on; null when unknown, or when it shows no single hero. */
   onAir: number | null;
 }
-export interface OverlaySwitches { teamBar: boolean; card: boolean; popups: boolean; feed: boolean }
+export interface OverlaySwitches { teamBar: boolean; card: boolean; popups: boolean; feed: boolean; map: boolean }
 
 export interface OverlayTeam {
   /** The heroes' sums; null while one hero's is unknown. */
@@ -102,18 +108,31 @@ export interface OverlayTeam {
 export interface OverlayAbility { id: number; tier: number | null }
 export interface OverlayCard {
   controller: number; team: number; heroId: number | null; hero: string | null; name: string | null; alive: boolean;
-  hpRatio: number | null; health: number | null; level: number | null; souls: number | null;
+  hpRatio: number | null; health: number | null;
+  /** As the game's own badge counts it: one below the telemetry's level (seen on three pairs of pictures, live, December 2026). */
+  level: number | null; souls: number | null;
   kills: number | null; deaths: number | null; assists: number | null; heroDamage: number | null; lastHits: number | null;
   ultReady: boolean; ultIn: number | null;
   /** The hero's four abilities in key order; null while it isn't known which they are. */
   abilities: OverlayAbility[] | null;
   items: Array<{ id: number; kind: ItemKind }>;
+  /** What the hero's items cost, in souls, by kind; null while an item's kind or price isn't known. */
+  spent: Record<ItemKind, number> | null;
 }
 /** The public game data the card needs (portraits.ts); null for what isn't loaded or known. */
-export interface OverlayCatalog { kit(heroId: number): AbilityKit | null; itemKind(id: number): ItemKind | null }
+export interface OverlayCatalog { kit(heroId: number): AbilityKit | null; itemKind(id: number): ItemKind | null; itemCost(id: number): number | null; mapRadius(): number | null; mapLanes(): LanePath[] }
 export interface FeedHero { controller: number; team: number; heroId: number | null; hero: string | null; name: string | null }
 /** `killer` null: no player got the kill (a guardian, a trooper), or it isn't known who did. */
 export interface FeedKill { id: string; killer: FeedHero | null; assists: FeedHero[]; victim: FeedHero; firstBlood: boolean }
+/** A living hero on the minimap, as shares of the map picture's width and height from its top left corner. */
+export interface MapHero { controller: number; team: number; heroId: number | null; hero: string | null; x: number; y: number; onAir: boolean }
+export type TowerKind = 'guardian' | 'walker' | 'shrine' | 'patron';
+/** The buildings on the minimap, by their telemetry type. The three guardians in front of each base aren't in telemetry. */
+const TOWERS: Record<string, TowerKind | undefined> = { trooper_boss: 'guardian', boss_tier2: 'walker', destroyable_building: 'shrine', boss_tier3: 'patron' };
+/** A standing building, in world units. */
+export interface OverlayTower { kind: TowerKind; team: 2 | 3; x: number; y: number }
+/** What stands on the map besides heroes, in the map picture's shares. A lane's stretch is `team`'s up to its furthest standing tower, nobody's (null) between. */
+export interface MapBase { towers: OverlayTower[]; lanes: Array<{ team: 2 | 3 | null; points: LanePath }> }
 export interface OverlayView {
   bar: { time: number; amber: OverlayTeam; sapphire: OverlayTeam } | null;
   card: OverlayCard | null;
@@ -121,6 +140,9 @@ export interface OverlayView {
   popups: Popup[];
   /** The last kills, newest first. */
   feed: FeedKill[];
+  /** The heroes on the minimap; null when it's off or the map's size isn't known. */
+  map: MapHero[] | null;
+  mapBase: MapBase | null;
 }
 
 /** Why the overlay has nothing to show, or null when it does. */
@@ -176,7 +198,7 @@ const total = (heroes: OverlayHero[], of: (h: OverlayHero) => number | null) => 
 
 /** What the overlay page draws. `heroName`: a hero's name by id. `wins`: the objectives (objectives.ts), when they're read. */
 export function overlayView(m: OverlayMoment | null, onAir: number | null, on: OverlaySwitches, heroName: (id: number) => string, catalog: OverlayCatalog, wins: ObjectiveLog | null = null): OverlayView {
-  if (!m) return { bar: null, card: null, popups: [], feed: [] };
+  if (!m) return { bar: null, card: null, popups: [], feed: [], map: null, mapBase: null };
   const rejuv = wins?.rejuv(m.tick, m.time);
   const named = (id: number | null) => (id === null ? null : heroName(id));
   const team = (n: number, rejuv: Rejuv | null): OverlayTeam => {
@@ -192,7 +214,47 @@ export function overlayView(m: OverlayMoment | null, onAir: number | null, on: O
     card: h ? card(h, named(h.heroId), catalog) : null,
     popups: on.popups && wins ? wins.popups(m.tick, (c) => m.heroes.find((x) => x.controller === c)?.team ?? null) : [],
     feed: on.feed ? feed(m, named) : [],
+    map: on.map && m.heroes.length ? minimap(m, onAir, named, catalog.mapRadius()) : null,
+    mapBase: on.map && m.heroes.length ? mapBase(m.towers, catalog.mapRadius(), catalog.mapLanes()) : null,
   };
+}
+
+/**
+ * The map picture covers `radius` world units each way from the world's centre, with +x to the right and +y up. Checked on a
+ * live match (API_FEASIBILITY.md). The dead aren't on it: their pawn stays where they fell.
+ */
+/** A place in the world, in one direction, as a share of the picture. */
+const share = (v: number, radius: number) => Math.round(Math.max(0, Math.min(1, 0.5 + v / (2 * radius))) * 1e4) / 1e4;
+/** The game's own map draws a Patron inside the base, further back than telemetry has them (measured on a picture of it, December 2026). */
+const PATRON_Y = 9060;
+
+function mapBase(towers: OverlayTower[], radius: number | null, lanes: LanePath[]): MapBase | null {
+  if (radius === null) return null;
+  /** How far along each team has a tower standing, counted in points from Amber's end. */
+  const reach = lanes.map((l) => ({ amber: 0, sapphire: l.length - 1 }));
+  for (const o of towers) {
+    if (o.kind !== 'guardian' && o.kind !== 'walker') continue;
+    let best = { d: Infinity, lane: 0, at: 0 };
+    lanes.forEach((l, lane) => l.forEach(([x, y], at) => { const d = Math.hypot(x - o.x, y - o.y); if (d < best.d) best = { d, lane, at }; }));
+    const r = reach[best.lane];
+    if (!r) continue;
+    if (o.team === 2) r.amber = Math.max(r.amber, best.at); else r.sapphire = Math.min(r.sapphire, best.at);
+  }
+  const place = (x: number, y: number): [number, number] => [share(x, radius), share(-y, radius)];
+  return {
+    towers: towers.map((o) => { const [x, y] = place(o.x, o.kind === 'patron' ? Math.sign(o.y) * PATRON_Y : o.y); return { ...o, x, y }; }),
+    lanes: lanes.flatMap((l, i) => {
+      const { amber, sapphire } = reach[i]!;
+      const cut = (team: 2 | 3 | null, from: number, to: number) => (to > from ? [{ team, points: l.slice(from, to + 1).map(([x, y]) => place(x, y)) }] : []);
+      return [...cut(null, amber, sapphire), ...cut(2, 0, amber), ...cut(3, sapphire, l.length - 1)];
+    }),
+  };
+}
+
+function minimap(m: OverlayMoment, onAir: number | null, named: (id: number | null) => string | null, radius: number | null): MapHero[] | null {
+  if (radius === null) return null;
+  return m.heroes.flatMap((h) => (h.alive && h.position
+    ? [{ controller: h.controller, team: h.team, heroId: h.heroId, hero: named(h.heroId), x: share(h.position[0], radius), y: share(-h.position[1], radius), onAir: h.controller === onAir }] : []));
 }
 
 function feed(m: OverlayMoment, named: (id: number | null) => string | null): FeedKill[] {
@@ -220,9 +282,20 @@ function card(h: OverlayHero, hero: string | null, catalog: OverlayCatalog): Ove
   const kit = h.heroId === null ? null : catalog.kit(h.heroId);
   return {
     controller: h.controller, team: h.team, heroId: h.heroId, hero, name: h.name, alive: h.alive,
-    ...life(h), level, souls: h.netWorth,
+    ...life(h), level: level === null ? null : Math.max(0, level - 1), souls: h.netWorth,
     kills, deaths, assists, heroDamage, lastHits, ultReady: ultUp(h), ultIn,
     abilities: kit && kit.map((id) => ({ id, tier: h.stats.abilities.find((a) => a.id === id)?.tier ?? null })),
     items: h.stats.items.flatMap((id) => { const kind = catalog.itemKind(id); return kind ? [{ id, kind }] : []; }),
+    spent: spent(h.stats.items, catalog),
   };
+}
+
+function spent(items: readonly number[], catalog: OverlayCatalog): Record<ItemKind, number> | null {
+  const sum = { weapon: 0, vitality: 0, spirit: 0 };
+  for (const id of items) {
+    const kind = catalog.itemKind(id); const cost = catalog.itemCost(id);
+    if (kind === null || cost === null) return null;
+    sum[kind] += cost;
+  }
+  return sum;
 }

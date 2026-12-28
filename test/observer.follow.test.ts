@@ -300,7 +300,7 @@ describe('spectate: never for a match this PC plays in', () => {
    * when asked and keeps what it is set to. `file`: observer_restore.cfg as the run finds it (null: there is none).
    * Returns what the game holds after the run, the file once the clean feed is on and after the run, and the log.
    */
-  const cleanFeedRun = async (start: Record<string, string>, file: string[] | null) => {
+  const cleanFeedRun = async (start: Record<string, string>, file: string[] | null, hideDisplay = false) => {
     const game = { ...start };
     const server = net.createServer((sock) => {
       let buf = ''; sock.on('error', () => {});
@@ -333,14 +333,16 @@ describe('spectate: never for a match this PC plays in', () => {
       const run = runSpectate({
         stream: { broadcastUrl: 'https://a.steamcontent.com/tv/1', liveEventsUrl: 'http://le', apiUrl: 'https://api.test', outDir: tempDir(), syncPoll: false, maxReconnects: 0, fetchImpl },
         host: '127.0.0.1', port, allowRemote: false, profile: DEFAULT_PROFILE, targeting: { by: 'entity', offset: 0 }, leadSec: 0, anticipationSec: 1.5,
-        playcast: false, tvDebug: false, signal: ac.signal, input: new PassThrough(), log: (l) => logs.push(l), cleanFeed: true, restoreCfg,
+        playcast: false, tvDebug: false, signal: ac.signal, input: new PassThrough(), log: (l) => logs.push(l), cleanFeed: true, restoreCfg, hideDisplay,
       });
       await vi.waitFor(() => expect(game.citadel_hide_replay_hud).toBe('1'), { timeout: 5000 }); // clean feed on
+      if (hideDisplay) await vi.waitFor(() => expect(game).toMatchObject({ citadel_hud_visible: '0', citadel_hud_hide_own_health: '1' }), { timeout: 5000 });
       const on = readFileSync(restoreCfg, 'utf8');
       ac.abort();
       await run;
       // The whole put-back line arrives at once; every start value here has the replay HUD shown.
       await vi.waitFor(() => expect(game.citadel_hide_replay_hud).toBe('0'), { timeout: 2000 });
+      if (hideDisplay) await vi.waitFor(() => expect(game.citadel_hud_visible).toBe('1'), { timeout: 2000 });
       return { game, on, after: readFileSync(restoreCfg, 'utf8'), log: logs.join('\n') };
     } finally { server.close(); }
   };
@@ -359,6 +361,14 @@ describe('spectate: never for a match this PC plays in', () => {
     expect(r.log).not.toMatch(/the last run didn't put its settings back|older version/);
     expect(r.game).toEqual(GAME);
     expect(r.after).toMatch(/^\/\/ state: put back/m);
+  }, 10_000);
+
+  it("hides Deadlock's own display during the run and shows it again on exit", async () => {
+    const shown = { ...GAME, citadel_hud_visible: '1', citadel_hud_hide_own_health: '0' };
+    const r = await cleanFeedRun(shown, null, true);
+    expect(r.game).toEqual(shown);
+    expect(r.log).toMatch(/Deadlock's own display hidden/);
+    expect(r.log).not.toMatch(/STILL HIDDEN/);
   }, 10_000);
 
   it("puts back a run's saved clean-feed values when the game still shows that run's leftovers", async () => {

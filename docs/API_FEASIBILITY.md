@@ -159,6 +159,22 @@ whose tick is known), at least one hero was dead at all ten crashes, within the 
 would be about 1 in 140. ⚠️ The seven came without the observer's logs, so which hero its last command named isn't known, nor
 the observer version. The cause stays **inferred**.
 
+**Hiding the game's display (seen live 2026-12-28, `playcast`, match 162273696).** ✅ `citadel_hud_visible 0` removes the team bar, minimap, souls and
+items, ability row and kill feed; the health gauge beside the hero stays. ✅ With `citadel_hud_hide_own_health 1` as well, the gauge goes too and only the
+match ID and server line in the corner is left. `1` and `0` bring them back. The console lists both as client settings without the cheat or archive flag,
+defaults `true` and `false`. Changed only while the camera followed a hero; ⚠️ in free cam untested.
+
+**Keeping only the minimap (tried live the same day).** No setting was found that hides the parts one by one. `citadel_hud_exclusive_visible_id` ("only show the
+panel with the corresponding id", cheat flag) is accepted while spectating, but every number looked at showed an empty display, and it stayed empty with
+`0`, the default, and `citadel_hud_visible 1` again. ⚠️ What its numbers mean, and what brings the display back (a new broadcast or game start?), is unknown. Not used.
+
+**The map's picture and scale (checked 2026-12-28).** ✅ `GET /v1/assets/map` gives `radius` 10752 and the minimap as a 1024×1024 picture. It covers
+`radius` world units each way from the centre, +x right and +y up: of 6,265 hero positions in match 162273696, 98.2 % fell on the picture's streets,
+the most of seven sizes tried from 9,700 to 11,800, and flipping it either way or both gave 88 to 96 %. Amber's base is at the bottom.
+Its `zipline_paths` are the three lanes, as cubic curves (nodes relative to `origin`, handles relative to their node). Drawn from a recording with the
+towers of telemetry (`trooper_boss` guardians, `boss_tier2` walkers, `destroyable_building` shrines, `boss_tier3` Patrons) they matched a picture of the
+game's own map from the same match by eye. The guardians in front of each base (`trooper_barrack_boss`) never came in that recording.
+
 ## 9. OBS (obs-websocket v5): replay buffer and scenes
 
 _Checked 2026-12-28 in obs-websocket's generated protocol documentation and in the obs-websocket and OBS Studio source on GitHub. The same

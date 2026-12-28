@@ -337,7 +337,7 @@ export function reframeTo(air: ShotOnAir, d: Decision, heroId: number | null, ag
 export interface CleanSetting { name: string; value: string; before: string; why: string }
 export const CLEAN_FEED: CleanSetting[] = [
   // The dump's `false` is written 0: a console line sets a boolean convar with 0 or 1.
-  { name: 'citadel_hide_replay_hud', value: '1', before: '0', why: 'hides keybind hints, the selected player name and the team bar' },
+  { name: 'citadel_hide_replay_hud', value: '1', before: '0', why: 'hides keybind hints and the selected player name' },
   { name: 'citadel_unit_status_hero_name_mode', value: '1', before: '0', why: 'hero names, not player names, above health bars (archived)' },
   { name: 'citadel_player_glow_disabled', value: '1', before: '0', why: 'no hero outlines (a cheat convar, reported to work while spectating)' },
   { name: 'citadel_trooper_glow_disabled', value: '1', before: '0', why: 'no trooper outlines' },
@@ -470,6 +470,33 @@ export class CleanFeed {
       ...this.settings.map((s) => { const b = this.before.get(s.name); return `${s.name} ${b?.value ?? s.before}${note[b?.from ?? 'default']}`; }),
       '',
     ].join('\n');
+  }
+}
+
+// ---------- Deadlock's own display ----------
+
+/**
+ * Hides the game's own display so the stream overlay can take its place: the team bar, souls and items, abilities, minimap,
+ * and the health gauge beside the hero, which the first setting leaves up (both seen on a live match, December 2026).
+ * Neither is saved to the game's config, so a restart of the game shows it again.
+ */
+export const HIDE_DISPLAY = 'citadel_hud_visible 0; citadel_hud_hide_own_health 1';
+export const SHOW_DISPLAY = 'citadel_hud_visible 1; citadel_hud_hide_own_health 0';
+
+export class GameDisplay {
+  /** `unknown`: hidden before the console reconnected, which may be a new start of the game. */
+  state: 'shown' | 'hidden' | 'unknown' = 'shown';
+
+  constructor(private send: (command: string) => boolean, public hide: boolean) {}
+
+  reconnected() { if (this.state === 'hidden') this.state = 'unknown'; }
+
+  /** `ready`: the console answers, and the camera isn't in free cam, where changing HUD settings was reported to crash the game. */
+  tick(ready: boolean): 'shown' | 'hidden' | null {
+    const want = this.hide ? 'hidden' : 'shown';
+    if (!ready || this.state === want || !this.send(this.hide ? HIDE_DISPLAY : SHOW_DISPLAY)) return null;
+    this.state = want;
+    return want;
   }
 }
 

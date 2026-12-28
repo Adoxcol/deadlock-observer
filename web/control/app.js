@@ -822,23 +822,25 @@ function renderClips(s) {
     return { el: b, update({ name, on }) { b.textContent = name; b.dataset.cmd = `:scene ${name}`; b.setAttribute('aria-pressed', String(on)); b.title = `Switch OBS to ${name}`; } };
   });
   sync($('clips'), o.clips.map((c) => ({ s, c })), (x) => x.c.id, makeClip);
-  renderOverlay(s.overlay);
+  renderOverlay(s.overlay, s.gameDisplay);
 }
 
 /** What the stream overlay shows now: [text, look]. */
 function overlayNote(o) {
   if (state.stage?.scene !== 'live') return ['A full-screen scene is on stream, so these are hidden.', ''];
-  if (!o.teamBar && !o.card && !o.popups && !o.feed) return ['Every piece is off.', ''];
+  if (!o.teamBar && !o.card && !o.popups && !o.feed && !o.map) return ['Every piece is off.', ''];
   if (o.hidden) return [`Hidden on stream: ${o.hidden}.`, 'warn'];
   if (o.estimated) return ['Timed on an estimated delay, so it can run ahead of the picture. Press Kill on screen at the next kill.', 'warn'];
   return ['On stream, timed to the picture.', ''];
 }
-function renderOverlay(o) {
+function renderOverlay(o, display) {
   $('overlay-row').hidden = !localRoom || !o;
   if (!o) return;
-  for (const [id, piece, on] of [['b-ov-bar', 'bar', o.teamBar], ['b-ov-card', 'card', o.card], ['b-ov-popups', 'popups', o.popups], ['b-ov-feed', 'feed', o.feed]]) {
-    $(id).setAttribute('aria-pressed', String(on)); $(id).dataset.cmd = `:overlay ${piece} ${on ? 'off' : 'on'}`;
+  for (const [id, piece, on] of [['b-ov-bar', 'bar', o.teamBar], ['b-ov-card', 'card', o.card], ['b-ov-popups', 'popups', o.popups], ['b-ov-feed', 'feed', o.feed], ['b-ov-map', 'map', o.map]]) {
+    $(id).hidden = on === undefined; $(id).setAttribute('aria-pressed', String(on)); $(id).dataset.cmd = `:overlay ${piece} ${on ? 'off' : 'on'}`;
   }
+  const hud = $('b-gamehud');
+  hud.hidden = !display; hud.setAttribute('aria-pressed', String(!!display?.hide)); hud.dataset.cmd = `:gamehud ${display?.hide ? 'on' : 'off'}`;
   const [note, kind] = overlayNote(o);
   if ($('ov-note').textContent !== note) $('ov-note').textContent = note;
   $('ov-note').dataset.kind = kind;

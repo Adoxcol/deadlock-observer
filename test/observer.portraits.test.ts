@@ -43,7 +43,7 @@ describe('abilities and items (portraits.ts)', () => {
     const fetchImpl = (async (url: string) => {
       calls.push(url);
       if (url.endsWith('/assets/heroes')) return fails-- > 0 ? new Response('busy', { status: 503 }) : Response.json([{ id: 7, items: { signature1: 'ab_1', signature2: 'ab_2', signature3: 'ab_3', signature4: 'ab_4' } }, { id: 8, items: { signature1: 'ab_1' } }, null]);
-      if (url.endsWith('/assets/items')) return Response.json([ability(14, 4), ability(11, 1), ability(13, 3), ability(12, 2), { type: 'upgrade', id: 50, class_name: 'up', item_slot_type: 'spirit', shop_image_webp: 'https://img.test/shop.webp', image_webp: 'https://img.test/plain.webp' }, { type: 'upgrade', id: 51, image_webp: 'http://img.test/no.webp' }, null]);
+      if (url.endsWith('/assets/items')) return Response.json([ability(14, 4), ability(11, 1), ability(13, 3), ability(12, 2), { type: 'upgrade', id: 50, class_name: 'up', cost: 1600, item_slot_type: 'spirit', shop_image_webp: 'https://img.test/shop.webp', image_webp: 'https://img.test/plain.webp' }, { type: 'upgrade', id: 51, image_webp: 'http://img.test/no.webp' }, null]);
       return new Response('RIFF', { headers: { 'content-type': 'image/webp' } });
     }) as typeof fetch;
     return { calls, fetchImpl };
@@ -56,11 +56,41 @@ describe('abilities and items (portraits.ts)', () => {
     await vi.waitFor(() => expect(art.kit(7)).toEqual([11, 12, 13, 14]));
     expect(art.kit(8)).toBeNull(); // not all four are known
     expect([art.itemKind(50), art.itemKind(51), art.itemKind(11)]).toEqual(['spirit', null, null]);
+    expect([art.itemCost(50), art.itemCost(51)]).toEqual([1600, null]);
     expect((await art.icon(50))?.type).toBe('image/webp');
     await art.icon(50); await art.icon(11);
     expect(await art.icon(51)).toBeNull(); // not https: never fetched
     expect(await art.icon(999)).toBeNull();
     expect(a.calls).toEqual(['https://api.test/v1/assets/heroes', 'https://api.test/v1/assets/items', 'https://img.test/shop.webp', 'https://img.test/ab1.webp']);
+  });
+
+  it("gives the map's size and picture", async () => {
+    const calls: string[] = []; let info: unknown = { radius: 0, images: { minimap: 'https://img.test/map.png' } }; let now = 0;
+    const art = gameArt('https://api.test', (async (url: string) => { calls.push(url); return url.endsWith('/map') ? Response.json(info) : new Response('PNG', { headers: { 'content-type': 'image/png' } }); }) as typeof fetch, () => now);
+    expect(art.mapRadius()).toBeNull();
+    expect(await art.map()).toBeNull(); // a size of 0 is none
+    info = { radius: 10752, images: { minimap: 'https://img.test/map.png' } }; now = PORTRAIT_RETRY_MS;
+    expect(await art.map()).toMatchObject({ type: 'image/png' });
+    expect(art.mapRadius()).toBe(10752);
+    await art.map();
+    expect(calls).toEqual(['https://api.test/v1/assets/map', 'https://api.test/v1/assets/map', 'https://img.test/map.png']);
+  });
+
+  it('gives the lanes, from Amber to Sapphire', async () => {
+    // Straight ones, the first given from Sapphire's side; the third lacks its handles.
+    const none = [[0, 0, 0], [0, 0, 0]];
+    const zipline_paths = [
+      { origin: [100, 800, 0], P0_points: [[0, 0, 0], [0, -1600, 0]], P1_points: none, P2_points: none },
+      { origin: [0, -800, 0], P0_points: [[0, 0, 0], [0, 1600, 0]], P1_points: [[0, 0, 0], [-400, 0, 0]], P2_points: [[-400, 0, 0], [0, 0, 0]] },
+      { origin: [0, 0, 0], P0_points: none }, null,
+    ];
+    const art = gameArt('https://api.test', (async (url: string) => (url.endsWith('/map') ? Response.json({ radius: 1000, images: { minimap: 'https://img.test/map.png' }, zipline_paths }) : new Response('PNG', { headers: { 'content-type': 'image/png' } }))) as unknown as typeof fetch);
+    expect(art.mapLanes()).toEqual([]);
+    await art.map();
+    expect(art.mapLanes()).toEqual([
+      [[100, -800], [100, -550], [100, 0], [100, 550], [100, 800]],
+      [[0, -800], [-225, -550], [-300, 0], [-225, 550], [0, 800]],
+    ]);
   });
 
   it('tries the lists again a minute after a failure', async () => {

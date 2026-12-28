@@ -52,6 +52,8 @@ export interface ControlOptions {
   portraits?: PortraitSource | null;
   /** Ability and item icons for the overlay's player card, by live-events ID; unset serves none. */
   icons?: (id: number) => Promise<Portrait | null>;
+  /** The overlay's minimap picture; unset serves none. */
+  map?: () => Promise<Portrait | null>;
   tunnelFactory?: TunnelFactory;
 }
 
@@ -126,6 +128,7 @@ function lanAddresses(): string[] {
  * - `GET` and `POST /api/game` (token, this PC only): the match just shown, and the list of finished games, room.ts.
  * - `POST /api/scene` (token, this PC only): the full-screen scene on stream, room.ts.
  * - `GET /icon/<id>`: an ability's or item's icon (`icons`), without the token like the portraits below; this PC only.
+ * - `GET /map`: the minimap's picture (`map`), the same way.
  * - `GET /hero/<id>/icon|card|gloat|render`: a hero's portrait (`portraits`), also without the token. An `<img>` can't send one, and
  *   a portrait is the same public art for everyone.
  */
@@ -304,7 +307,7 @@ export class ControlServer {
     const origins = remote === 'internet' ? [this.tunnel?.url] : local.map((h) => `http://${h}`);
     if (origin !== undefined && !origins.includes(origin)) return this.json(res, 403, { error: 'requests from other sites are refused' });
     const path = (req.url ?? '/').split('?')[0] ?? '/';
-    if (remote && (path.startsWith('/api/remote') || path === '/api/internet' || path === '/api/participants' || path === '/api/obs' || path === '/api/show' || path === '/api/game' || path === '/api/scene' || path.startsWith('/overlay') || path.startsWith('/icon/') || path.startsWith('/api/overlay'))) return this.json(res, 403, { error: 'Only the host PC can change this.' });
+    if (remote && (path.startsWith('/api/remote') || path === '/api/internet' || path === '/api/participants' || path === '/api/obs' || path === '/api/show' || path === '/api/game' || path === '/api/scene' || path.startsWith('/overlay') || path.startsWith('/icon/') || path === '/map' || path.startsWith('/api/overlay'))) return this.json(res, 403, { error: 'Only the host PC can change this.' });
     if (remote && path === '/api/pair' && req.method === 'POST') {
       if (Date.now() > this.pairUntil || this.pairAttempts >= 10) return this.json(res, 429, { error: 'Join code expired or locked. Ask the host for a new code.' });
       if (!this.pairCode || req.headers.authorization !== `Bearer ${this.pairCode}`) { this.pairAttempts++; return this.json(res, 401, { error: 'Incorrect pairing code.' }); }
@@ -326,6 +329,7 @@ export class ControlServer {
     }
     const icon = ICON_PATH.exec(path);
     if (icon && req.method === 'GET') return this.picture(res, this.o.icons?.(Number(icon[1])) ?? null, `icon ${icon[1]}`);
+    if (path === '/map' && req.method === 'GET') return this.picture(res, this.o.map?.() ?? null, 'map');
     if (path === '/api/overlay' && this.o.handlers.overlay) {
       if (req.method !== 'GET') return this.json(res, 405, { error: `not with ${req.method}` });
       if (!this.authorized(req.headers.authorization, this.overlayKey)) return this.json(res, 401, { error: "send the overlay's key" });
@@ -428,7 +432,7 @@ export class ControlServer {
         if (!/^:(take|cue|pause|resume|lock|unlock|release|overview|frame|mark|cuts|stay|clip|status|roster|help)(\s|$)/.test(line.trim())) return this.json(res, 403, { error: 'This command is host-only.' });
         if (!quiet && !this.guests.canControl(guest, body.epoch)) return this.json(res, 403, { error: 'Ask the host for camera control.' });
         // Clips, scenes and the overlay don't move the camera, so a guest who has it keeps it.
-      } else if (!quiet && !/^:(clips?|scene|overlay)(\s|$)/.test(line.trim())) this.guests.takeBack();
+      } else if (!quiet && !/^:(clips?|scene|overlay|gamehud)(\s|$)/.test(line.trim())) this.guests.takeBack();
       try { this.json(res, 200, { replies: this.o.handlers.command(line.trim()) }); } catch (e) { this.json(res, 500, { error: (e as Error).message }); }
     });
   }

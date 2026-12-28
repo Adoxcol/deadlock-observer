@@ -101,6 +101,8 @@ export interface AgentOptions {
 
 /** Console lines that mean the client's broadcast playback broke (feasibility §5: forum reports). */
 const PLAYBACK_BROKE_RE = /Playcast cannot retrieve fragment|NETWORK_DISCONNECT_HLTVSTOP/i;
+/** After a `playcast` the client first drops the broadcast it was playing. Live, the new one played 6.4 s later; past this, something is wrong. */
+const PLAYCAST_LOAD_MS = 30_000;
 /** The client doesn't know a camera command (targeting in camera.ts). */
 const REFUSED_RE = /unknown command\W+(spec_player|citadel_spectate_topbar_player)\b/i;
 
@@ -137,11 +139,17 @@ export class SpectatorAgent {
   /** Cuts sent to a hero. */
   sent = 0;
   /** P3 lines sent: framing lines of their own, and overviews. */
+  /** `playcast` was just sent: the old broadcast stopping isn't a fault, and the hold for it clears when the new one plays. */
+  broadcastLoading(at = this.now()) { this.loadingFrom = at; }
+  private isLoading(at: number) { return this.loadingFrom !== null && at - this.loadingFrom < PLAYCAST_LOAD_MS; }
+
   framed = 0;
   overviews = 0;
   picture: Picture | null;
   private queue: Decision[] = [];
   private broke: string | null = null;
+  /** When `playcast` was sent; null once the picture plays or a fragment can't be read. */
+  private loadingFrom: number | null = null;
   private refused: string | null = null;
   private lastSentAt = -Infinity;
   /** When the last overview went out (ms), for `camera.overview.cooldownSec`. */
@@ -217,15 +225,19 @@ export class SpectatorAgent {
   /** One line from the client's console (`fromLog`: from its log file, by `logLine`). */
   consoleLine(line: string, at = this.now(), fromLog = false) {
     const tick = PLAYCAST_TICK_RE.exec(line);
-    if (tick) { this.clock.consoleTick(Number(tick[1]), at); this.broke = null; return; }
+    if (tick) { this.clock.consoleTick(Number(tick[1]), at); this.broke = null; this.loadingFrom = null; return; }
     // The client's buffer and stream-state lines place its picture (sync.ts), so they also show it moving again.
     const playback = this.clock.playbackLine(line, at, fromLog);
     if (playback !== null && !fromLog) this.consolePlaybackAt = at;
-    if (playback === 'moving') { this.broke = null; return; }
-    if (playback === 'stopped') { this.broke = line; this.note({ kind: 'console', at, line, problem: "the client's broadcast playback stopped" }); return; }
+    if (playback === 'moving') { this.broke = null; this.loadingFrom = null; return; }
+    if (playback === 'stopped') { this.broke = line; this.note({ kind: 'console', at, line, problem: this.isLoading(at) ? 'the broadcast it was playing stopped, to load this one' : "the client's broadcast playback stopped" }); return; }
     const delay = CLIENT_DELAY_RE.exec(line);
     if (delay) { this.clock.clientDelay(Number(delay[1])); return; }
-    if (PLAYBACK_BROKE_RE.test(line)) { this.broke = line; this.clock.forgetPlayback(); this.note({ kind: 'console', at, line, problem: "the client's broadcast playback broke" }); }
+    if (PLAYBACK_BROKE_RE.test(line)) {
+      if (/cannot retrieve/i.test(line)) this.loadingFrom = null; // the new broadcast itself failed
+      this.broke = line; this.clock.forgetPlayback();
+      this.note({ kind: 'console', at, line, problem: this.isLoading(at) ? 'it left the broadcast it was playing, to load this one' : "the client's broadcast playback broke" });
+    }
     else {
       const refused = REFUSED_RE.exec(line);
       if (refused) { this.refused = `the client refused ${refused[1]}: "${line}"`; this.note({ kind: 'console', at, line, problem: `${refused[1]} is not available in this client` }); }
@@ -503,6 +515,7 @@ export class SpectatorAgent {
   /** Holds that stop the director's own cuts, which must be timed to the picture. */
   private timingHold(now: number): Hold | null {
     if (this.clock.edge(now) === null) return { reason: 'telemetry', note: 'waiting for telemetry' };
+    if (this.broke && this.isLoading(now)) return { reason: 'stalled', note: 'Deadlock is loading the broadcast; the camera starts by itself once it plays' };
     if (this.broke) return { reason: 'stalled', note: `${this.broke} (:resume once the picture moves again)` };
     if (this.clock.consoleStalled(now)) return { reason: 'stalled', note: 'the client stopped printing playback ticks (:resume once the picture moves again)' };
     const lead = this.clock.lead(now);

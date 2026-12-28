@@ -541,6 +541,41 @@ describe('observer spectator agent (synthetic match, fake console)', () => {
     expect(link.sent.at(-1)).toBe('spec_player 2');
   });
 
+  // The game's own lines when the observer was restarted on a match it was already playing (162273696, December 2026).
+  const OLD_STOPS = ['58798. Stream State Delta Frames -> Stop, fragment 291', 'Disconnecting from server: NETWORK_DISCONNECT_HLTVSTOP'];
+
+  it('says the broadcast is loading after its own playcast, and drives again by itself once it plays', () => {
+    const { agent, link } = play({ untilMs: 6000 });
+    agent.broadcastLoading(6000);
+    for (const l of OLD_STOPS) agent.consoleLine(l, 6050);
+    agent.tick(6100);
+    expect(agent.hold).toMatchObject({ reason: 'stalled', note: expect.stringMatching(/loading the broadcast/) });
+    expect(agent.hold!.note).not.toMatch(/:resume/);
+    const n = link.sent.length;
+    for (const l of ['18101. Stream State Stop -> Sync, fragment 291', '0. Stream State Start -> Map Loaded, fragment 293', '160. Stream State Map Loaded -> Waiting For Keyframe, fragment 294']) agent.consoleLine(l, 6200);
+    agent.tick(6300);
+    expect(agent.hold?.reason).toBe('stalled'); // still loading
+    expect(link.sent.length).toBe(n);
+    agent.consoleLine(`${Math.round((agent.clock.edge(6400)! - 2) * 64)}. Stream State Full Frame -> Before Delta Frames, fragment 294`, 6400);
+    agent.tick(6400);
+    expect(agent.hold).toBeNull(); // no resume
+  });
+
+  it('still asks for :resume when a broadcast stops on its own, never loads, or cannot be read', () => {
+    const stop = (agent: SpectatorAgent, at: number) => { for (const l of OLD_STOPS) agent.consoleLine(l, at); agent.tick(at); };
+    const alone = play({ untilMs: 6000 }).agent;
+    stop(alone, 6100);
+    expect(alone.hold?.note).toMatch(/:resume/);
+    const slow = play({ untilMs: 6000 }).agent;
+    slow.broadcastLoading(-25_000);
+    stop(slow, 4900); expect(slow.hold?.note).toMatch(/loading the broadcast/);
+    slow.tick(5100); expect(slow.hold?.note).toMatch(/:resume/);
+    const failed = play({ untilMs: 6000 }).agent;
+    failed.broadcastLoading(6000);
+    failed.consoleLine('Playcast cannot retrieve fragment 13', 6100); failed.tick(6100);
+    expect(failed.hold?.note).toMatch(/cannot retrieve.*:resume/);
+  });
+
   it('reads the console: playback ticks set the delay, a broken playcast or a refused spec_player holds', () => {
     const { agent, link } = play({ untilMs: 6000 });
     const edge = agent.clock.edge(6000)!;
