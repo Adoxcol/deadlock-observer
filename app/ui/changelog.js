@@ -8,6 +8,7 @@ export const CHANGELOG = [
       'Full-screen scenes from the same OBS source: Starting soon, Casters with spaces for webcams, Match-up, Key players, Break, Game result, MVP and Series winner. A scene changes only when you change it.',
       '"Match setup" sets team names, logos, series length and score. You confirm who won each game, and the score follows.',
       '"Caster names" shows your casters over the live match for 12 seconds.',
+      'The camera now stays behind the player. In wide shots Deadlock\'s camera kept one direction and could end up beside or in front of them, so shots are close now.',
       'Connect OBS to save a clip of each fight the camera showed, and to switch OBS scenes from the control room.',
       '"Hide game display" hides Deadlock\'s own team bar, items, abilities and minimap during the match, so they don\'t show around the overlay. They come back when the observer stops.',
       'The overlay\'s timing was checked against a live match in a browser. In OBS, the overlay and the clips were only tested on a made-up match. Try them off stream first.',

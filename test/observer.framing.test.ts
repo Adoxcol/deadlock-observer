@@ -12,7 +12,8 @@ import { iterLines, syntheticRecording } from './fixtures/observerSynthetic.js';
 
 // SYNTHETIC TEST DATA only: hand-made fights and console replies, and the made-up 15 s match of the fixture.
 
-const CAM = DEFAULT_PROFILE.camera;
+// Far view is off by default (`farShots`); its rules are tested with it on.
+const CAM = { ...DEFAULT_PROFILE.camera, farShots: true };
 const IN = 'spec_dolly_in';
 const OUT = 'spec_dolly_out';
 const closeLine = Array(16).fill(IN).join(';');
@@ -29,6 +30,10 @@ describe('observer framing: views and commands (P3)', () => {
     expect(viewFor('chase', 1, CAM)).toBe('far');
     expect(viewFor('overhead', null, CAM)).toBe('far');
     expect(viewFor('chase', 17, CAM)).toBe('close'); // Grey Talon, the guide's example
+  });
+
+  it('keeps every shot in close view by default, since far view does not turn with the player', () => {
+    for (const kind of ['pov', 'chase', 'overhead'] as const) expect(viewFor(kind, 1, DEFAULT_PROFILE.camera)).toBe('close');
   });
 
   it('builds absolute dolly recipes that fit one console line with the cut in front', () => {
@@ -156,7 +161,7 @@ describe('observer framing: views and commands (P3)', () => {
       action: 'reframe', shot: { target, engagementId: 7, kind }, engagements: [{ id: 7, terms: { killThreat } }],
     }) as unknown as Decision;
     const air = (o: Partial<ShotOnAir> = {}): ShotOnAir => ({ controller: 1, view: 'close', engagementId: 7, at: 0, reframed: false, ...o });
-    const P = DEFAULT_PROFILE;
+    const P = { ...DEFAULT_PROFILE, camera: CAM };
     expect(reframeTo(air(), d('chase'), 1, 3, P)).toBe('far');
     expect(reframeTo(air(), d('chase'), 1, 2.9, P)).toBeNull(); // too soon
     expect(reframeTo(air({ reframed: true }), d('chase'), 1, 9, P)).toBeNull(); // once per shot
@@ -304,7 +309,7 @@ class FakeLink implements AgentLink {
 }
 
 let fakeNow = 0;
-const prof = (o: unknown) => resolveProfile(o);
+const prof = (o: { camera?: object; [k: string]: unknown }) => resolveProfile({ ...o, camera: { farShots: true, ...o.camera } });
 
 /** The synthetic match through an agent, 3 s of picture delay, ticking every 100 ms (receipt time = 1000 ms + game time). */
 function play(o: { profile?: DirectorConfig; framing?: boolean; overview?: boolean; plan?: boolean; leadSec?: number; untilMs?: number; each?: (now: number, a: SpectatorAgent) => void } = {}) {
@@ -332,6 +337,9 @@ describe('observer spectator agent with P3 framing (synthetic telemetry)', () =>
     expect(on.kinds('sent').map((n) => (n as { view?: string }).view)).toEqual(off.link.sent.map(() => 'close'));
     // Overhead shots (every fight counts as one with overheadMinHeroes 2) are far.
     const far = play({ framing: true, profile: prof({ score: { overheadMinHeroes: 2 } }) });
+    const byDefault = play({ framing: true, profile: resolveProfile({ score: { overheadMinHeroes: 2 } }) });
+    expect(byDefault.link.sent.some((c) => c.startsWith('spec_player'))).toBe(true);
+    expect(byDefault.link.sent.some((c) => c.includes(OUT))).toBe(false);
     expect(far.link.sent.some((c) => c.endsWith(farLine))).toBe(true);
   });
 

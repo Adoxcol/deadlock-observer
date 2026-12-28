@@ -146,6 +146,12 @@ export interface CameraConfig {
   /** Far view: close view, then this many `spec_dolly_out` (how far one step moves is unmeasured). */
   farSteps: number;
   /**
+   * Chase and overhead shots in far view. Off: in far view Deadlock's camera keeps the direction it had at the cut and never
+   * turns with the player (measured on a live match, December 2026), so it ends up beside or in front of them. Close view
+   * follows their aim. `:frame far` works either way.
+   */
+  farShots: boolean;
+  /**
    * 0 (the default): the framing rides on the cut's console line (`spec_player n;spec_dolly_in;…`), so a cut stays one
    * line. More: it goes this long after the cut as a line of its own, in case the live test shows the zoom must wait for
    * the switch (that doubles the console lines per cut).
@@ -259,7 +265,7 @@ export const DEFAULT_PROFILE: DirectorConfig = {
   // 16 steps to close view is the report's start value. The overview's distance, pitch, cooldown and thresholds come from
   // the first live run (too far out, too often, December 2026) and are still placeholders, as are farSteps and the timing.
   camera: {
-    closeSteps: 16, farSteps: 8, afterCutMs: 0, reframeMinSec: 3, closeHeroes: [17],
+    closeSteps: 16, farSteps: 8, farShots: false, afterCutMs: 0, reframeMinSec: 3, closeHeroes: [17],
     overview: {
       minHeroes: 6, objectiveMinHeroes: 4, distMin: 600, distMax: 1100, distPerSpread: 0.6, pitch: 60, maxSec: 8,
       cooldownSec: 60, minPlannedSec: 6, defaultYaw: 90, coreRadius: 700, fov: 90, minOpenShare: 1, minInFrame: 3, keepInFrame: 2,

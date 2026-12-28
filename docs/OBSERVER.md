@@ -229,7 +229,7 @@ non-positive radii or times are rejected; so are `teamBalanceMin` above 1, `team
 `otherSideShare` or `quietTeamPreference` outside 0 to 1. New keys are only allowed in `score.objectiveWeights` and
 `score.phaseWeights.*`. `"teamBalanceGain": 0` turns the balance factor off (the one-team cap stays); `switching.emergencyGap` is not
 negative, and above 1 turns its part of the emergency rule off. In `camera` (P3, §7),
-`closeSteps` and `farSteps` are whole numbers up to 16 (the dolly's levels; `closeSteps` above 0), `closeHeroes` a list of hero IDs,
+`closeSteps` and `farSteps` are whole numbers up to 16 (the dolly's levels; `closeSteps` above 0), `farShots` is true or false, `closeHeroes` a list of hero IDs,
 and the overview's `distMax` at least `distMin`, its `pitch` between 0 and 90 (degrees, looking down), and `distPerSpread`,
 `cooldownSec` and `minPlannedSec` not negative.
 
@@ -841,7 +841,9 @@ live client yet**, so all three are off by default and the numbers in `camera` (
 
 - **Framing (`--framing`):** Deadlock's console can't say how far the camera is zoomed, so each view is an absolute recipe:
   close view (over the shoulder) is `spec_dolly_in` sent `camera.closeSteps` (16) times, which ends at the dolly's level 0; far view
-  (chase) is close view and then `spec_dolly_out` `camera.farSteps` (8) times. The view is picked at the cut from the director's
+  (chase) is close view and then `spec_dolly_out` `camera.farSteps` (8) times. **Every shot is close by default:** in far view the
+  camera keeps the direction it had at the cut and never turns with the player, so it ends up beside or in front of them
+  (measured live, December 2026: API_FEASIBILITY.md §8). With `camera.farShots` on, the view is picked at the cut from the director's
   shot kind: POV shots are close, chase and overhead shots far, and the heroes in `camera.closeHeroes` (Grey Talon, 17, the guide's
   example) always close, since far view hides aimed-ability indicators. It rides on the cut's own console line, so a cut is still
   one line. When the director reframes the shot (its kind changes), the view changes at most once per shot, only after the shot has

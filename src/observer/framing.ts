@@ -9,7 +9,8 @@ import type { ScoredEngagement, ShotKind } from './scoring.js';
  * - far view (chase): close view, then `spec_dolly_out` `farSteps` times;
  * - overview: `spec_goto x y z pitch yaw` (and `spec_setang`) above a big fight ("changes the spectate mode to roaming"), and back to a
  *   hero with `spec_player` plus close or far view.
- * All three commands are in the game's command list; none has been tried on a live client yet (docs/OBSERVER.md §7).
+ * Close view follows the player's aim; far view keeps the direction it had at the cut (docs/OBSERVER.md §7), so the
+ * director uses it only with `camera.farShots`.
  * The view is chosen at the cut; a shot is reframed at most once, never during a pre-kill lock.
  */
 
@@ -59,8 +60,9 @@ export function fightOf(d: Decision): FightShape | null {
   return e ? shapeOf(e) : null;
 }
 
-/** Close or far for a shot kind: POV is close; chase and overhead are far, except for heroes kept close. */
+/** Close, or with `farShots` far for chase and overhead shots, except for heroes kept close. */
 export function viewFor(kind: ShotKind, heroId: number | null, cfg: CameraConfig): 'close' | 'far' {
+  if (!cfg.farShots) return 'close';
   if (heroId !== null && cfg.closeHeroes.includes(heroId)) return 'close';
   return kind === 'pov' ? 'close' : 'far';
 }
