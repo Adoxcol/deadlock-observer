@@ -14,7 +14,7 @@ import { ObsClient, obsAddress } from './obs.js';
 import { ReplayDesk, quietFor, replayTakes } from './instantReplay.js';
 import { ObjectiveLog, readObjectives } from './objectives.js';
 import { OverlayHistory, overlayHidden, overlayMoment, overlayTime, overlayView, matchScore, type OverlayInput, type OverlaySwitches } from './overlay.js';
-import { Room } from './room.js';
+import { Room, type RoomKept } from './room.js';
 import type { Show } from './show.js';
 import { gameArt } from './portraits.js';
 import { ProbeLog } from './probe.js';
@@ -219,6 +219,8 @@ export const SPECTATE_KEYS = `Keys (type, then Enter):
   :clips               the clips saved so far                    :scene <name>        switch OBS to that scene
   :replay <n>|last     play a saved clip on stream, then go back :replay back          back to live now   (:replay setup makes its scene in OBS)
   :replay <n> slow     the same at half speed (also :replay last slow)
+  :reel add|remove <n> pick clips for the reel (:reel all, :reel clear) :reel up|down <n>    change their order
+  :reel play [slow]    play the reel on stream, then go back; also under a full-screen scene and after the match (:reel shows it)
   :gamehud on|off      show or hide Deadlock's own display, minimap and abilities included (shown again on exit)
   :overlay bar|card|popups|feed|map on|off   the stream overlay's pieces: team bar, player card, objective pop-ups, kill feed, minimap
   :status   :roster    :playcast    !<console command>     :quit (or Ctrl+C)`;
@@ -317,7 +319,9 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
   let control: Room | null = null;
   // While a control API command runs, what it prints is also its reply.
   let capture: string[] | null = null;
-  const log = (s: string) => { print(s); control?.log(s); capture?.push(s); };
+  /** The room that keeps this match's clips after it (below). */
+  let keeping: Room | null = null;
+  const log = (s: string) => { print(s); (control ?? keeping)?.log(s); capture?.push(s); };
   const stop = new AbortController();
   o.signal?.addEventListener('abort', () => stop.abort(), { once: true });
   const dry = o.port === null;
@@ -524,16 +528,71 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
     // While a replay is on stream nothing counts as seen; a fight after it waits until the buffer holds none of it.
     desk.tick(m, { auto: obs.status.buffer === 'active' && (replays.onAir || clipsWait(now) === null), estimated, hold: replays.cleanAt(now, bufferSec()) !== null });
   };
-  const playReplay = (id: number, slow: boolean) => {
+  const savedClip = (id: number) => {
     const c = desk.clips.find((x) => x.id === id); const path = desk.pathOf(id);
     if (!c || !path) throw new Error(c?.state === 'saving' ? `Clip #${id} is still being saved.` : `There is no saved clip #${id}.`);
+    return { id, title: c.title, path, fightSec: c.fightSec, cleanSec: c.cleanSec };
+  };
+  const playReplay = async (ids: number[], slow: boolean) => {
+    const clips = ids.map((id) => ({ ...savedClip(id), slow }));
+    // After the match no fight is on camera.
+    if (keeping) return replays.play(clips);
     const now = Date.now(); const { m, estimated } = clipMoment(now);
     const auto = obs?.status.buffer === 'active' && clipsWait(now) === null;
-    return replays.play({ id, title: c.title, path, fightSec: c.fightSec, cleanSec: c.cleanSec, slow },
+    return replays.play(clips,
       () => desk.cut({ ...m, now: Date.now() }, { auto, estimated, hold: replays.dirty(Date.now(), bufferSec()) }));
   };
   const lastClip = () => desk.clips.find((c) => desk.pathOf(c.id) !== null);
-  /** For the host before a replay: how long nothing happens in the picture, and how long the newest replay takes. */
+  // The reel: saved clips to play in a row, in the order the host chose.
+  let reel: number[] = [];
+  const reelNow = () => (reel = reel.filter((id) => desk.pathOf(id) !== null));
+  const reelState = () => { const clips = reelNow().map((id) => desk.clips.find((c) => c.id === id)!); return { clips: clips.map(({ id, title, time }) => ({ id, title, time })), takes: clips.reduce((n, c) => n + replayTakes(c, bufferSec()), 0) }; };
+  const reelLine = () => (reelNow().length ? `reel: ${reel.map((id) => `#${id}`).join(', ')}` : 'The reel is empty. Add clips with :reel add <clip number>  or  :reel all');
+  /** `:replay`, `:reel` and `:scene`, which also work on this match's clips after it. */
+  const obsCommand = (name: string, arg: string, line: string, out: (s: string) => void): boolean => {
+    const failed = (e: Error) => log(`${wall()}  REPLAY  ${e.message}`);
+    switch (name) {
+      case 'replay': {
+        if (arg === 'setup') { out(`${wall()}  replays: making the replay scene in OBS`); replays.setup().then(() => log(`${wall()}  replays: ready`), failed); return true; }
+        if (arg === 'back') { replays.back().catch(failed); out(`${wall()}  replay: back to live`); return true; }
+        const which = /^(last|#?\d+)( slow)?$/.exec(arg);
+        const id = which?.[1] === 'last' ? lastClip()?.id : which ? Number(which[1]!.replace('#', '')) : undefined;
+        if (id === undefined) { out(which ? 'No clip has been saved yet.' : 'usage: :replay <clip number>  or  :replay last  (add slow for half speed)  or  :replay back  or  :replay setup'); return true; }
+        out(`${wall()}  replay: opening clip #${id}${which![2] ? ' at half speed' : ''}`);
+        playReplay([id], !!which![2]).catch(failed);
+        return true;
+      }
+      case 'reel': {
+        const m = /^(add|remove|up|down) #?(\d+)$/.exec(arg); const id = Number(m?.[2]); const at = reelNow().indexOf(id);
+        if (arg === 'play' || arg === 'play slow') {
+          if (!reel.length) { out(reelLine()); return true; }
+          out(`${wall()}  reel: opening ${reel.length} clip${reel.length === 1 ? '' : 's'}${arg === 'play' ? '' : ' at half speed'}`);
+          playReplay([...reel], arg !== 'play').catch(failed);
+          return true;
+        }
+        if (arg === 'all') reel = desk.clips.filter((c) => desk.pathOf(c.id) !== null).map((c) => c.id).reverse();
+        else if (arg === 'clear') reel = [];
+        else if (m?.[1] === 'add') { try { savedClip(id); } catch (e) { out((e as Error).message); return true; } if (at < 0) reel.push(id); }
+        else if (m && at < 0) { out(`Clip #${id} is not in the reel.`); return true; }
+        else if (m?.[1] === 'remove') reel.splice(at, 1);
+        else if (m) { const to = at + (m[1] === 'up' ? -1 : 1); if (to >= 0 && to < reel.length) { reel.splice(at, 1); reel.splice(to, 0, id); } }
+        else if (arg) { out('usage: :reel add|remove|up|down <clip number>  or  :reel all  or  :reel clear  or  :reel play [slow]'); return true; }
+        out(reelLine());
+        return true;
+      }
+      case 'scene': {
+        const scenes = obs?.status.scenes ?? [];
+        // The rest of the line as typed: a scene's name may hold several spaces in a row.
+        const scene = line.slice(line.indexOf('scene') + 5).trim();
+        if (!obs || obs.status.state !== 'connected') { out('OBS is not connected.'); return true; }
+        if (!scenes.includes(scene)) { out(`${scene ? `OBS has no scene "${scene}"` : 'usage: :scene <name>'}. Scenes: ${scenes.join(', ') || 'none'}`); return true; }
+        obs.setScene(scene).then(() => log(`${wall()}  OBS scene: ${scene}`), (e: Error) => log(`${wall()}  OBS scene not changed: ${e.message}`));
+        return true;
+      }
+      default: return false;
+    }
+  };
+  /** Before a replay: how long nothing happens in the picture, and how long the newest replay takes. */
   const quiet = (now: number) => {
     const s = agent.status(now); const last = lastClip();
     const q = agent.picture === 'lobby' ? null : quietFor(upcomingFights(agent.run.slots, s.clientTime), s.clientTime, s.edge, s.lead?.source ?? null);
@@ -541,8 +600,22 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
   };
   const obsState = (now: number) => ({
     ...(obs ? obs.status : { state: 'off' as const, note: '', buffer: null, bufferSec: null, bufferNextSec: null, scene: null, scenes: [] }),
-    address: obsLogin?.address ?? null, autoClips, waiting: clipsWait(now), clips: desk.clips.slice(0, 20), replay: { ...replays.view(now), quiet: quiet(now) },
+    address: obsLogin?.address ?? null, autoClips, waiting: clipsWait(now), clips: desk.clips.slice(0, 20), replay: { ...replays.view(now), quiet: keeping ? null : quiet(now) }, reel: reelState(),
   });
+  /** What the room keeps between matches: OBS and this match's clips, for a reel in the break. The next match ends it. */
+  const keepClips = (room: Room): RoomKept => {
+    const timer = setInterval(() => replays.tick(Date.now()), 100).unref();
+    const roster = agent.run.rosterEntries().map((r) => ({ controller: r.controller, slot: r.slot, name: r.name, heroId: r.heroId, hero: heroName(r.heroId), team: r.team }));
+    keeping = room;
+    return {
+      state: () => ({ roster, obs: { ...obsState(Date.now()), autoClips: false, waiting: null } }),
+      command: (line) => {
+        const said: string[] = []; const [, name = '', arg = ''] = /^:?(\S*)\s*(.*)$/.exec(line) ?? [];
+        return obsCommand(name.toLowerCase(), arg.trim().replace(/\s+/g, ' '), line, (s) => { said.push(s); print(s); }) ? said : ['No match is being observed right now. Only :replay, :reel and :scene work.'];
+      },
+      close: async () => { await replays.close(); clearInterval(timer); obs?.stop(); keeping = null; },
+    };
+  };
 
   // The stream overlay (overlay.ts): what the picture has reached, for a browser source in OBS.
   const pieces: OverlaySwitches = { teamBar: o.overlay?.teamBar ?? true, card: o.overlay?.card ?? true, popups: o.overlay?.popups ?? true, feed: o.overlay?.feed ?? true, map: o.overlay?.map ?? true };
@@ -863,26 +936,7 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
           out(`${wall()}  overlay: ${title} ${m[2]}`);
           break;
         }
-        case 'replay': {
-          const failed = (e: Error) => log(`${wall()}  REPLAY  ${e.message}`);
-          if (arg === 'setup') { out(`${wall()}  replays: making the replay scene in OBS`); replays.setup().then(() => log(`${wall()}  replays: ready`), failed); break; }
-          if (arg === 'back') { replays.back().catch(failed); out(`${wall()}  replay: back to live`); break; }
-          const which = /^(last|#?\d+)( slow)?$/.exec(arg);
-          const id = which?.[1] === 'last' ? lastClip()?.id : which ? Number(which[1]!.replace('#', '')) : undefined;
-          if (id === undefined) { out(which ? 'No clip has been saved yet.' : 'usage: :replay <clip number>  or  :replay last  (add slow for half speed)  or  :replay back  or  :replay setup'); break; }
-          out(`${wall()}  replay: opening clip #${id}${which![2] ? ' at half speed' : ''}`);
-          playReplay(id, !!which![2]).catch(failed);
-          break;
-        }
-        case 'scene': {
-          const scenes = obs?.status.scenes ?? [];
-          // The rest of the line as typed: a scene's name may hold several spaces in a row.
-          const name = line.slice(line.indexOf('scene') + 5).trim();
-          if (!obs || obs.status.state !== 'connected') { out('OBS is not connected.'); break; }
-          if (!scenes.includes(name)) { out(`${name ? `OBS has no scene "${name}"` : 'usage: :scene <name>'}. Scenes: ${scenes.join(', ') || 'none'}`); break; }
-          obs.setScene(name).then(() => log(`${wall()}  OBS scene: ${name}`), (e: Error) => log(`${wall()}  OBS scene not changed: ${e.message}`));
-          break;
-        }
+        case 'replay': case 'reel': case 'scene': obsCommand(cmd, arg, line, out); break;
         case 'status': out(status()); break;
         case 'roster': out(guard && !guard.passed ? 'The roster is shown once the check that this PC doesn\'t play in the match passes.' : roster()); break;
         case 'playcast': playcast(); break;
@@ -988,8 +1042,10 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
     const last = clipMoment(Date.now());
     const clean = replays.cleanAt(Date.now(), bufferSec()) === null;
     const clipsDone = obs && !refused ? desk.finish(last.m, { auto: clean && (obs as ObsClient).status.buffer === 'active' && clipsWait(Date.now()) === null, estimated: last.estimated }, 3000) : null;
-    const replayDone = replays.close();
-    await (o.room ? o.room.detach(refused ? 'forget' : ended ? scoreAfter() : null) : control?.close()); control = null;
+    // A launcher's room keeps OBS and the clips for a reel after the match, and a replay on stream plays on.
+    const keep = o.room && obs && !refused && desk.clips.some((c) => c.state !== 'failed') ? keepClips(o.room) : null;
+    const replayDone = keep ? null : replays.close();
+    await (o.room ? o.room.detach(refused ? 'forget' : ended ? scoreAfter() : null, keep) : control?.close()); control = null;
     // The last prompt goes, so the run's summary starts on a clean line.
     if (typing) { typing = null; clearLine(process.stdout, 0); cursorTo(process.stdout, 0); }
     rl.close();
@@ -1000,7 +1056,7 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
     // Nothing of this match stays behind the cut key (a roster refusal included).
     cut?.(null);
     agent.run.finish();
-    await clipsDone; await replayDone; (obs as ObsClient | null)?.stop();
+    await clipsDone; await replayDone; if (!keep) (obs as ObsClient | null)?.stop();
     await clog.close();
   }
   if (refused) {

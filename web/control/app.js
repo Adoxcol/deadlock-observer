@@ -481,7 +481,9 @@ function render(s) {
     $('gate').hidden = false; $('gate-h').textContent = 'No match right now';
     $('gate-text').textContent = 'The camera controls come up when a match is being observed.';
     $('gate-more').textContent = localRoom ? 'Scenes and match setup work already.' : '';
-    $('room').hidden = true; setStatus('Waiting for a match', 'wait');
+    $('room').hidden = !s.obs; setStatus('Waiting for a match', 'wait');
+    // The last match's clips, for a reel until the next one.
+    if (s.obs) renderClips(s);
     return;
   }
   if (s.gate) {
@@ -798,7 +800,7 @@ function makeClip() {
   const when = el('span', 'clip-when'); const main = el('div', 'clip-main'); const title = el('span', 'clip-title');
   const who = el('span', 'clip-who'); const file = el('span', 'clip-file'); const tags = el('div', 'clip-tags');
   const play = el('button', 'chip-btn clip-play', 'Play replay'); play.type = 'button';
-  const slow = el('button', 'chip-btn', 'Slow'); slow.type = 'button'; const plays = el('div', 'clip-plays'); plays.append(play, slow);
+  const slow = el('button', 'chip-btn', 'Slow'); slow.type = 'button'; const pick = el('button', 'chip-btn'); pick.type = 'button'; const plays = el('div', 'clip-plays'); plays.append(play, slow, pick);
   main.append(title, who, file); li.append(when, main, tags, plays);
   return {
     el: li,
@@ -808,6 +810,9 @@ function makeClip() {
       plays.hidden = !localRoom || !r?.ready || c.state !== 'saved' || !c.file; play.disabled = slow.disabled = !!r?.playing;
       slow.dataset.cmd = `:replay ${c.id} slow`; slow.title = `The same at half speed, which takes twice as long (:replay ${c.id} slow)`; slow.setAttribute('aria-label', `Play slow replay: ${c.title}`);
       play.dataset.cmd = `:replay ${c.id}`; play.title = `Play this clip on stream, without sound, then go back to the scene before it (:replay ${c.id})`; play.setAttribute('aria-label', `Play replay: ${c.title}`);
+      const picked = !!s.obs.reel?.clips.some((x) => x.id === c.id);
+      pick.textContent = picked ? 'In reel' : 'Add to reel'; pick.setAttribute('aria-pressed', String(picked)); pick.dataset.cmd = `:reel ${picked ? 'remove' : 'add'} ${c.id}`;
+      pick.title = picked ? `Take it out of the reel (:reel remove ${c.id})` : `Play it with other clips in a row (:reel add ${c.id})`;
       when.textContent = clock(c.time); title.textContent = c.title;
       sync(who, TEAMS.flatMap((t) => (c.sides[t] ?? []).map((id) => ({ s, id, t }))), (x) => x.id, () => {
         const m = el('span', 'mono mono-xs');
@@ -829,22 +834,23 @@ function renderClips(s) {
   $('clips-card').hidden = !o || (!localRoom && o.state === 'off');
   $('b-clip').hidden = !o || o.state === 'off';
   if (!o) return;
-  const [note, kind] = clipsNote(o);
+  const [note, kind] = s.idle && o.state === 'connected' ? ['The clips of the last match. They leave this list when the next one starts; the files stay.', ''] : clipsNote(o);
   const n = $('clips-note'); if (n.textContent !== note) n.textContent = note;
   n.dataset.kind = kind;
-  n.hidden = !kind && o.clips.length > 0; // all is well: the room goes to the clips
-  $('obs-open').hidden = !localRoom; $('obs-open').textContent = o.state === 'off' ? 'Connect OBS' : 'OBS settings';
+  n.hidden = !kind && !s.idle && o.clips.length > 0; // all is well: the room goes to the clips
+  $('obs-open').hidden = !localRoom || !!s.idle; $('obs-open').textContent = o.state === 'off' ? 'Connect OBS' : 'OBS settings';
   const auto = $('b-autoclips');
-  auto.hidden = !localRoom || o.state === 'off'; auto.setAttribute('aria-pressed', String(o.autoClips)); auto.dataset.cmd = `:clips auto ${o.autoClips ? 'off' : 'on'}`;
+  auto.hidden = !localRoom || o.state === 'off' || !!s.idle; auto.setAttribute('aria-pressed', String(o.autoClips)); auto.dataset.cmd = `:clips auto ${o.autoClips ? 'off' : 'on'}`;
   const r = o.replay; const on = localRoom && o.state === 'connected';
   $('b-replay-setup').hidden = !on || !r || r.ready;
   // A guest: only while they have the camera and the host allows it.
   const guest = !localRoom && o.state === 'connected' && !!remoteSession?.replays && remoteSession.controller === remoteSession.self;
   $('b-replay-last').hidden = !(on || guest) || !r?.ready || !o.clips.some((c) => c.state === 'saved' && c.file); $('b-replay-last').disabled = !!r?.playing;
+  renderReel(o, on);
   $('replay-row').hidden = !r?.playing; $('b-replay-back').hidden = !localRoom && !guest;
   const quiet = localRoom ? quietNote(r) : null; $('replay-quiet').hidden = !quiet;
   if (quiet) { if ($('replay-quiet').textContent !== quiet[0]) $('replay-quiet').textContent = quiet[0]; $('replay-quiet').dataset.kind = quiet[1]; }
-  if (r?.playing) $('replay-what').textContent = `${r.playing.title}${r.playing.slow ? ' · half speed' : ''} · ${r.playing.opening ? 'opening' : r.playing.left === null ? 'starting' : r.playing.left > 0 ? `${r.playing.left} s left` : 'going back'}`;
+  if (r?.playing) $('replay-what').textContent = `${r.playing.reel ? `Reel ${r.playing.reel.at} of ${r.playing.reel.of} · ` : ''}${r.playing.opening ? 'opening' : r.playing.left === null ? 'starting' : r.playing.left > 0 ? `${r.playing.left} s left` : r.playing.reel && r.playing.reel.at < r.playing.reel.of ? 'next clip' : 'going back'}${r.playing.slow ? ' · half speed' : ''} · ${r.playing.title}`;
   // The replay scene has its own buttons: picked by hand it would only show the last clip's end.
   const scenes = o.scenes.filter((name) => name !== r?.scene);
   $('scenes-row').hidden = !localRoom || scenes.length < 2;
@@ -854,6 +860,27 @@ function renderClips(s) {
   });
   sync($('clips'), o.clips.map((c) => ({ s, c })), (x) => x.c.id, makeClip);
   renderOverlay(s.overlay, s.gameDisplay);
+}
+
+/** The clips to play in a row, in their order. */
+function renderReel(o, on) {
+  const r = o.replay; const reel = o.reel; const saved = o.clips.filter((c) => c.state === 'saved' && c.file).length;
+  $('reel-row').hidden = !on || !r?.ready || !reel || (saved < 2 && !reel.clips.length);
+  if ($('reel-row').hidden) return;
+  const n = reel.clips.length;
+  $('reel-sum').textContent = n ? `${n} clip${n === 1 ? '' : 's'}, up to ${reel.takes} s` : 'Add clips to play them in a row.';
+  $('b-reel-play').hidden = $('b-reel-slow').hidden = $('b-reel-clear').hidden = !n; $('b-reel-play').disabled = $('b-reel-slow').disabled = !!r.playing;
+  $('b-reel-all').hidden = n >= saved;
+  sync($('reel'), reel.clips.map((c, i) => ({ c, i, n, on: !!r.playing?.reel && r.playing.id === c.id })), (x) => x.c.id, () => {
+    const li = el('li'); const title = el('span', 'reel-title');
+    const [up, down, out] = ['↑', '↓', '×'].map((t) => { const b = el('button', 'chip-btn', t); b.type = 'button'; return b; });
+    li.append(title, up, down, out);
+    return { el: li, update({ c, i, n: of, on: playing }) {
+      li.dataset.on = String(playing); title.textContent = `${i + 1}. ${clock(c.time)} ${c.title}`; title.title = c.title;
+      up.disabled = i === 0; down.disabled = i === of - 1;
+      for (const [b, cmd, what] of [[up, 'up', 'Play earlier'], [down, 'down', 'Play later'], [out, 'remove', 'Take out of the reel']]) { b.dataset.cmd = `:reel ${cmd} ${c.id}`; b.title = `${what} (:reel ${cmd} ${c.id})`; b.setAttribute('aria-label', `${what}: ${c.title}`); }
+    } };
+  });
 }
 
 /** What the stream overlay shows now: [text, look]. */

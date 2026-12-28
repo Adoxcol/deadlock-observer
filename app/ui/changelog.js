@@ -2,6 +2,19 @@
 // Updates window, what opens after an update, and the notes in the update feed (app/scripts/setup.mjs).
 export const CHANGELOG = [
   {
+    version: '0.1.7', date: '28 December 2026', title: 'Instant replays and a highlight reel',
+    changes: [
+      'Play a saved clip on stream, then go back to the scene you were on. Press "Set up replays" once: it adds one scene to OBS and changes none of yours. Replays have no sound, and only a person starts one.',
+      '"Slow" plays a replay at half speed, and "Back to live" ends it early.',
+      'New reel: pick clips, put them in order and play them in a row. It also works under Break and the result screens, and between matches while the observer follows your game.',
+      'Before a replay, the control room says whether a fight is coming and how long the replay takes.',
+      '"Phone replays" lets the guest with camera control play the newest clip. It is off until you turn it on.',
+      'The overlay minimap shows jungle camps and the Mid-Boss, and long names fit.',
+      'Guests in a remote room no longer see folder names from this PC in the log.',
+      'Replays and the reel were tried in OBS with saved clips, not yet during a live match or while streaming. Try them off stream first.',
+    ],
+  },
+  {
     version: '0.1.6', date: '28 December 2026', title: 'Stream overlay, scenes and fight clips',
     changes: [
       'New stream overlay for OBS: team bar, player card, kill feed, minimap and objective pop-ups, timed to the picture. Press "Copy OBS link" in the control room and add it as a Browser source, 1920 x 1080.',

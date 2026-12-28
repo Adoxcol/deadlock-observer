@@ -1,4 +1,5 @@
-// Instant replays: plays a saved clip on stream from a scene of its own in OBS, then goes back to the scene before it.
+// Instant replays: plays a saved clip, or several in a row (the reel), on stream from a scene of its own in OBS, then goes
+// back to the scene before it.
 // Only a person starts one. The scene is made when asked for, and no other scene is changed (docs/API_FEASIBILITY.md §9
 // says what is documented by OBS and what was tried).
 
@@ -17,6 +18,8 @@ export interface ReplayObs {
 /** Names of our own, so nothing the user made is touched. */
 export const REPLAY_SCENE = 'Observer Replay';
 const CLIP = 'Observer Replay clip';
+/** The reel's second player: it opens the next clip unseen, while the first keeps its last picture on stream. */
+const CLIP2 = 'Observer Replay clip 2';
 const LABEL = 'Observer Replay label';
 
 /** Seconds shown before the fight begins. */
@@ -73,6 +76,10 @@ export function replayStart(sec: number, c: Pick<ReplayClip, 'fightSec' | 'clean
 
 interface Run {
   id: number; title: string; slow: boolean;
+  /** The player on stream, the reel's clips still to come, and which one of how many this is. */
+  input: string; queue: ReplayClip[]; at: number; of: number;
+  /** The next clip is being opened. `ending`: someone went back meanwhile. */
+  turning: boolean; ending: boolean;
   /** `opening`: OBS loads the clip and the stream still shows the game. */
   phase: 'opening' | 'air';
   /** The scene to go back to. */
@@ -118,7 +125,7 @@ export class ReplayDesk {
     const r = this.run;
     return {
       scene: REPLAY_SCENE, ready: this.o.obs()?.status.scenes.includes(REPLAY_SCENE) ?? false,
-      playing: r && { id: r.id, title: r.title, slow: r.slow, opening: r.phase === 'opening', left: r.phase === 'air' ? Math.max(0, Math.round((r.endsAt - now) / 1000)) : null },
+      playing: r && { id: r.id, title: r.title, slow: r.slow, opening: r.phase === 'opening', left: r.phase === 'air' ? Math.max(0, Math.round((r.endsAt - now) / 1000)) : null, reel: r.of > 1 ? { at: r.at, of: r.of } : null },
     };
   }
 
@@ -129,39 +136,43 @@ export class ReplayDesk {
     try { await this.build(this.obs()); } finally { this.building = false; }
   }
 
-  /** Puts a clip on stream. `before` runs last before that, while the stream still shows the game. */
-  async play(c: ReplayClip, before: () => Promise<unknown> = async () => {}) {
+  /** Puts a clip on stream, or several in a row. `before` runs last before that, while the stream still shows the game. */
+  async play(clips: ReplayClip | ReplayClip[], before: () => Promise<unknown> = async () => {}) {
+    const queue = [clips].flat(); let c = queue.shift();
+    if (!c) throw new Error('The reel has no clips.');
     if (this.run) throw new Error(`Replay #${this.run.id} is ${this.onAir ? 'on stream' : 'being opened'}. Go back to live first.`);
     if (this.building) throw new Error('The replay scene is still being made.');
     const obs = this.obs();
     if (!obs.status.scenes.includes(REPLAY_SCENE)) throw new Error('OBS has no replay scene yet. Set up replays first.');
-    const run: Run = this.run = { id: c.id, title: c.title, slow: c.slow ?? false, phase: 'opening', from: '', cancelled: false, leaving: false, warned: false, endsAt: 0, backAt: 0, checkAt: 0 };
+    const run: Run = this.run = { id: c.id, title: c.title, slow: c.slow ?? false, input: CLIP, queue, at: 1, of: queue.length + 1, turning: false, ending: false, phase: 'opening', from: '', cancelled: false, leaving: false, warned: false, endsAt: 0, backAt: 0, checkAt: 0 };
     const cancelled = () => run.cancelled || this.run !== run;
     try {
       // Puts back a part someone deleted.
-      await this.build(obs);
+      await this.build(obs, run.of > 1);
       run.from = await this.programScene(obs);
       if (run.from === REPLAY_SCENE) throw new Error('OBS is on the replay scene already. Switch to the game first.');
-      // Stopped first, so that "playing" below means this clip. OBS answers before it has done so.
-      await this.media(obs, 'STOP').catch(() => {});
-      for (let i = 0; i < 20 && (await this.at(obs)).state === PLAYING; i++) await wait(50);
-      await obs.ask('SetInputMute', { inputName: CLIP, inputMuted: true });
-      // Emptied before the same file again: cut off while it played, OBS 33.0.3 didn't play it from the place asked for.
-      await obs.ask('SetInputSettings', { inputName: CLIP, inputSettings: { ...PLAYER, local_file: '' }, overlay: true });
-      await wait(100);
-      await obs.ask('SetInputSettings', { inputName: CLIP, inputSettings: { ...PLAYER, local_file: c.path, speed_percent: run.slow ? SLOW * 100 : 100 }, overlay: true });
-      const sec = await this.opened(obs, cancelled);
-      if (cancelled()) { if (this.run === run) this.run = null; return; }
-      run.phase = 'air'; run.endsAt = run.backAt = Infinity; run.checkAt = Infinity;
-      await Promise.race([before(), wait(3000)]);
-      const start = replayStart(sec, c);
-      const left = await this.seek(obs, sec, start) / (run.slow ? SLOW : 1);
+      await this.show(obs, CLIP);
+      const aired = async () => {
+        if (run.phase === 'air') return;
+        run.phase = 'air'; run.endsAt = run.backAt = Infinity; run.checkAt = Infinity;
+        await Promise.race([before(), wait(3000)]);
+      };
+      let left = 0;
+      for (;;) {
+        try { left = await this.cue(obs, CLIP, c, run.slow, cancelled, aired); break; }
+        catch (e) {
+          const next = cancelled() ? undefined : queue.shift();
+          if (!next) throw e;
+          this.skipped(c, e as Error);
+          c = next; run.id = c.id; run.title = c.title; run.at++;
+        }
+      }
       if (cancelled()) { if (this.run === run) this.run = null; return; }
       try { await obs.setScene(REPLAY_SCENE); }
       catch (e) { run.endsAt = run.backAt = Date.now(); throw e; } // it may have switched all the same: go back
       const now = Date.now();
       run.endsAt = now + left * 1000; run.backAt = run.endsAt + GRACE_MS; run.checkAt = now + 1000;
-      this.o.log(`REPLAY  #${c.id} on stream: ${c.title} (${Math.round(left)} s${run.slow ? ' at half speed' : ''}, then back to "${run.from}")`);
+      this.o.log(`REPLAY  #${c.id} on stream: ${c.title} (${Math.round(left)} s${run.slow ? ' at half speed' : ''}${run.of > 1 ? `, ${run.at} of ${run.of} in the reel` : ''}, then back to "${run.from}")`);
       if (cancelled()) await this.back();
     } catch (e) {
       if (this.run === run && run.backAt !== 0 && run.backAt !== Infinity) void this.leave(run, 'it could not be shown');
@@ -176,6 +187,7 @@ export class ReplayDesk {
     if (!run) throw new Error('No replay is on stream.');
     // Not switched yet: play() stops there.
     if (run.phase === 'opening' || run.backAt === Infinity) { run.cancelled = true; return; }
+    run.ending = true; run.queue = [];
     await this.leave(run, 'ended early');
   }
 
@@ -185,14 +197,14 @@ export class ReplayDesk {
     if (!run || run.phase !== 'air' || run.backAt === Infinity) return;
     // Someone chose another scene: it stays.
     if (type === 'CurrentProgramSceneChanged' && !run.leaving && d.sceneName !== REPLAY_SCENE) this.over(run, `another scene was chosen in OBS ("${String(d.sceneName)}"), which stays`);
-    else if (type === 'MediaInputPlaybackEnded' && d.inputName === CLIP) void this.check(run);
+    else if (type === 'MediaInputPlaybackEnded' && d.inputName === run.input) void this.check(run);
   }
 
   /** Goes back when the clip is over, also when OBS never says so or was gone meanwhile. */
   tick(now: number) {
     const run = this.run;
-    if (!run || run.phase !== 'air' || run.leaving) return;
-    if (now >= run.backAt) void this.leave(run, 'over');
+    if (!run || run.phase !== 'air' || run.leaving || (run.turning && !run.ending)) return;
+    if (now >= run.backAt) void this.next(run);
     else if (now >= run.checkAt) { run.checkAt = now + 1000; void this.check(run); }
   }
 
@@ -200,7 +212,7 @@ export class ReplayDesk {
   async close(waitMs = 3000) {
     const run = this.run;
     if (!run) return;
-    run.cancelled = true;
+    run.cancelled = run.ending = true; run.queue = [];
     if (run.phase === 'air' && run.backAt !== Infinity) await Promise.race([this.leave(run, 'the match ended'), wait(waitMs)]);
   }
 
@@ -218,16 +230,69 @@ export class ReplayDesk {
     return String(r.sceneName ?? r.currentProgramSceneName ?? '');
   }
 
-  private media(obs: ReplayObs, action: string) { return obs.ask('TriggerMediaInputAction', { inputName: CLIP, mediaAction: `OBS_WEBSOCKET_MEDIA_INPUT_ACTION_${action}` }); }
+  private skipped(c: ReplayClip, e: Error) { this.o.log(`REPLAY  #${c.id} left out of the reel: ${e.message}`); }
+
+  /** The reel's next clip, or back to live after the last. */
+  private async next(run: Run) {
+    if (run.turning || run.leaving || this.run !== run) return;
+    if (!run.queue.length) return this.leave(run, 'over');
+    const gone = () => this.run !== run || run.ending || run.leaving;
+    run.turning = true;
+    try {
+      for (let c = run.queue.shift(); c && !gone(); c = run.queue.shift()) {
+        const input = run.input === CLIP ? CLIP2 : CLIP;
+        try {
+          const obs = this.obs();
+          const left = await this.cue(obs, input, c, run.slow, gone);
+          if (gone()) return;
+          await this.show(obs, input);
+          if (gone()) return;
+          const now = Date.now();
+          run.input = input; run.id = c.id; run.title = c.title; run.at = run.of - run.queue.length;
+          run.endsAt = now + left * 1000; run.backAt = run.endsAt + GRACE_MS; run.checkAt = now + 1000;
+          this.o.log(`REPLAY  #${c.id} on stream: ${c.title} (${Math.round(left)} s${run.slow ? ' at half speed' : ''}, ${run.at} of ${run.of} in the reel)`);
+          return;
+        } catch (e) { if (gone()) return; this.skipped(c, e as Error); }
+      }
+    } finally { run.turning = false; }
+    if (!gone()) await this.leave(run, 'over');
+  }
+
+  /** Has a player play a clip from the fight on; the seconds it takes. `opened` runs once OBS has the file. */
+  private async cue(obs: ReplayObs, input: string, c: ReplayClip, slow: boolean, cancelled: () => boolean, opened: () => Promise<unknown> = async () => {}): Promise<number> {
+    // Stopped first, so that "playing" below means this clip. OBS answers before it has done so.
+    await this.media(obs, input, 'STOP').catch(() => {});
+    for (let i = 0; i < 20 && (await this.at(obs, input)).state === PLAYING; i++) await wait(50);
+    await obs.ask('SetInputMute', { inputName: input, inputMuted: true });
+    // Emptied before the same file again: cut off while it played, OBS 33.0.3 didn't play it from the place asked for.
+    await obs.ask('SetInputSettings', { inputName: input, inputSettings: { ...PLAYER, local_file: '' }, overlay: true });
+    await wait(100);
+    await obs.ask('SetInputSettings', { inputName: input, inputSettings: { ...PLAYER, local_file: c.path, speed_percent: slow ? SLOW * 100 : 100 }, overlay: true });
+    const sec = await this.opened(obs, input, cancelled);
+    if (cancelled()) return 0;
+    await opened();
+    return await this.seek(obs, input, sec, replayStart(sec, c)) / (slow ? SLOW : 1);
+  }
+
+  /** Shows one of the two players: first on, then the other off, so the scene is never empty. */
+  private async show(obs: ReplayObs, input: string) {
+    for (const [sourceName, sceneItemEnabled] of [[input, true], [input === CLIP ? CLIP2 : CLIP, false]] as const) {
+      const id = await this.item(obs, sourceName);
+      if (id !== null) await obs.ask('SetSceneItemEnabled', { sceneName: REPLAY_SCENE, sceneItemId: id, sceneItemEnabled });
+    }
+  }
+  private item(obs: ReplayObs, sourceName: string) { return obs.ask('GetSceneItemId', { sceneName: REPLAY_SCENE, sourceName }).then((r) => Number(r.sceneItemId), () => null); }
+
+  private media(obs: ReplayObs, inputName: string, action: string) { return obs.ask('TriggerMediaInputAction', { inputName, mediaAction: `OBS_WEBSOCKET_MEDIA_INPUT_ACTION_${action}` }); }
 
   /** Waits until OBS plays the clip, and says how long it is. */
-  private async opened(obs: ReplayObs, cancelled: () => boolean): Promise<number> {
+  private async opened(obs: ReplayObs, input: string, cancelled: () => boolean): Promise<number> {
     const t0 = Date.now(); let restarted = false;
     while (Date.now() - t0 < (this.o.openMs ?? 5000) && !cancelled()) {
-      const s = await this.at(obs);
+      const s = await this.at(obs, input);
       if (s.state === PLAYING && s.sec > 0) return s.sec;
       // The same clip as last time may not start again by itself.
-      if (!restarted && Date.now() - t0 > 600) { restarted = true; await this.media(obs, 'RESTART').catch(() => {}); }
+      if (!restarted && Date.now() - t0 > 600) { restarted = true; await this.media(obs, input, 'RESTART').catch(() => {}); }
       await wait(50);
     }
     if (cancelled()) return 0;
@@ -235,27 +300,28 @@ export class ReplayDesk {
   }
 
   /** Goes to `start` and waits until OBS plays from there; the seconds left of the clip. */
-  private async seek(obs: ReplayObs, sec: number, start: number): Promise<number> {
+  private async seek(obs: ReplayObs, inputName: string, sec: number, start: number): Promise<number> {
     for (let i = 0; i < 20; i++) {
-      if (i % 8 === 0) await obs.ask('SetMediaInputCursor', { inputName: CLIP, mediaCursor: Math.round(start * 1000) });
+      if (i % 8 === 0) await obs.ask('SetMediaInputCursor', { inputName, mediaCursor: Math.round(start * 1000) });
       await wait(50);
-      const s = await this.at(obs);
+      const s = await this.at(obs, inputName);
       if (s.state === PLAYING && s.sec > 0 && s.cursor >= start - KEYFRAME_SEC - 0.5 && s.cursor <= start + 3) return sec - s.cursor;
-      if (i % 8 === 6 && OVER.has(s.state)) await this.media(obs, 'RESTART');
+      if (i % 8 === 6 && OVER.has(s.state)) await this.media(obs, inputName, 'RESTART');
     }
     throw new Error("OBS opened the clip but didn't play it from the fight on.");
   }
 
-  private async at(obs: ReplayObs) {
-    const s = await obs.ask('GetMediaInputStatus', { inputName: CLIP });
+  private async at(obs: ReplayObs, inputName: string) {
+    const s = await obs.ask('GetMediaInputStatus', { inputName });
     return { state: String(s.mediaState), sec: (Number(s.mediaDuration) || 0) / 1000, cursor: (Number(s.mediaCursor) || 0) / 1000 };
   }
 
   private async check(run: Run) {
+    const { input } = run;
     try {
-      const s = await this.at(this.obs());
-      if (this.run !== run || run.leaving) return;
-      if (OVER.has(s.state)) await this.leave(run, 'over');
+      const s = await this.at(this.obs(), input);
+      if (this.run !== run || run.leaving || run.turning || run.input !== input) return;
+      if (OVER.has(s.state)) await this.next(run);
       else if (s.state === PLAYING && s.sec > 0 && !run.warned) { run.endsAt = Date.now() + (s.sec - s.cursor) / (run.slow ? SLOW : 1) * 1000; run.backAt = run.endsAt + GRACE_MS; }
     } catch { /* tick goes back in the end */ }
   }
@@ -282,28 +348,30 @@ export class ReplayDesk {
     if (line) this.o.log(`REPLAY  #${run.id}: ${line}`);
     // Not played on unseen, once the fade is over.
     const obs = this.o.obs();
-    if (obs) setTimeout(() => { if (!this.run) this.media(obs, 'STOP').catch(() => {}); }, FADE_MS).unref();
+    if (obs) setTimeout(() => { if (!this.run) for (const input of [CLIP, CLIP2]) this.media(obs, input, 'STOP').catch(() => {}); }, FADE_MS).unref();
   }
 
-  private async build(obs: ReplayObs) {
-    const inScene = async (sourceName: string) => obs.ask('GetSceneItemId', { sceneName: REPLAY_SCENE, sourceName }).then((r) => Number(r.sceneItemId), () => null);
+  private async build(obs: ReplayObs, reel = false) {
     const scenes = (await obs.ask('GetSceneList')).scenes as Array<{ sceneName?: unknown }>;
     const fresh = !scenes.some((s) => s.sceneName === REPLAY_SCENE);
     if (fresh) await obs.ask('CreateScene', { sceneName: REPLAY_SCENE });
     const inputs = (await obs.ask('GetInputList')).inputs as Array<{ inputName?: unknown; inputKind?: unknown }>;
     /** Adds a source to the scene unless it's there; its item's number when it was added. */
-    const add = async (inputName: string, inputKind: string, inputSettings: Json): Promise<number | null> => {
+    const add = async (inputName: string, inputKind: string, inputSettings: Json, sceneItemEnabled = true): Promise<number | null> => {
       const had = inputs.find((i) => i.inputName === inputName);
-      if (!had) return Number((await obs.ask('CreateInput', { sceneName: REPLAY_SCENE, inputName, inputKind, inputSettings, sceneItemEnabled: true })).sceneItemId);
-      if (inputName === CLIP && had.inputKind !== inputKind) throw new Error(`OBS has another source called "${inputName}". Rename it, then set up replays again.`);
-      return await inScene(inputName) === null ? Number((await obs.ask('CreateSceneItem', { sceneName: REPLAY_SCENE, sourceName: inputName })).sceneItemId) : null;
+      if (!had) return Number((await obs.ask('CreateInput', { sceneName: REPLAY_SCENE, inputName, inputKind, inputSettings, sceneItemEnabled })).sceneItemId);
+      if (inputName !== LABEL && had.inputKind !== inputKind) throw new Error(`OBS has another source called "${inputName}". Rename it, then set up replays again.`);
+      return await this.item(obs, inputName) === null ? Number((await obs.ask('CreateSceneItem', { sceneName: REPLAY_SCENE, sourceName: inputName, sceneItemEnabled })).sceneItemId) : null;
     };
     const place = (sceneItemId: number, sceneItemTransform: Json) => obs.ask('SetSceneItemTransform', { sceneName: REPLAY_SCENE, sceneItemId, sceneItemTransform });
-    const clip = await add(CLIP, 'ffmpeg_source', PLAYER);
-    if (clip !== null) {
+    for (const input of reel ? [CLIP, CLIP2] : [CLIP]) {
+      const clip = await add(input, 'ffmpeg_source', PLAYER, input === CLIP);
+      if (clip === null) continue;
+      // Under the label and whatever else the scene holds.
+      if (input === CLIP2) await obs.ask('SetSceneItemIndex', { sceneName: REPLAY_SCENE, sceneItemId: clip, sceneItemIndex: Number((await obs.ask('GetSceneItemIndex', { sceneName: REPLAY_SCENE, sceneItemId: await this.item(obs, CLIP) })).sceneItemIndex) });
       const v = await obs.ask('GetVideoSettings');
       await place(clip, { positionX: 0, positionY: 0, alignment: 5, boundsType: 'OBS_BOUNDS_SCALE_INNER', boundsAlignment: 0, boundsWidth: Number(v.baseWidth), boundsHeight: Number(v.baseHeight) });
-      await obs.ask('SetInputMute', { inputName: CLIP, inputMuted: true });
+      await obs.ask('SetInputMute', { inputName: input, inputMuted: true });
     }
     // The label is made with the scene only: whoever deletes it later doesn't want it.
     if (!fresh) return;

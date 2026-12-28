@@ -65,7 +65,7 @@ npm run observer -- fetchtest
 npm run observer -- ahead
 ```
 
-With OBS's WebSocket server and replay buffer on, the control room can save a clip of each fight the camera showed, play it on stream as a replay and switch scenes ([how](docs/OBSERVER.md#obs-fight-clips-and-scenes)). This is tested with a real OBS on a made-up match, not yet during a live one.
+With OBS's WebSocket server and replay buffer on, the control room can save a clip of each fight the camera showed, play it on stream as a replay, or several in a row as a reel, and switch scenes ([how](docs/OBSERVER.md#obs-fight-clips-and-scenes)). Clips have been saved during a live match. Replays and the reel are tested with a real OBS that wasn't streaming, not yet during a live match.
 
 A stream overlay (team bar, player card, kill feed, minimap and objective pop-ups) runs as a browser source in OBS, timed to the picture so it doesn't spoil the match ([how](docs/OBSERVER.md#stream-overlay)). The same source has full-screen scenes: Starting soon and Break with a countdown, the casters with spaces for their webcams, the match-up, key players, a game's result, its MVP and the series winner. They work between matches too, and you confirm each winner. The overlay has been shown in a real OBS on a made-up match, not yet during a live one.
 

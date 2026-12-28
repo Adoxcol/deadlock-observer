@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ClipDesk, ClipTracker, clipTitle, type ClipPlan } from '../src/observer/clips.js';
+import { Room } from '../src/observer/room.js';
 import { obsAddress, obsAuth, ObsClient } from '../src/observer/obs.js';
 import type { PlanSlot } from '../src/observer/planner.js';
 import { DEFAULT_PROFILE } from '../src/observer/profiles.js';
@@ -222,11 +223,13 @@ describe('clips in the spectator', () => {
     const outDir = mkdtempSync(join(tmpdir(), 'observer-clips-')); closing.push(() => rmSync(outDir, { recursive: true, force: true }));
     const logs: string[] = []; const kept: (ObsLogin | null)[] = [];
     let url = ''; let token = ''; const ac = new AbortController();
+    const room = new Room({ port: 0, apiUrl: 'https://api.test', print: (l) => logs.push(l), onOpen: (u, t) => { url = u; token = t; } }); closing.push(() => room.close());
+    await room.open();
     const run = runSpectate({
       stream: { broadcastUrl: 'https://a.steamcontent.com/tv/1', liveEventsUrl: 'http://le', apiUrl: 'https://api.test', outDir, syncPoll: false, maxReconnects: 0, fetchImpl },
       host: '127.0.0.1', port: null, allowRemote: false, profile: DEFAULT_PROFILE, targeting: { by: 'entity', offset: 0 }, leadSec: 2, anticipationSec: 1.5,
       playcast: false, tvDebug: false, signal: ac.signal, input: new PassThrough(), log: (l) => logs.push(l),
-      controlPort: 0, onControl: (u, t) => { url = u; token = t; }, clipKills: 1, onObs: (l) => kept.push(l),
+      room, clipKills: 1, onObs: (l) => kept.push(l),
     });
     try {
       await vi.waitFor(() => expect(url).not.toBe(''), { timeout: 5000 });
@@ -267,8 +270,26 @@ describe('clips in the spectator', () => {
       await cmd(':replay #1 slow');
       await vi.waitFor(async () => expect((await api('/api/state')).body.obs.replay.playing).toMatchObject({ id: 1, slow: true, opening: false }), { timeout: 5000 });
       await cmd(':replay back'); await vi.waitFor(() => expect(o.scene).toBe('Break'));
+      // The reel: clips in the order chosen, and still there after the match.
+      expect(await cmd(':reel')).toMatch(/empty/); expect(await cmd(':reel play')).toMatch(/empty/);
+      expect(await cmd(':reel add 9')).toMatch(/no saved clip #9/); expect(await cmd(':reel all')).toMatch(/reel: #1, #2/);
+      expect(await cmd(':reel up 2')).toMatch(/reel: #2, #1/); expect(await cmd(':reel up 2')).toMatch(/reel: #2, #1/); expect(await cmd(':reel add 1')).toMatch(/reel: #2, #1/);
+      expect(await cmd(':reel remove 7')).toMatch(/not in the reel/); expect(await cmd(':reel sideways')).toMatch(/usage: :reel/);
+      expect((await api('/api/state')).body.obs.reel).toMatchObject({ clips: [{ id: 2, title: 'Nice one' }, { id: 1 }], takes: expect.any(Number) });
       const state = JSON.stringify((await api('/api/state')).body);
+      await vi.waitFor(async () => expect((await api('/api/state')).body.obs.replay.playing).toBeNull());
       await cmd(':quit'); await run;
+      const after = (await api('/api/state')).body;
+      expect(after).toMatchObject({ idle: true, obs: { state: 'connected', replay: { ready: true, quiet: null }, reel: { clips: [{ id: 2 }, { id: 1 }] } } });
+      expect(after.roster.length).toBeGreaterThan(0); expect(JSON.stringify(after)).not.toMatch(/hunter2|Someone/);
+      o.clipMs = 500; o.scene = 'Game';
+      expect(await cmd(':take 1')).toMatch(/No match/); expect(await cmd(':reel play')).toMatch(/opening 2 clips/);
+      await vi.waitFor(async () => expect((await api('/api/state')).body.obs.replay.playing).toMatchObject({ id: 1, reel: { at: 2, of: 2 } }), { timeout: 5000, interval: 20 });
+      await vi.waitFor(async () => expect((await api('/api/state')).body.obs.replay.playing).toBeNull(), { timeout: 5000 });
+      expect(o.scene).toBe('Game');
+      // Closing the launcher during one puts the stream back.
+      await cmd(':reel play'); await vi.waitFor(() => expect(o.scene).toBe('Observer Replay'), { timeout: 5000 });
+      await room.close(); expect(o.scene).toBe('Game');
       expect(state).not.toMatch(/hunter2|Someone/);
       expect(logs.join('\n')).not.toContain('hunter2');
       const list = readdirSync(outDir).find((f) => f.includes('-clips-'))!;

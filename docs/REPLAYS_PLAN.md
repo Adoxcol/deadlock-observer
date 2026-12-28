@@ -1,6 +1,6 @@
 # Instant replays: plan
 
-Status: stages 1 and 2 are built (2026-12-28; how they work is in OBSERVER.md, under OBS), but not yet tried on a live match. Stage 3 is not built. It follows the "Production tools" step: play a saved clip on stream, then go back.
+Status: all three stages are built (2026-12-28; how they work is in OBSERVER.md, under OBS), but not yet tried on a live match. It follows the "Production tools" step: play a saved clip on stream, then go back.
 
 ## What you'd see
 
@@ -29,7 +29,7 @@ Only a person starts a replay. Nothing goes on air by itself.
   automatic clips have to wait or start after it. A fight during a replay gets no clip.
 - **Going back must be safe.** If you change scene yourself during a replay, the app must leave it there. If the file is missing, OBS reports an error or the
   end is never reported, it returns to live after the clip's length plus a few seconds. If OBS disconnects meanwhile, it can't switch back, and says so.
-- **Full-screen scenes.** A replay can't start while Starting soon, Break or a result screen is on.
+- **Full-screen scenes.** A single replay can't start while Starting soon, Break or a result screen is on. A reel can, and goes back to it.
 
 ## What OBS offers
 
@@ -61,6 +61,10 @@ Another camera angle, trimming a clip, or a preview of the video on the phone.
 ## Decided for stage 2
 
 Replays from the phone are off until the host turns on **Phone replays**; then only the guest with camera control can play the newest clip and go back to live.
+
+## Decided for stage 3
+
+The host picks and orders the clips, the reel also plays under a full-screen scene, and the last match's clips stay in the room until the next match starts.
 
 ## Decided for stage 1
 

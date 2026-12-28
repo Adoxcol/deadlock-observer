@@ -985,7 +985,7 @@ spectator tool is fine. That's for the observer account's owner to decide.
 Type, then Enter: Enter alone or `:mark` (kill on screen), `:pause`, `:resume`, `:take <slot|name|hero|#entity>`, `:release`, `:lock`, `:unlock`,
 `:stay on|off` (a taken or locked hero who dies: stay on them, or let the director step in), `:cuts late|early|reset` (How it times the cuts),
 `:cue <fight>|off` (follow a coming fight; the control room below lists them),
-`:clip [title]`, `:clips`, `:clips auto on|off`, `:replay <n>|last [slow]`, `:replay back|setup` and `:scene <name>` (OBS, below),
+`:clip [title]`, `:clips`, `:clips auto on|off`, `:replay <n>|last [slow]`, `:replay back|setup`, `:reel add|remove|up|down <n>`, `:reel all|clear|play [slow]` and `:scene <name>` (OBS, below),
 `:lead <sec|auto>`, `:offset <n>` and `:target entity|topbar|name` (when the camera shows a different player than the one named ON AIR),
 `:watch broadcast|lobby` (where the picture comes from), `:frame close|far` (zoom on the hero on air now; works without
 `--framing`, for the live test), `:overview` (a free camera above the director's fight now, then back as above; works without
@@ -1008,7 +1008,7 @@ setup and the scenes go on working. Remote access and the log lines still end wi
   a new one. A request from another site's page (its `Origin`) is refused, and there are no CORS headers, so a web page
   can't drive the camera through the browser. The API carries telemetry ahead of the picture (who the director wants next,
   the run's log), which must stay with the staff. The optional phone listener below uses separate credentials.
-- `GET /api/state`: JSON. Always `stage` (the scene on stream and the seconds left). Between matches only `idle` besides. While the
+- `GET /api/state`: JSON. Always `stage` (the scene on stream and the seconds left). Between matches only `idle` besides, and `obs` while the last match's clips are kept (Reel, below). While the
   roster is being checked, only `{ gate }`, as the terminal shows. Then: the hold and
   pause, the hero on air, the director's mode, action, reason and the hero it wants, the picture (where it comes from, the
   delay and where it came from, the game time it shows, the newest telemetry), the console's state, counts of cuts, queued
@@ -1109,11 +1109,20 @@ saved if at least 2 kills were on camera (`"clipKills"`, `--clip-kills`). When a
   - Clips hold no replays: a fight on camera is saved before the replay takes the stream, and a fight after it is saved once the
     replay has left the replay buffer (45 s with a 45 s buffer). What happens during a replay isn't clipped. A **Clip that** soon
     after one still holds its end, and playing that clip starts after it.
-  - Not while a full-screen scene is on stream, and not between matches: replays end with the match's telemetry.
+  - Not while a full-screen scene is on stream. The reel works there too.
+- **Reel:** **Add to reel** on saved clips, or **Add all** (oldest first), makes a list; the arrows change its order. **Play reel**
+  (`:reel play`, or `:reel play slow`) plays the clips in a row, each from its fight on, then goes back to the scene before it, Break and
+  the result screens included. **Back to live** ends all of it, and so does choosing another scene in OBS. Host only.
+  - A second player, **Observer Replay clip 2**, is added to the replay scene with the first reel. It opens the next clip unseen while the
+    last picture of the clip before it stays for about half a second. A clip that no longer opens is left out, and the log says so.
+  - **After a match**, while the observer follows a client, the room keeps OBS, the clips and the reel until the next match starts. Then a
+    reel still playing ends, the stream goes back, and the list is empty; the files stay. A start for one typed match ends with that match,
+    so it has no reel afterwards. Nothing is kept when this PC turns out to be playing in the match.
 - The password is kept in `observer-settings.json` as typed, so don't share that file. It isn't logged, and crash reports have it removed.
 
 Replays are tested in `observer.instantReplay.test.ts` against a made-up OBS, and on 28 December 2026 with a real OBS 33.0.3 that wasn't
-streaming: ten in a row from saved clips, among them the same clip three times and a missing file, each back on the right scene; then half speed, which kept its time and went back too. Not yet
+streaming: ten in a row from saved clips, among them the same clip three times and a missing file, each back on the right scene; then half speed, which kept its time and went back too;
+then a reel of three clips, a single replay after it, and a slow reel ended early. Not yet
 tried: on a live match, while streaming, with OBS closed during one, and the label with a text source other than Windows's.
 
 Tested in `observer.clips.test.ts`: the client against a made-up OBS, the timing on made-up fights, and a whole run on the synthetic match.

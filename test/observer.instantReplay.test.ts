@@ -141,6 +141,41 @@ describe('replays (instantReplay.ts)', () => {
     await live(r); expect(o.scene).toBe('Game');
   }, 10_000);
 
+  const REEL = [3, 5, 8].map((id) => ({ ...CLIP, id, path: `C:/Videos/Replay ${id}.mp4` }));
+  it('plays several clips in a row, with a picture on stream all the time, then goes back once', async () => {
+    const { o, r, logs } = await desk({ clipMs: 400 }); const seen: string[] = [];
+    const timer = setInterval(() => { const p = r.view(Date.now()).playing; const s = p?.reel ? `${p.id}:${p.reel.at}/${p.reel.of}` : ''; if (s && seen.at(-1) !== s) seen.push(s); }, 10); closing.push(() => clearInterval(timer));
+    await r.play(REEL); await live(r);
+    expect(seen).toEqual(['3:1/3', '5:2/3', '8:3/3']); expect(o.scene).toBe('Game');
+    expect(o.requests.filter((q) => q === 'SetCurrentProgramScene')).toHaveLength(2);
+    // The next clip shows only once it plays from its place, and until then the one before it stays.
+    expect(o.shown.every((s) => s !== '')).toBe(true);
+    expect(o.shown.filter((s) => !s.includes(' + ')).slice(-2)).toEqual(['C:/Videos/Replay 5.mp4 PLAYING', 'C:/Videos/Replay 8.mp4 PLAYING']);
+    expect(o.inputs.get('Observer Replay clip 2')!.muted).toBe(true); expect(o.items.get(REPLAY_SCENE)).toHaveLength(3);
+    expect(logs.join('\n')).toMatch(/2 of 3 in the reel/);
+    // A single replay afterwards is on the first player again.
+    await r.play(CLIP); expect([...o.off]).toEqual(['Observer Replay clip 2']); expect(o.inputs.get('Observer Replay clip')!.settings.local_file).toBe('C:/Videos/Replay 3.mp4'); await live(r);
+  });
+
+  it('leaves out clips that no longer open, and goes back when none is left', async () => {
+    const { o, r, logs } = await desk({ clipMs: 300, missing: ['C:/Videos/Replay 3.mp4', 'C:/Videos/Replay 8.mp4'] });
+    await r.play(REEL); expect(r.view(Date.now()).playing).toMatchObject({ id: 5, reel: { at: 2, of: 3 } });
+    await live(r); expect(o.scene).toBe('Game');
+    expect(logs.filter((l) => l.includes('left out of the reel'))).toHaveLength(2);
+    o.missing.push('C:/Videos/Replay 5.mp4');
+    await expect(r.play(REEL)).rejects.toThrow(/couldn't open/); expect(o.scene).toBe('Game'); expect(r.onAir).toBe(false);
+    await expect(r.play([])).rejects.toThrow(/no clips/);
+  }, 15_000);
+
+  it('ends the whole reel when asked or when someone chooses a scene, also between two clips', async () => {
+    const { o, r } = await desk({ clipMs: 300, missing: ['C:/Videos/Replay 5.mp4'] });
+    await r.play(REEL); await new Promise((f) => setTimeout(f, 600)); // the second one is being opened
+    expect(r.onAir).toBe(true); await r.back(); expect(o.scene).toBe('Game');
+    await new Promise((f) => setTimeout(f, 1200)); expect(o.scene).toBe('Game'); expect(r.onAir).toBe(false);
+    await r.play(REEL); await new Promise((f) => setTimeout(f, 600)); o.switchTo('Break');
+    await vi.waitFor(() => expect(r.onAir).toBe(false)); await new Promise((f) => setTimeout(f, 1200)); expect(o.scene).toBe('Break');
+  }, 15_000);
+
   it('puts the stream back when the match ends', async () => {
     const { o, r } = await desk();
     await r.play(CLIP); await r.close(); expect(o.scene).toBe('Game');
@@ -202,6 +237,14 @@ it("refuses a replay while a full-screen scene is on stream, but still goes back
   await post('/api/scene', { scene: 'break' });
   expect((await post('/api/command', { line: ':replay 3' })).replies[0]).toMatch(/Break is on stream/);
   expect((await post('/api/command', { line: ':replay last slow' })).replies[0]).toMatch(/Break is on stream/);
-  await post('/api/command', { line: ':replay back' });
-  expect(lines).toEqual([':replay last', ':replay back']);
+  await post('/api/command', { line: ':replay back' }); await post('/api/command', { line: ':reel play' });
+  expect(lines).toEqual([':replay last', ':replay back', ':reel play']);
+  // After the match its clips stay, until the next one.
+  const close = vi.fn(async () => {}); const state = async () => (await fetch(`${url}/api/state`, { headers: { authorization: `Bearer ${token}` } })).json();
+  await room.detach(null, { state: () => ({ obs: { clips: [1] } }), command: (l) => [`kept ${l}`], close });
+  expect(await state()).toMatchObject({ idle: true, obs: { clips: [1] } });
+  expect((await post('/api/command', { line: ':replay 3' })).replies).toEqual(['kept :replay 3']);
+  room.attach({ state: () => ({ next: true }), overlay: () => ({}), obs: () => {}, command: () => [] });
+  expect(close).toHaveBeenCalledOnce(); expect(await state()).toMatchObject({ next: true });
+  await room.detach(); expect(await state()).not.toHaveProperty('obs'); expect((await post('/api/command', { line: ':reel' })).replies[0]).toMatch(/No match/);
 });

@@ -218,6 +218,7 @@
       <div id="replay-row" class="replay-row" hidden><span class="tag live">Replay</span><span id="replay-what" class="replay-what"></span><button type="button" id="b-replay-back" class="btn btn-danger" data-cmd=":replay back" title="Go back to the scene before the replay (:replay back)">Back to live</button></div>
       <p id="replay-quiet" class="clips-note" hidden></p>
       <p id="clips-note" class="clips-note" role="status"></p>
+      <div class="clips-body">
       <div id="scenes-row" class="scenes" role="group" aria-label="OBS scenes" hidden><span class="eyebrow">Scene</span><div id="scenes" class="scene-list"></div></div>
       <div id="overlay-row" class="overlay-row" role="group" aria-label="Stream overlay" hidden>
         <span class="eyebrow">Overlay</span>
@@ -231,7 +232,20 @@
         </div>
         <p id="ov-note" class="clips-note" role="status"></p>
       </div>
+      <div id="reel-row" class="reel" role="group" aria-labelledby="reel-h" hidden>
+        <div class="reel-head">
+          <span id="reel-h" class="eyebrow">Reel</span><span id="reel-sum" class="clips-note"></span>
+          <div class="clips-tools">
+            <button type="button" id="b-reel-play" class="chip-btn" data-cmd=":reel play" title="Play these clips on stream in a row, without sound, then go back to the scene before them. Works under Break and result scenes, and after the match (:reel play)">Play reel</button>
+            <button type="button" id="b-reel-slow" class="chip-btn" data-cmd=":reel play slow" title="The same at half speed, which takes twice as long (:reel play slow)">Slow</button>
+            <button type="button" id="b-reel-all" class="chip-btn" data-cmd=":reel all" title="Put every saved clip in the reel, oldest first (:reel all)">Add all</button>
+            <button type="button" id="b-reel-clear" class="chip-btn" data-cmd=":reel clear" title="Take every clip out of the reel. The files stay (:reel clear)">Clear</button>
+          </div>
+        </div>
+        <ol id="reel" class="reel-list"></ol>
+      </div>
       <ol id="clips" class="clip-list"></ol>
+      </div>
     </section>
   </main>
 
