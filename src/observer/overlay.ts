@@ -1,4 +1,4 @@
-import { TICKS_PER_SECOND, type HeroStats, type KillEvent, type WorldFrame } from './frames.js';
+import { TICKS_PER_SECOND, type CampFrame, type HeroStats, type KillEvent, type WorldFrame } from './frames.js';
 import type { ObjectiveLog, Popup, Rejuv } from './objectives.js';
 import type { AbilityKit, ItemKind, LanePath } from './portraits.js';
 import type { GameTeam, Side } from './show.js';
@@ -33,14 +33,14 @@ export interface OverlayHero {
   position: [number, number, number] | null;
 }
 /** `kills`: the last few seconds', oldest first. */
-export interface OverlayMoment { time: number; tick: number; heroes: OverlayHero[]; towers: OverlayTower[]; kills: KillEvent[] }
+export interface OverlayMoment { time: number; tick: number; heroes: OverlayHero[]; towers: OverlayTower[]; camps: readonly CampFrame[]; midBoss: [number, number] | null; kills: KillEvent[] }
 
 /** The heroes' recent state by game time. */
 export class OverlayHistory {
   private kept: Array<Omit<OverlayMoment, 'kills'>> = [];
   private kills: KillEvent[] = [];
 
-  add(frame: Pick<WorldFrame, 'time' | 'tick' | 'heroes' | 'kills'> & Partial<Pick<WorldFrame, 'objectives'>>) {
+  add(frame: Pick<WorldFrame, 'time' | 'tick' | 'heroes' | 'kills'> & Partial<Pick<WorldFrame, 'objectives' | 'camps'>>) {
     // Time went back (another match on the same stream): what was kept after this moment never happens.
     while (this.kept.length && this.kept[this.kept.length - 1]!.time > frame.time) this.kept.pop();
     while (this.kills.length && this.kills[this.kills.length - 1]!.time > frame.time) this.kills.pop();
@@ -59,6 +59,8 @@ export class OverlayHistory {
         const kind = TOWERS[o.type];
         return kind && o.alive && o.position && (o.team === 2 || o.team === 3) ? [{ kind, team: o.team, x: o.position[0], y: o.position[1] }] : [];
       }),
+      camps: frame.camps ?? [],
+      midBoss: (frame.objectives ?? []).flatMap((o): Array<[number, number]> => (o.type === 'mid_boss' && o.alive && o.position ? [[o.position[0], o.position[1]]] : []))[0] ?? null,
     });
     const from = this.kept.findIndex((m) => m.time >= frame.time - KEEP_SEC);
     if (from > 0) this.kept.splice(0, from);
@@ -132,7 +134,7 @@ const TOWERS: Record<string, TowerKind | undefined> = { trooper_boss: 'guardian'
 /** A standing building, in world units. */
 export interface OverlayTower { kind: TowerKind; team: 2 | 3; x: number; y: number }
 /** What stands on the map besides heroes, in the map picture's shares. A lane's stretch is `team`'s up to its furthest standing tower, nobody's (null) between. */
-export interface MapBase { towers: OverlayTower[]; lanes: Array<{ team: 2 | 3 | null; points: LanePath }> }
+export interface MapBase { camps: Array<{ x: number; y: number; size: CampFrame['size'] }>; midBoss: { x: number; y: number } | null; towers: OverlayTower[]; lanes: Array<{ team: 2 | 3 | null; points: LanePath }> }
 export interface OverlayView {
   bar: { time: number; amber: OverlayTeam; sapphire: OverlayTeam } | null;
   card: OverlayCard | null;
@@ -215,7 +217,7 @@ export function overlayView(m: OverlayMoment | null, onAir: number | null, on: O
     popups: on.popups && wins ? wins.popups(m.tick, (c) => m.heroes.find((x) => x.controller === c)?.team ?? null) : [],
     feed: on.feed ? feed(m, named) : [],
     map: on.map && m.heroes.length ? minimap(m, onAir, named, catalog.mapRadius()) : null,
-    mapBase: on.map && m.heroes.length ? mapBase(m.towers, catalog.mapRadius(), catalog.mapLanes()) : null,
+    mapBase: on.map && m.heroes.length ? mapBase(m, catalog.mapRadius(), catalog.mapLanes()) : null,
   };
 }
 
@@ -228,7 +230,7 @@ const share = (v: number, radius: number) => Math.round(Math.max(0, Math.min(1, 
 /** The game's own map draws a Patron inside the base, further back than telemetry has them (measured on a picture of it, December 2026). */
 const PATRON_Y = 9060;
 
-function mapBase(towers: OverlayTower[], radius: number | null, lanes: LanePath[]): MapBase | null {
+function mapBase({ towers, camps, midBoss }: OverlayMoment, radius: number | null, lanes: LanePath[]): MapBase | null {
   if (radius === null) return null;
   /** How far along each team has a tower standing, counted in points from Amber's end. */
   const reach = lanes.map((l) => ({ amber: 0, sapphire: l.length - 1 }));
@@ -241,7 +243,9 @@ function mapBase(towers: OverlayTower[], radius: number | null, lanes: LanePath[
     if (o.team === 2) r.amber = Math.max(r.amber, best.at); else r.sapphire = Math.min(r.sapphire, best.at);
   }
   const place = (x: number, y: number): [number, number] => [share(x, radius), share(-y, radius)];
+  const at = (x: number, y: number) => { const p = place(x, y); return { x: p[0], y: p[1] }; };
   return {
+    camps: camps.map((c) => ({ ...at(c.x, c.y), size: c.size })), midBoss: midBoss && at(...midBoss),
     towers: towers.map((o) => { const [x, y] = place(o.x, o.kind === 'patron' ? Math.sign(o.y) * PATRON_Y : o.y); return { ...o, x, y }; }),
     lanes: lanes.flatMap((l, i) => {
       const { amber, sapphire } = reach[i]!;

@@ -173,7 +173,12 @@ panel with the corresponding id", cheat flag) is accepted while spectating, but 
 the most of seven sizes tried from 9,700 to 11,800, and flipping it either way or both gave 88 to 96 %. Amber's base is at the bottom.
 Its `zipline_paths` are the three lanes, as cubic curves (nodes relative to `origin`, handles relative to their node). Drawn from a recording with the
 towers of telemetry (`trooper_boss` guardians, `boss_tier2` walkers, `destroyable_building` shrines, `boss_tier3` Patrons) they matched a picture of the
-game's own map from the same match by eye. The guardians in front of each base (`trooper_barrack_boss`) never came in that recording.
+game's own map from the same match by eye. The guardians in front of each base (`trooper_barrack_boss`) never came in that recording,
+nor in any of six matches looked through on 2026-12-28.
+
+**Neutral camps (checked 2026-12-28 on three recordings).** ✅ `trooper_neutral` creatures come with `position`, `health` and `create_time`; one that falls
+reaches 0 health or leaves the stream (`leave`). Those of one camp share `create_time` and stand within 450 units of another of it. ⚠️ Whether each camp
+is drawn when the game's own map draws it hasn't been compared.
 
 **Which spectator view turns with the player (measured 2026-12-28, live match, `getpos` about once a second).** ✅ Close view
 (`spec_dolly_in` ×16, "in eye mode") follows the player's aim: the camera's yaw changed throughout. ✅ Far view (then `spec_dolly_out`, ×8 or ×1) keeps the
@@ -194,6 +199,7 @@ day the observer's client (`obs.ts`) ran against OBS 32.2.1 on Windows; rows mar
 | A save while an earlier one is being written is put off, and only one is remembered; a save can also produce no event (a paused encoder) | ✅ source | One save at a time, with a 20 s limit |
 | `GetReplayBufferStatus` fails with 604 when the replay buffer is turned off in OBS's settings | ✅ source | Telling "turned off" from "stopped" |
 | The buffer's length is the profile's `RecRBTime` (`SimpleOutput` or `AdvOut`, by `Output/Mode`), 20 s by default. A size limit can make it hold less | ✅ source; the 20 s also live | Saving before a fight leaves the buffer. ⚠️ The size limit isn't read |
+| A running buffer keeps the length it started with; a new `RecRBTime` counts after it is stopped and started, though `GetProfileParameter` gives the new one at once | ✅ live, OBS 33.0.3: clips of 12.1 and 15.1 s with 45 s set and no restart in OBS's log, 41.9 and 43.6 s after one | Going on with the old length until a restart |
 | A saved replay starts on a video keyframe, so it can be up to one keyframe interval shorter than the buffer | ✅ live: a 20 s buffer gave 14.1, 15.5, 17.8 and 15.2 s files with keyframes 8.33 s apart (250 frames at 30 fps). ⚠️ That the interval is the whole cause is inferred | Counting on 8.5 s less than the buffer |
 | `GetSceneList` lists the scenes from the bottom up; `SetCurrentProgramScene` switches the program scene | ✅ source, documentation; switching there and back also live, read back from OBS | The scene buttons |
 | Whether a save's last frame is the moment it was asked for, as seen on stream | ⚠️ inferred from source | Clip timing |

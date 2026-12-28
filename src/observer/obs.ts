@@ -27,8 +27,10 @@ export interface ObsStatus {
   note: string;
   /** `unavailable`: the replay buffer is turned off in OBS's output settings. Null while unknown. */
   buffer: 'active' | 'stopped' | 'unavailable' | null;
-  /** How many seconds the replay buffer holds, by OBS's current profile; null when it couldn't be read. */
+  /** How many seconds the replay buffer holds; null when it couldn't be read. A running buffer keeps the length it started with. */
   bufferSec: number | null;
+  /** Another length set in OBS while the buffer runs: it counts once the buffer is stopped and started. */
+  bufferNextSec: number | null;
   scene: string | null;
   scenes: string[];
 }
@@ -72,7 +74,9 @@ export class ObsClient {
   private saves: Promise<unknown> = Promise.resolve();
   private said = '';
   private startedBuffer = false;
-  private s: ObsStatus = { state: 'connecting', note: '', buffer: null, bufferSec: null, scene: null, scenes: [] };
+  /** Counts the replay buffer's starts and stops, so a slow answer about an earlier one is dropped. */
+  private bufferTurn = 0;
+  private s: ObsStatus = { state: 'connecting', note: '', buffer: null, bufferSec: null, bufferNextSec: null, scene: null, scenes: [] };
 
   constructor(private o: ObsOptions) {}
 
@@ -174,7 +178,7 @@ export class ObsClient {
 
   private event(type: string, d: Json) {
     if (type === 'ReplayBufferSaved') this.saved?.resolve(text(d.savedReplayPath) ?? '');
-    else if (type === 'ReplayBufferStateChanged') this.setBuffer(d.outputActive === true ? 'active' : 'stopped');
+    else if (type === 'ReplayBufferStateChanged') void this.bufferChanged(d.outputActive === true);
     else if (type === 'CurrentProgramSceneChanged') this.s.scene = text(d.sceneName);
     else if (type === 'SceneListChanged') this.setScenes(d.scenes);
   }
@@ -182,6 +186,31 @@ export class ObsClient {
   /** OBS lists scenes from the bottom up. */
   private setScenes(v: unknown) {
     if (Array.isArray(v)) this.s.scenes = v.map((x) => text((x as Json | null)?.sceneName)).filter((x): x is string => x !== null).reverse();
+  }
+
+  /** The buffer started or stopped. A start takes the length set at that moment, which the last poll may not have seen. */
+  private async bufferChanged(active: boolean) {
+    const turn = ++this.bufferTurn; const ws = this.ws;
+    if (!active) { this.setBuffer('stopped'); return; }
+    let sec = this.s.bufferNextSec ?? this.s.bufferSec;
+    try { sec = await this.lengthSet(); } catch { /* the poll notices a dead connection */ }
+    if (this.ws !== ws || this.bufferTurn !== turn) return;
+    this.s.bufferSec = sec; this.s.bufferNextSec = null;
+    this.setBuffer('active');
+  }
+
+  /** What OBS's settings say now. A running buffer goes on with its own length, so for that one this is only the next. */
+  private setLength(sec: number | null) {
+    if (this.s.buffer !== 'active' || this.s.bufferSec === null || sec === null) { this.s.bufferSec = sec ?? this.s.bufferSec; this.s.bufferNextSec = null; return; }
+    const next = sec === this.s.bufferSec ? null : sec;
+    if (next !== null && next !== this.s.bufferNextSec) this.o.log(`OBS: the replay buffer still holds ${this.s.bufferSec} s. Stop and start it in OBS to use the new length, ${next} s`);
+    this.s.bufferNextSec = next;
+  }
+
+  private async lengthSet(): Promise<number | null> {
+    const mode = await this.profile('Output', 'Mode');
+    const sec = Number(await this.profile(mode === 'Advanced' ? 'AdvOut' : 'SimpleOutput', 'RecRBTime'));
+    return Number.isFinite(sec) && sec > 0 ? sec : null;
   }
 
   private setBuffer(b: 'active' | 'stopped' | 'unavailable') {
@@ -195,17 +224,20 @@ export class ObsClient {
   private async poll() {
     const ws = this.ws;
     try {
-      const mode = await this.profile('Output', 'Mode');
-      const sec = Number(await this.profile(mode === 'Advanced' ? 'AdvOut' : 'SimpleOutput', 'RecRBTime'));
+      const turn = this.bufferTurn;
+      const sec = await this.lengthSet();
       const scenes = await this.request('GetSceneList');
       if (this.ws !== ws) return;
-      this.s.bufferSec = Number.isFinite(sec) && sec > 0 ? sec : null;
       this.s.scene = text(scenes.currentProgramSceneName); this.setScenes(scenes.scenes);
       let active: boolean | null = null;
       try { active = (await this.request('GetReplayBufferStatus')).outputActive === true; }
       catch (e) { if ((e as ObsError).code !== NOT_AVAILABLE) throw e; }
       if (this.ws !== ws) return;
-      this.setBuffer(active === null ? 'unavailable' : active ? 'active' : 'stopped');
+      // A start or stop meanwhile has said it better than these answers.
+      if (this.bufferTurn === turn) {
+        this.setLength(sec);
+        this.setBuffer(active === null ? 'unavailable' : active ? 'active' : 'stopped');
+      }
       // Started once per connection: whoever stops it in OBS afterwards means it.
       if (active === false && !this.startedBuffer) { this.o.log('OBS: starting the replay buffer'); await this.request('StartReplayBuffer'); }
       if (active !== null) this.startedBuffer = true;
@@ -231,7 +263,7 @@ export class ObsClient {
     for (const p of this.pending.values()) { clearTimeout(p.timer); p.reject(e); }
     this.pending.clear();
     this.saved?.reject(e);
-    Object.assign(this.s, { buffer: null, bufferSec: null, scene: null, scenes: [] });
+    Object.assign(this.s, { buffer: null, bufferSec: null, bufferNextSec: null, scene: null, scenes: [] });
   }
 
   private closed(why: string) {

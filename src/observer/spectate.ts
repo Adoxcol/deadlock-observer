@@ -514,7 +514,7 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
     desk.tick(m, { auto: obs.status.buffer === 'active' && clipsWait(now) === null, estimated });
   };
   const obsState = (now: number) => ({
-    ...(obs ? obs.status : { state: 'off' as const, note: '', buffer: null, bufferSec: null, scene: null, scenes: [] }),
+    ...(obs ? obs.status : { state: 'off' as const, note: '', buffer: null, bufferSec: null, bufferNextSec: null, scene: null, scenes: [] }),
     address: obsLogin?.address ?? null, autoClips, waiting: clipsWait(now), clips: desk.clips.slice(0, 20),
   });
 
@@ -659,7 +659,7 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
       ...(o.feedNote ? [`download   ${o.feedNote(true)}`] : []),
       `camera     ${s.hold ? `holding (${s.hold.reason}): ${s.hold.note}` : 'driving'} · ${s.queued} decision(s) waiting for the picture · ${s.sent} cuts sent${s.onAir ? ` · ${s.onAir.view === 'hero' ? 'zoom not set by the spectator' : `${s.onAir.view} view`}` : ''}`,
       `framing    ${[o.framing ? 'close/far by dolly (--framing)' : null, o.overview ? 'overviews of big fights (--overview)' : null].filter(Boolean).join(', ') || 'off'} · ${s.framed} framing line(s), ${s.overviews} overview(s) · clean feed ${feed.state}`,
-      `obs        ${obs ? `${obs.status.state}${obs.status.note ? ` (${obs.status.note})` : ''} · replay buffer ${obs.status.buffer ?? 'unknown'}${obs.status.bufferSec === null ? '' : ` (${obs.status.bufferSec} s)`} · ${desk.clips.filter((c) => c.state === 'saved').length} clip(s) saved · ${clipsWait(Date.now()) ?? 'fights on camera are clipped'}` : 'not connected'}`,
+      `obs        ${obs ? `${obs.status.state}${obs.status.note ? ` (${obs.status.note})` : ''} · replay buffer ${obs.status.buffer ?? 'unknown'}${obs.status.bufferSec === null ? '' : ` (${obs.status.bufferSec} s${obs.status.bufferNextSec === null ? '' : `; ${obs.status.bufferNextSec} s once restarted in OBS`})`} · ${desk.clips.filter((c) => c.state === 'saved').length} clip(s) saved · ${clipsWait(Date.now()) ?? 'fights on camera are clipped'}` : 'not connected'}`,
       `console    ${dry ? 'dry run' : link ? `${link.state}: ${link.note}` : 'not opened until the roster check passes'} · targeting ${targetingText(agent.targeting)}`,
     ].join('\n');
   };

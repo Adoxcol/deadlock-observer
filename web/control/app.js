@@ -775,6 +775,7 @@ function clipsNote(o) {
   if (o.buffer !== 'active') return ['Asking OBS for its replay buffer…', ''];
   const holds = o.bufferSec === null ? '' : ` Each clip holds up to the last ${o.bufferSec} s.`;
   const short = o.bufferSec !== null && o.bufferSec < 30 ? ' Longer fights won\'t fit: 45 s or more is better.' : '';
+  if (o.bufferNextSec) return [`OBS still keeps only the last ${o.bufferSec} s. To use the new length, ${o.bufferNextSec} s, stop and start the replay buffer in OBS.`, 'warn'];
   if (o.autoClips && o.waiting) return [`Not clipping fights by itself: ${o.waiting}.${holds}`, 'warn'];
   return [`${o.autoClips ? 'Fights on camera are saved once they end on screen.' : 'Only the clips you ask for are saved.'}${holds}${short}`, short ? 'warn' : ''];
 }

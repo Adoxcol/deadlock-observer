@@ -1,7 +1,7 @@
 // The stream overlay: a browser source in OBS on the observer PC. It draws what /api/overlay says, which holds only what
 // the picture has already reached. It goes on stream, so it never shows an error: without a fresh answer it shows nothing.
 
-import { sceneStage } from './scenes.js';
+import { breakable, sceneStage } from './scenes.js';
 
 const POLL_MS = 250;
 /** Without an answer for this long, everything goes: an old score is worse than none. */
@@ -64,12 +64,13 @@ function fitText(node, value, max, min) {
   for (let px = max; px >= min; px -= 2) { node.style.fontSize = `${px}px`; if (node.scrollWidth <= node.clientWidth) return true; }
   return false;
 }
-/** A team name: one line while it can be read, then two. */
-function fitTeam(node, name) {
+/** A name: one line from `max` px down to `mid`, then two down to `min`. Only one too long even for that is cut short. */
+function fitName(node, name, max, mid, min) {
   node.classList.remove('two');
-  if (fitText(node, name, 28, 20)) return;
+  if (fitText(node, name, max, mid)) return;
+  node.textContent = breakable(name);
   node.classList.add('two');
-  for (let px = 20; px >= 15; px--) { node.style.fontSize = `${px}px`; /* A third line, not the letters' tails. */ if (node.scrollHeight < node.clientHeight * 1.3 && node.scrollWidth <= node.clientWidth) return; }
+  for (let px = mid; px >= min; px--) { node.style.fontSize = `${px}px`; /* A third line, not the letters' tails. */ if (node.scrollHeight < node.clientHeight * 1.3 && node.scrollWidth <= node.clientWidth) return; }
 }
 
 /** The staff's match setup: names, logos and the series score. Fetched when `/api/overlay` names another version. */
@@ -87,7 +88,7 @@ function drawSetup() {
     }));
   }
   // After both sides' logos and score, which take room from the names.
-  for (const [side, own] of [['amber', 'Amber'], ['sapphire', 'Sapphire']]) fitTeam($(`team-${side}`), setup[side].name ?? own);
+  for (const [side, own] of [['amber', 'Amber'], ['sapphire', 'Sapphire']]) fitName($(`team-${side}`), setup[side].name ?? own, 28, 20, 15);
 }
 
 function drawBar(b) {
@@ -121,7 +122,10 @@ function drawPopups(list) {
     }
     text(node.lastChild, WINS[p.kind](p.count));
     // Only when it isn't there already: moving a pop-up would play its entrance again.
+    const fresh = !node.isConnected;
     if (box.children[i] !== node) box.insertBefore(node, box.children[i] ?? null);
+    // Only measurable once it's on the page.
+    if (fresh && node.firstChild.textContent) fitName(node.firstChild, node.firstChild.textContent, 26, 20, 15);
   });
 }
 
@@ -131,19 +135,20 @@ function killLine(k) {
   const name = (h) => make('b', '', h.name ?? h.hero ?? '?'); const side = (h) => `part ${h.team === 2 ? 'amber' : 'sapphire'}`;
   const node = make('div', 'kill'); node.dataset.id = k.id;
   if (k.killer) node.append(make('span', side(k.killer), face(k.killer, true), name(k.killer), make('span', 'helpers', ...k.assists.map((h) => face(h, true)))));
-  node.append(make('span', 'how', k.firstBlood ? 'FIRST BLOOD' : k.killer ? '▶' : 'DIED'), make('span', side(k.victim), name(k.victim), face(k.victim, false)));
+  node.append(make('span', `how${k.firstBlood ? ' first' : ''}`, k.firstBlood ? 'FIRST\nBLOOD' : k.killer ? '▶' : 'DIED'), make('span', side(k.victim), name(k.victim), face(k.victim, false)));
   return node;
 }
 function drawFeed(list) {
   const box = $('feed');
   for (const node of [...box.children]) if (!list.some((k) => k.id === node.dataset.id)) node.remove();
   list.forEach((k, i) => {
-    const node = [...box.children].find((x) => x.dataset.id === k.id) ?? killLine(k);
+    const old = [...box.children].find((x) => x.dataset.id === k.id); const node = old ?? killLine(k);
     if (box.children[i] !== node) box.insertBefore(node, box.children[i] ?? null);
+    if (!old) for (const n of node.querySelectorAll('.part > b')) fitName(n, n.textContent, 21, 14, 12);
   });
 }
 
-/** The lanes, bases and standing towers, in the shapes of the game's own map. Drawn anew only when one of them changes. */
+/** The lanes, bases, standing towers, camps that are up and the Mid-Boss, in the shapes of the game's own map. Drawn anew only when one of them changes. */
 const TOWER_SIZE = { guardian: 24, walker: 34, shrine: 20, patron: 26 };
 let baseIs = '';
 function drawMapBase(base) {
@@ -163,6 +168,9 @@ function drawMapBase(base) {
     if (o.kind === 'walker' || o.kind === 'shrine') nodes.push(put('polygon', 'hollow', { points: diamond(x, y, r * 0.45) }));
     if (o.kind === 'guardian') nodes.push(put('polygon', 'hollow', { points: `${x},${y + 2} ${x - 7},${y - 15} ${x},${y - 22} ${x + 7},${y - 15}` }));
   }
+  // An observer from before these sends neither.
+  for (const c of base?.camps ?? []) nodes.push(put('circle', 'camp', { cx: k(c.x), cy: k(c.y), r: [8, 11, 15][c.size - 1] }));
+  if (base?.midBoss) { const x = k(base.midBoss.x); const y = k(base.midBoss.y); nodes.push(put('polygon', 'boss', { points: diamond(x, y, 32) }), put('polygon', 'hollow', { points: diamond(x, y, 18) }), put('polygon', 'boss', { points: diamond(x, y, 8) })); }
   $('map-base').replaceChildren(...nodes);
 }
 
@@ -251,8 +259,7 @@ function drawCard(c) {
   if (shown !== who) {
     shown = who;
     text($('card-souls'), souls(c.souls));
-    // A long name gets smaller, and only then is cut short. The portrait shows the hero.
-    fitText($('card-name'), name, 38, 22);
+    fitName($('card-name'), name, 38, 22, 14);
   }
   text($('card-souls'), souls(c.souls));
   text($('card-level'), c.level === null ? '' : String(c.level));
