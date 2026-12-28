@@ -41,11 +41,43 @@ function drawTeam(name, t) {
   t.heroes.forEach((h, i) => badge(row.children[i], h, 'icon'));
 }
 
+/** Text in one line, made smaller until it fits (from `max` px down to `min`). */
+function fitText(node, value, max, min) {
+  node.textContent = value;
+  for (let px = max; px >= min; px -= 2) { node.style.fontSize = `${px}px`; if (node.scrollWidth <= node.clientWidth) return true; }
+  return false;
+}
+/** A team name: one line while it can be read, then two. */
+function fitTeam(node, name) {
+  node.classList.remove('two');
+  if (fitText(node, name, 28, 20)) return;
+  node.classList.add('two');
+  for (let px = 20; px >= 15; px--) { node.style.fontSize = `${px}px`; /* A third line, not the letters' tails. */ if (node.scrollHeight < node.clientHeight * 1.3 && node.scrollWidth <= node.clientWidth) return; }
+}
+
+/** The staff's match setup: names, logos and the series score. Fetched when `/api/overlay` names another version. */
+let setup = null; let setupIs = null; let setupDrawn = null;
+function drawSetup() {
+  // Names can only be measured while the bar shows.
+  if (setupDrawn === setupIs) return;
+  setupDrawn = setupIs;
+  for (const side of ['amber', 'sapphire']) {
+    const t = setup[side]; const logo = $(`logo-${side}`);
+    logo.hidden = !t.logo;
+    if (t.logo) logo.src = t.logo; else logo.removeAttribute('src');
+    $(`pips-${side}`).replaceChildren(...Array.from({ length: setup.bestOf > 1 ? Math.ceil(setup.bestOf / 2) : 0 }, (_, i) => {
+      const p = document.createElement('i'); p.className = i < t.wins ? 'pip won' : 'pip'; return p;
+    }));
+  }
+  // After both sides' logos and score, which take room from the names.
+  for (const [side, own] of [['amber', 'Amber'], ['sapphire', 'Sapphire']]) fitTeam($(`team-${side}`), setup[side].name ?? own);
+}
+
 function drawBar(b) {
   $('bar').hidden = !b;
   if (!b) return;
   text($('clock'), clock(b.time));
-  drawTeam('amber', b.amber); drawTeam('sapphire', b.sapphire);
+  drawTeam('amber', b.amber); drawTeam('sapphire', b.sapphire); drawSetup();
   // The arrow points at the team that leads: Amber is always on the left.
   const lead = b.amber.souls === null || b.sapphire.souls === null ? 0 : b.amber.souls - b.sapphire.souls;
   text($('lead'), Math.abs(lead) < 50 ? '' : lead > 0 ? `◀ +${souls(lead)}` : `+${souls(-lead)} ▶`);
@@ -65,10 +97,9 @@ function drawCard(c) {
   $('card-hp').style.transform = `scaleX(${c.hpRatio ?? 0})`;
   if (shown !== who) {
     shown = who;
-    text($('card-name'), name); text($('card-hero'), c.name && c.hero ? c.hero : '');
+    text($('card-hero'), c.name && c.hero ? c.hero : '');
     // A long name gets smaller before it's cut short.
-    const n = $('card-name');
-    for (let px = 48; px >= 30; px -= 3) { n.style.fontSize = `${px}px`; if (n.scrollWidth <= n.clientWidth) break; }
+    fitText($('card-name'), name, 48, 30);
   }
   text($('card-souls'), souls(c.souls));
   $('card-chip').hidden = c.alive && !c.ultReady;
@@ -76,11 +107,16 @@ function drawCard(c) {
 }
 
 let freshAt = 0;
+async function get(path) {
+  const res = await fetch(path, { headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(1500) });
+  if (!res.ok) throw new Error(String(res.status));
+  return res.json();
+}
 async function poll() {
   try {
-    const res = await fetch('/api/overlay', { headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(1500) });
-    if (!res.ok) throw new Error(String(res.status));
-    const view = await res.json();
+    const view = await get('/api/overlay');
+    // Before anything is drawn: the bar must not start with the wrong names.
+    if (view.show !== setupIs) { setup = await get('/api/overlay/show'); setupIs = view.show; }
     drawBar(view.bar); drawCard(view.card);
     freshAt = Date.now();
   } catch {

@@ -1012,7 +1012,8 @@ commands above, so a screen can do what the terminal does and nothing the agent 
   which only the terminal sends, and an empty line (use `:mark` for a kill on screen).
 - `GET /api/events`: server-sent events, `state` (the snapshot above) every second and `log` (`{at, line}`) for each line
   the run prints. Send the token as a header: read it with `fetch`, not `EventSource`, which can't send one. At most 8 at once.
-- `GET /overlay` (with its two files) and `GET /api/overlay`: the stream overlay (below), with its own key.
+- `GET /overlay` (with its two files), `GET /api/overlay` and `GET /api/overlay/show`: the stream overlay (below), with its own key.
+- `GET` and `POST /api/show`: the match setup for the overlay (below), this PC only.
 - `GET /`, `/app.js`, `/style.css`: the control room page (below), without the token. It holds no data. Nothing else in its
   folder is served.
 - `GET /hero/<hero id>/icon` and `/hero/<hero id>/card`: a hero's portrait for the page, also without the token. An
@@ -1088,6 +1089,13 @@ There is no kill feed yet.
 2. OBS on the same PC: add a **Browser** source, paste the link, width 1920, height 1080, above the game capture. Turn on "Refresh browser
    when scene becomes active": a source loaded before the spectator ran stays empty until it's refreshed.
 3. **Team bar** and **Player card** turn each piece on and off (`:overlay bar|card on|off`, host only). The choice is kept.
+
+**Match setup** (Clips card, Overlay; host only) sets each side's team name, logo and games won, and the series length (best of 1, 3, 5 or 7).
+Nothing changes on stream until **Update stream**. **Swap sides** is for teams that change sides between games. Without a name the side's own
+shows; the score boxes show from a best of 3. You type the score yourself: the observer doesn't count wins. A logo can be any picture the
+browser opens; the page makes it a PNG of at most 256 px, and it shows at 46 px on the side's colour, so a logo with a transparent background
+suits best. It's all kept in `observer-match.json` beside the settings (not committed), for the next match and start; with `spectate
+--control` it lasts for the run. The control room is only there while a match is observed, so between games the setup waits for the next one.
 
 **Nothing runs ahead of the picture** (`overlay.ts`). Telemetry does, so the spectator keeps the heroes' last 5 minutes and the overlay gets the
 state at the game time the picture has reached, or up to 0.25 s before it. It never gets a later one.
@@ -1361,8 +1369,9 @@ Settled: an `-insecure` client can't use a lobby's spectator slot (the fourth ru
 | The desktop app with a live client (built, §7) | A live run from the app: a live match through deadlock-api with download-ahead, following the client, the API key dialog. Checked on a dry run of a recording only; the whole app's memory over a real run isn't measured yet |
 | Phone remote on a live client (built) | Optional LAN listener and pairing from the control room; tested with synthetic sessions. Still needs a physical phone through Windows Firewall during a live match |
 | OBS clips in a live match (built, §7) | A live run with OBS open: that clips on a measured picture delay hold the whole fight |
-| The stream overlay in a live match (team bar and player card built, §7) | A live run with it in OBS: its place against the game's own spectator display, and its timing against the picture |
-| Overlay kill feed, fight banner and typed team names | The overlay checked live first |
+| The stream overlay in a live match (team bar, player card and match setup built, §7) | A live run with it in OBS: its place against the game's own spectator display, and its timing against the picture |
+| Overlay kill feed and fight banner | The overlay checked live first |
+| Overlay scenes (starting soon, match-up, casters, break, results) | Overlay pages that run between matches too |
 | Pressing the cut key from a program | Steam's automation clause (Subscriber Agreement 4.C); the observer account owner's decision |
 | Joining a match automatically with a bot account | Steam and game coordinator automation; not planned |
 
@@ -1370,7 +1379,7 @@ Settled: an `-insecure` client can't use a lobby's spectator slot (the fourth ru
 
 `src/observer/` — `frames.ts`, `engagements.ts`, `scoring.ts`, `director.ts`, `planner.ts`, `camera.ts`, `profiles.ts`, `metrics.ts`,
 `run.ts`, `replay.ts`, `service.ts`, `access.ts`, the spectator agent's `netcon.ts`, `sync.ts`, `agent.ts`, `framing.ts`, `spectate.ts`, its control
-API `control.ts` with `upcoming.ts` for the coming fights and the cue (the control room page is `web/control`), `obs.ts` and `clips.ts` for OBS, `overlay.ts` for the stream overlay (its page is there too), and its
+API `control.ts` with `upcoming.ts` for the coming fights and the cue (the control room page is `web/control`), `obs.ts` and `clips.ts` for OBS, `overlay.ts` for the stream overlay (its page is there too), `show.ts` for its match setup, and its
 launcher `start.ts` (with `gamelog.ts` for the game's log, `steam.ts` for Steam's folders and accounts, and `keybinds.ts` for the
 numpad fallback), `fetchtest.ts` for the broadcast download test, `relayproxy.ts` for download-ahead, and the `replay`,
 `spectate`, `start`, `keybinds`, `fetchtest` and `ahead` commands in `cli.ts`. `observer.cmd` at the repo root runs `start`, and `observer-fetchtest.cmd` runs `fetchtest`. The listener hook is in

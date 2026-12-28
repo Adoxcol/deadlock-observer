@@ -198,6 +198,7 @@
         <div class="scene-list">
           <button type="button" id="b-ov-bar" class="chip-btn" aria-pressed="false" title="Team names, heroes, souls and the match clock, at the top of the stream">Team bar</button>
           <button type="button" id="b-ov-card" class="chip-btn" aria-pressed="false" title="The hero on camera, at the bottom left of the stream">Player card</button>
+          <button type="button" id="ms-open" class="chip-btn" title="Team names, logos and the series score on the team bar">Match setup</button>
           <button type="button" id="ov-copy" class="chip-btn" title="In OBS on this PC: add a Browser source with this address, 1920 wide and 1080 high">Copy OBS link</button>
         </div>
         <p id="ov-note" class="clips-note" role="status"></p>
@@ -238,6 +239,53 @@
         <button type="submit" class="btn btn-primary">Connect</button>
         <button type="button" id="obs-off" class="btn btn-danger" hidden>Disconnect</button>
         <button type="button" id="obs-close" class="btn btn-ghost">Cancel</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="setup-dialog" class="card ornate" aria-labelledby="ms-h">
+    <form id="setup-form" autocomplete="off">
+      <h2 id="ms-h">Match setup</h2>
+      <p>Shown on the stream's team bar. Nothing changes on stream until you press Update stream.</p>
+      <div class="sides">
+        <fieldset class="side-form amber">
+          <legend>Amber side</legend>
+          <label class="label" for="ms-amber-name">Team name</label>
+          <input id="ms-amber-name" class="input" maxlength="40" placeholder="Amber" spellcheck="false">
+          <label class="label" for="ms-amber-wins">Games won</label>
+          <input id="ms-amber-wins" class="input" type="number" min="0" max="0" step="1" value="0" required>
+          <div class="logo-form">
+            <span class="logo-box"><img id="ms-amber-logo" alt="Amber side logo" hidden></span>
+            <label class="chip-btn" for="ms-amber-file">Choose logo</label>
+            <input id="ms-amber-file" class="sr" type="file" accept="image/*">
+            <button type="button" id="ms-amber-clear" class="chip-btn" hidden>Remove</button>
+          </div>
+        </fieldset>
+        <fieldset class="side-form sapphire">
+          <legend>Sapphire side</legend>
+          <label class="label" for="ms-sapphire-name">Team name</label>
+          <input id="ms-sapphire-name" class="input" maxlength="40" placeholder="Sapphire" spellcheck="false">
+          <label class="label" for="ms-sapphire-wins">Games won</label>
+          <input id="ms-sapphire-wins" class="input" type="number" min="0" max="0" step="1" value="0" required>
+          <div class="logo-form">
+            <span class="logo-box"><img id="ms-sapphire-logo" alt="Sapphire side logo" hidden></span>
+            <label class="chip-btn" for="ms-sapphire-file">Choose logo</label>
+            <input id="ms-sapphire-file" class="sr" type="file" accept="image/*">
+            <button type="button" id="ms-sapphire-clear" class="chip-btn" hidden>Remove</button>
+          </div>
+        </fieldset>
+      </div>
+      <div class="setup-row">
+        <label class="label" for="ms-bestof">Series</label>
+        <select id="ms-bestof" class="input">
+          <option value="">No series score</option><option value="1">Best of 1</option><option value="3">Best of 3</option><option value="5">Best of 5</option><option value="7">Best of 7</option>
+        </select>
+        <button type="button" id="ms-swap" class="chip-btn" title="The teams changed sides: swaps names, logos and games won">Swap sides</button>
+        <button type="button" id="ms-reset" class="chip-btn">Clear all</button>
+      </div>
+      <p id="ms-error" class="obs-error" role="alert"></p>
+      <div class="setup-row">
+        <button type="submit" id="ms-save" class="btn btn-primary">Update stream</button>
+        <button type="button" id="ms-close" class="btn btn-ghost">Close</button>
       </div>
     </form>
   </dialog>

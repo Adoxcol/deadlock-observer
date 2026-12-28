@@ -511,6 +511,23 @@ main.stale .program, main.stale .team, main.stale .center, main.stale .clips { o
 .obs-error:empty { display: none; }
 .obs-buttons { display: flex; gap: 8px; }
 
+/* ---------- Match setup ---------- */
+
+#setup-dialog { width: min(720px, calc(100vw - 24px)); max-height: calc(100vh - 40px); overflow: hidden auto; }
+.sides { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 14px; }
+.side-form { display: grid; gap: 8px; min-width: 0; margin: 0; padding: 12px 14px 14px; border: 1px solid var(--line); border-top: 4px solid var(--side); }
+.side-form.amber { --side: #e8a33a; }
+.side-form.sapphire { --side: #7fb0f5; }
+.side-form legend { padding: 0 6px; font-weight: 700; }
+.side-form .input { width: 100%; min-width: 0; }
+.logo-form, .setup-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.logo-form label { display: inline-flex; align-items: center; cursor: pointer; }
+.logo-form .sr:focus-visible, .logo-form:has(.sr:focus-visible) label { outline: 2px solid var(--side); outline-offset: 2px; }
+/* On the side's own colour, as on stream: a dark logo on a dark box would look missing. */
+.logo-box { display: grid; place-items: center; width: 56px; height: 56px; background: var(--side); }
+.logo-box img { max-width: 46px; max-height: 46px; }
+#setup-dialog .btn { margin-top: 0; }
+
 /* ---------- Token dialog ---------- */
 
 dialog { padding: 26px 26px 24px; width: min(440px, calc(100vw - 32px)); color: var(--text); background: var(--surface); }

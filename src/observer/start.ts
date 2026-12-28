@@ -17,6 +17,7 @@ import { obsAddress } from './obs.js';
 import { keepGameLog } from './report.js';
 import { DEFAULT_PROFILE, loadProfile } from './profiles.js';
 import { isBroadcastHost } from './record.js';
+import { loadShow, saveShow } from './show.js';
 import { aheadNote, startRelayProxy, type RelayProxy } from './relayproxy.js';
 import type { RunSummary, SpectateOptions, SpectateResult } from './spectate.js';
 import { consoleLogPath, findDeadlock, pcAccounts, type PcAccounts, type SteamReader } from './steam.js';
@@ -624,6 +625,10 @@ async function launch(o: StartOptions, s: ObserverSettings, feed: Feed): Promise
     d.log(`Port ${s.overlayPort} is taken, so the control room is on ${controlPort} this time. A stream overlay already in OBS needs the new link from the control room.`);
   }
   if (controlPort !== null && !s.overlayKey) { s.overlayKey = randomBytes(24).toString('base64url'); saveSettings(o.settingsPath, s); }
+  // The match setup typed in the control room, kept across matches and starts.
+  const showPath = join(dirname(o.settingsPath), 'observer-match.json');
+  let { show, problem } = loadShow(showPath);
+  if (problem) d.log(problem);
   const onControl = o.onControlRoom ? (url: string, token: string) => o.onControlRoom!(controlRoomUrl(url, token)) : undefined;
   const options = (match: { matchId?: string; broadcastUrl?: string }, playcast: boolean, picture: Picture, signal: AbortSignal | undefined): SpectateOptions => ({
     stream: {
@@ -642,6 +647,7 @@ async function launch(o: StartOptions, s: ObserverSettings, feed: Feed): Promise
     onAutoClips: (on) => { s.autoClips = on; saveSettings(o.settingsPath, s); },
     overlayKey: s.overlayKey ?? undefined, overlay: { teamBar: s.overlayTeamBar, card: s.overlayCard },
     onOverlay: (on) => { s.overlayTeamBar = on.teamBar; s.overlayCard = on.card; saveSettings(o.settingsPath, s); },
+    show, onShow: (next) => { saveShow(showPath, next); show = next; },
     playcast, picture, tvDebug: true, signal, thisPc, cutCfg,
     gameLog: dry || !deadlockDir ? null : consoleLogPath(deadlockDir),
     feedNote: proxy ? (long: boolean) => aheadNote(proxy.stats(), long) : undefined,

@@ -13,6 +13,7 @@ import { formatReplay, heroName } from './replay.js';
 import { NetconLink, type NetconState } from './netcon.js';
 import { ObsClient, obsAddress } from './obs.js';
 import { OverlayHistory, overlayHidden, overlayMoment, overlayView, type OverlayInput, type OverlaySwitches } from './overlay.js';
+import { emptyShow, parseShow, showVersion, type Show } from './show.js';
 import { portraitSource } from './portraits.js';
 import { ProbeLog } from './probe.js';
 import type { DirectorConfig } from './profiles.js';
@@ -109,6 +110,10 @@ export interface SpectateOptions {
   overlay?: OverlaySwitches;
   /** Called when `:overlay` changes them, to keep them for the next match. */
   onOverlay?: (on: OverlaySwitches) => void;
+  /** The match setup for the overlay (show.ts): team names, logos, series score. Empty, when unset. */
+  show?: Show;
+  /** Called before a new setup is used, to keep it for the next match; throws when it can't be kept. */
+  onShow?: (show: Show) => void;
 }
 
 /** `address`: `host:port`. The password stays out of logs and the control API's state. */
@@ -502,7 +507,8 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
       stopped: agent.pictureStopped(now), stale: agent.run.isStale(now), onAir: known ? s.onAir?.controller ?? null : null,
     };
   };
-  const overlayNow = () => { const i = overlayInput(Date.now()); return overlayView(overlayMoment(history, i), i.onAir, pieces, heroName); };
+  let show = o.show ?? emptyShow(); let showIs = showVersion(show);
+  const overlayNow = () => { const i = overlayInput(Date.now()); return { ...overlayView(overlayMoment(history, i), i.onAir, pieces, heroName), show: showIs }; };
   const overlayState = (now: number) => {
     const i = overlayInput(now); const why = overlayHidden(i);
     return { ...pieces, hidden: why ?? (overlayMoment(history, i) ? null : "there is no telemetry for the picture's moment yet"), estimated: i.source === 'estimated' };
@@ -842,6 +848,16 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
       handlers: {
         state: controlState,
         overlay: overlayNow,
+        show: {
+          get: () => show,
+          set: (body) => {
+            const next = parseShow(body);
+            o.onShow?.(next);
+            show = next; showIs = showVersion(next);
+            const name = (t: Show['amber'], side: string) => t.name ?? side;
+            log(`${wall()}  match setup: ${name(next.amber, 'Amber')} (Amber) against ${name(next.sapphire, 'Sapphire')} (Sapphire)${next.bestOf ? `, ${next.amber.wins}-${next.sapphire.wins} in a best of ${next.bestOf}` : ''}`);
+          },
+        },
         obs: ({ address, password }) => {
           if (agent.gate) throw new Error('Wait for the roster check.');
           if (address === null) { setObs(null); return; }

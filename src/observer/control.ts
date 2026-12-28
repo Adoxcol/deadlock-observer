@@ -23,6 +23,8 @@ export interface ControlHandlers {
   obs?(login: { address: string | null; password: string | null }): void;
   /** What the stream overlay draws (overlay.ts): only what the picture has already reached, since it goes on stream. */
   overlay?(): unknown;
+  /** The match setup (show.ts): team names, logos, series score. `set` throws what's wrong with it. Host only. */
+  show?: { get(): unknown; set(body: unknown): void };
 }
 
 export interface ControlOptions {
@@ -73,6 +75,8 @@ const PORTRAIT_PATH = /^\/hero\/(\d{1,4})\/(icon|card)$/;
 export const CONTROL_HOST = '127.0.0.1';
 /** Command bodies are a line of text; anything longer is refused. */
 const MAX_BODY = 4096;
+/** The match setup's, which holds two logos. */
+const MAX_SHOW_BODY = 1 << 20;
 const MAX_LINE = 200;
 /** How long a join code (and the invite link carrying it) lets people ask to join. The host still approves each one. */
 const JOIN_CODE_MS = 30 * 60_000;
@@ -105,6 +109,7 @@ function lanAddresses(): string[] {
  *   `#token=` part, which the browser never sends to a server, and sends it with each request.
  * - `GET /overlay`: the stream overlay's page, for OBS on this PC, and `GET /api/overlay` what it draws. That takes the
  *   overlay's own key instead of the token, and the key opens nothing else. `GET /api/overlay/link`: its address (token).
+ * - `GET /api/overlay/show` (the overlay's key), `GET` and `POST /api/show` (token, this PC only): the match setup, show.ts.
  * - `GET /hero/<id>/icon|card`: a hero's portrait (`portraits`), also without the token. An `<img>` can't send one, and
  *   a portrait is the same public art for everyone.
  */
@@ -280,7 +285,7 @@ export class ControlServer {
     const origins = remote === 'internet' ? [this.tunnel?.url] : local.map((h) => `http://${h}`);
     if (origin !== undefined && !origins.includes(origin)) return this.json(res, 403, { error: 'requests from other sites are refused' });
     const path = (req.url ?? '/').split('?')[0] ?? '/';
-    if (remote && (path.startsWith('/api/remote') || path === '/api/internet' || path === '/api/participants' || path === '/api/obs' || path.startsWith('/overlay') || path.startsWith('/api/overlay'))) return this.json(res, 403, { error: 'Only the host PC can change this.' });
+    if (remote && (path.startsWith('/api/remote') || path === '/api/internet' || path === '/api/participants' || path === '/api/obs' || path === '/api/show' || path.startsWith('/overlay') || path.startsWith('/api/overlay'))) return this.json(res, 403, { error: 'Only the host PC can change this.' });
     if (remote && path === '/api/pair' && req.method === 'POST') {
       if (Date.now() > this.pairUntil || this.pairAttempts >= 10) return this.json(res, 429, { error: 'Join code expired or locked. Ask the host for a new code.' });
       if (!this.pairCode || req.headers.authorization !== `Bearer ${this.pairCode}`) { this.pairAttempts++; return this.json(res, 401, { error: 'Incorrect pairing code.' }); }
@@ -302,6 +307,11 @@ export class ControlServer {
       if (!this.authorized(req.headers.authorization, this.overlayKey)) return this.json(res, 401, { error: "send the overlay's key" });
       return this.json(res, 200, this.o.handlers.overlay());
     }
+    if (path === '/api/overlay/show' && this.o.handlers.show) {
+      if (req.method !== 'GET') return this.json(res, 405, { error: `not with ${req.method}` });
+      if (!this.authorized(req.headers.authorization, this.overlayKey)) return this.json(res, 401, { error: "send the overlay's key" });
+      return this.json(res, 200, this.o.handlers.show.get());
+    }
     const guest = remote ? this.guests.authenticate(req.headers.authorization, remote) : null;
     if (remote ? !guest : !this.authorized(req.headers.authorization, this.token)) {
       res.setHeader('WWW-Authenticate', 'Bearer');
@@ -317,6 +327,14 @@ export class ControlServer {
     if (guest && !guest.approved) return this.json(res, 403, { error: 'Waiting for host approval.' });
     if (!remote && (path === '/api/remote' || path === '/api/internet')) { void this.manageRemote(req, res, path === '/api/internet'); return; }
     if (!remote && path === '/api/overlay/link' && this.o.handlers.overlay && req.method === 'GET') return this.json(res, 200, { url: overlayUrl(this.url, this.overlayKey) });
+    const show = this.o.handlers.show;
+    if (!remote && path === '/api/show' && show) {
+      if (req.method === 'GET') return this.json(res, 200, show.get());
+      if (req.method !== 'POST') return this.json(res, 405, { error: `not with ${req.method}` });
+      return this.readJson(req, res, (body) => {
+        try { show.set(body); this.json(res, 200, show.get()); } catch (e) { this.json(res, 400, { error: (e as Error).message }); }
+      }, MAX_SHOW_BODY);
+    }
     if (!remote && path === '/api/remote/renew' && req.method === 'POST') { this.renewPairing(); return this.json(res, 200, this.remoteInfo()); }
     if (!remote && path === '/api/participants' && req.method === 'POST') return this.readJson(req, res, (body) => {
       try { this.guests.manage(String(body.id ?? ''), String(body.action)); this.json(res, 200, this.remoteInfo()); }
@@ -351,17 +369,17 @@ export class ControlServer {
     return got.length === want.length && timingSafeEqual(got, want);
   }
 
-  private readJson(req: IncomingMessage, res: ServerResponse, action: (body: Record<string, unknown>) => void) {
+  private readJson(req: IncomingMessage, res: ServerResponse, action: (body: Record<string, unknown>) => void, max = MAX_BODY) {
     if (!/^application\/json\b/i.test(req.headers['content-type'] ?? '')) return this.json(res, 415, { error: 'send JSON: {"line": ":take 3"}' });
     let body = ''; let size = 0; let over = false;
     req.setEncoding('utf8');
     req.on('data', (c: string) => {
       size += Buffer.byteLength(c);
-      if (size > MAX_BODY) { over = true; return; }
+      if (size > max) { over = true; return; }
       body += c;
     });
     req.on('end', () => {
-      if (over) return this.json(res, 413, { error: `at most ${MAX_BODY} bytes` });
+      if (over) return this.json(res, 413, { error: `at most ${max} bytes` });
       let parsed: unknown;
       try { parsed = JSON.parse(body); } catch { return this.json(res, 400, { error: 'not JSON' }); }
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return this.json(res, 400, { error: 'send a JSON object' });

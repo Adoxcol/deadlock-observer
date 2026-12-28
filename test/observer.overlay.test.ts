@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -8,6 +8,7 @@ import type { HeroFrame } from '../src/observer/frames.js';
 import { OverlayHistory, overlayHidden, overlayMoment, overlayView, type OverlayInput, type OverlaySwitches } from '../src/observer/overlay.js';
 import { DEFAULT_PROFILE } from '../src/observer/profiles.js';
 import { runSpectate } from '../src/observer/spectate.js';
+import { emptyShow, loadShow, MAX_LOGO, parseShow, saveShow, showVersion, type Show } from '../src/observer/show.js';
 import { syntheticRecording } from './fixtures/observerSynthetic.js';
 
 // SYNTHETIC TEST DATA only: made-up heroes, and the synthetic match (fixtures) for a whole run.
@@ -88,6 +89,42 @@ describe('overlay state at the picture (overlay.ts)', () => {
   });
 });
 
+const LOGO = 'data:image/png;base64,iVBORw0KGgo=';
+const typed = (o: object = {}) => ({ bestOf: 3, amber: { name: '  Night   Shift ', logo: LOGO, wins: 1 }, sapphire: { name: '', logo: null, wins: 2 }, ...o });
+
+describe('match setup (show.ts)', () => {
+  it('tidies what was typed, and drops the score without a series', () => {
+    expect(parseShow(typed())).toEqual({ bestOf: 3, amber: { name: 'Night Shift', logo: LOGO, wins: 1 }, sapphire: { name: null, logo: null, wins: 2 } });
+    expect(parseShow(typed({ bestOf: null }))).toMatchObject({ bestOf: null, amber: { wins: 0 }, sapphire: { wins: 0 } });
+    expect(showVersion(parseShow(typed()))).toBe(showVersion(parseShow(typed())));
+    expect(showVersion(parseShow(typed()))).not.toBe(showVersion(emptyShow()));
+  });
+
+  it('says what is wrong with it', () => {
+    const amber = (o: object) => () => parseShow(typed({ amber: { name: 'A', logo: null, wins: 0, ...o } }));
+    expect(() => parseShow(null)).toThrow(/Amber side: missing/);
+    expect(() => parseShow(typed({ bestOf: 4 }))).toThrow(/Best of/);
+    expect(amber({ name: 'x'.repeat(41) })).toThrow(/at most 40/);
+    expect(amber({ wins: 3 })).toThrow(/Amber side: games won must be 0 to 2/);
+    expect(amber({ wins: 0.5 })).toThrow(/games won/);
+    expect(amber({ wins: 2 })).toThrow(/Only one team can win 2/);
+    for (const logo of ['https://example.com/a.png', 'data:image/svg+xml;base64,AAAA', 'data:text/html;base64,AAAA', 7]) expect(amber({ logo })).toThrow(/isn't a picture/);
+    expect(amber({ logo: `data:image/png;base64,${'A'.repeat(MAX_LOGO)}` })).toThrow(/too large/);
+  });
+
+  it('is kept in its file, and a broken file is reported', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'observer-show-')); const path = join(dir, 'observer-match.json');
+    try {
+      expect(loadShow(path)).toEqual({ show: emptyShow(), problem: null });
+      saveShow(path, parseShow(typed()));
+      expect(loadShow(path)).toEqual({ show: parseShow(typed()), problem: null });
+      writeFileSync(path, '{ nope');
+      expect(loadShow(path)).toMatchObject({ show: emptyShow(), problem: expect.stringContaining('observer-match.json') });
+      expect(readFileSync(path, 'utf8')).toBe('{ nope');
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+});
+
 describe('the overlay\'s link (control.ts)', () => {
   const servers: ControlServer[] = [];
   afterEach(async () => { for (const s of servers.splice(0)) await s.stop(); });
@@ -116,6 +153,26 @@ describe('the overlay\'s link (control.ts)', () => {
     }
   });
 
+  it('lets the control room change the match setup, and the overlay only read it', async () => {
+    let show: Show = emptyShow();
+    const s = await make({ handlers: { state: () => ({}), command: () => [], overlay: () => ({}), show: { get: () => show, set: (b) => { show = parseShow(b); } } } });
+    const call = (path: string, auth: string, body?: unknown) => fetch(s.url + path, { method: body ? 'POST' : 'GET', headers: { authorization: `Bearer ${auth}`, 'content-type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) });
+    for (const auth of [KEY, 'wrong']) for (const body of [undefined, typed()]) expect((await call('/api/show', auth, body)).status).toBe(401);
+    expect((await call('/api/overlay/show', KEY, typed())).status).toBe(405);
+    expect((await call('/api/overlay/show', TOKEN)).status).toBe(401);
+    expect(show).toEqual(emptyShow());
+    // Two logos are far more than a command's 4 KB.
+    const logo = `data:image/png;base64,${'A'.repeat(300_000)}`;
+    const big = typed({ amber: { name: 'A', logo, wins: 0 }, sapphire: { name: 'B', logo, wins: 0 } });
+    expect((await call('/api/show', TOKEN, big)).status).toBe(200);
+    expect(await (await call('/api/overlay/show', KEY)).json()).toEqual(show);
+    expect(show.sapphire).toMatchObject({ name: 'B', logo });
+    const bad = await call('/api/show', TOKEN, typed({ bestOf: 2 }));
+    expect(bad.status).toBe(400);
+    expect(await bad.json()).toEqual({ error: expect.stringMatching(/Best of/) });
+    expect((await call('/api/command', TOKEN, { line: 'x'.repeat(5000) })).status).toBe(413);
+  });
+
   it('is not served to remote guests', async () => {
     let port = 0;
     const s = await make({ tunnelFactory: async (p) => { port = p; return { url: 'https://test.trycloudflare.com', stop: async () => {} }; } });
@@ -125,7 +182,7 @@ describe('the overlay\'s link (control.ts)', () => {
       const r = request({ host: '127.0.0.1', port, path, headers: { host: 'observer-remote.local', authorization: `Bearer ${auth}` } }, (res) => { res.resume(); resolve(res.statusCode); });
       r.on('error', reject); r.end();
     });
-    for (const path of ['/overlay', '/overlay.js', '/api/overlay', '/api/overlay/link']) for (const auth of [KEY, TOKEN]) expect(await status(path, auth)).toBe(403);
+    for (const path of ['/overlay', '/overlay.js', '/api/overlay', '/api/overlay/link', '/api/overlay/show', '/api/show']) for (const auth of [KEY, TOKEN]) expect(await status(path, auth)).toBe(403);
   });
 });
 
@@ -137,14 +194,14 @@ describe('the overlay on a whole run (spectate.ts)', () => {
       start(c) { c.enqueue(new TextEncoder().encode(sse)); init?.signal?.addEventListener('abort', () => c.close(), { once: true }); },
     }), { status: 200 })) as typeof fetch;
     const outDir = mkdtempSync(join(tmpdir(), 'observer-overlay-'));
-    const kept: OverlaySwitches[] = []; const logs: string[] = [];
+    const kept: OverlaySwitches[] = []; const shows: Show[] = []; const logs: string[] = [];
     let url = ''; let token = ''; const key = 'overlay-key-0123456789abcdef';
     const ac = new AbortController();
     const run = runSpectate({
       stream: { broadcastUrl: 'https://a.steamcontent.com/tv/1', liveEventsUrl: 'http://le', apiUrl: 'https://api.test', outDir, syncPoll: false, maxReconnects: 0, fetchImpl },
       host: '127.0.0.1', port: null, allowRemote: false, profile: DEFAULT_PROFILE, targeting: { by: 'entity', offset: 0 }, leadSec: 8, anticipationSec: 1.5,
       playcast: false, tvDebug: false, signal: ac.signal, input: new PassThrough(), log: (l) => logs.push(l),
-      controlPort: 0, onControl: (u, t) => { url = u; token = t; }, overlayKey: key, onOverlay: (s) => kept.push(s),
+      controlPort: 0, onControl: (u, t) => { url = u; token = t; }, overlayKey: key, onOverlay: (s) => kept.push(s), onShow: (s) => shows.push(s),
     });
     try {
       await vi.waitFor(() => expect(url).not.toBe(''), { timeout: 5000 });
@@ -170,7 +227,16 @@ describe('the overlay on a whole run (spectate.ts)', () => {
       await cmd(':pause');
       expect((await get('/api/overlay', key)).card).toBeNull();
       await cmd(':overlay bar on'); await cmd(':watch lobby');
-      expect(await get('/api/overlay', key)).toEqual({ bar: null, card: null });
+      expect(await get('/api/overlay', key)).toMatchObject({ bar: null, card: null });
+      // The match setup: kept, told to the overlay by its version, and never in the state, which remote guests see.
+      const before = (await get('/api/overlay', key)).show;
+      const res = await fetch(`${url}/api/show`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify(typed()) });
+      expect(res.status).toBe(200);
+      expect(shows).toEqual([parseShow(typed())]);
+      expect((await get('/api/overlay', key)).show).not.toBe(before);
+      expect(await get('/api/overlay/show', key)).toEqual(parseShow(typed()));
+      expect(logs.join('\n')).toMatch(/match setup: Night Shift \(Amber\) against Sapphire \(Sapphire\), 1-2 in a best of 3/);
+      expect(JSON.stringify(await get('/api/state', token)) + logs.join('')).not.toContain(LOGO);
       expect((await get('/api/state', token)).overlay.hidden).toMatch(/lobby/);
       // The key never reaches the log or the staff screens' state, which remote guests see too.
       expect(logs.join('\n') + JSON.stringify(await get('/api/state', token))).not.toContain(key);

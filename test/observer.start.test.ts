@@ -223,8 +223,10 @@ describe('observer start: the whole launcher', () => {
     expect(first.o!.overlayKey).not.toBe(first.o!.controlToken);
     expect(first.text).not.toContain(first.o!.overlayKey);
     first.o!.onOverlay!({ teamBar: true, card: false });
+    const show = { bestOf: 5 as const, amber: { name: 'A', logo: null, wins: 2 }, sapphire: { name: 'B', logo: null, wins: 0 } };
+    first.o!.onShow!(show);
     const second = await run((p) => p);
-    expect(second.o).toMatchObject({ controlPort: 41730, overlayKey: first.o!.overlayKey, overlay: { teamBar: true, card: false } });
+    expect(second.o).toMatchObject({ controlPort: 41730, overlayKey: first.o!.overlayKey, overlay: { teamBar: true, card: false }, show });
     // The port is taken: another for this start, said, and not kept.
     const third = await run(() => 50123);
     expect(third.o!.controlPort).toBe(50123);

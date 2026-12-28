@@ -864,6 +864,77 @@ $('obs-off').addEventListener('click', () => setObs({ address: null }));
 $('obs-close').addEventListener('click', () => $('obs-dialog').close());
 $('obs-dialog').addEventListener('close', () => { $('obs-password').value = ''; });
 
+// ---------- Match setup ----------
+
+const SIDES = ['amber', 'sapphire'];
+/** The logos in the form, as PNG data URLs; the other fields hold their own values. */
+const logos = { amber: null, sapphire: null };
+const setupCall = async (init = {}) => {
+  const res = await fetch('/api/show', { ...init, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(8000) });
+  const answer = await res.json();
+  if (!res.ok) throw new Error(answer.error ?? 'Could not reach the observer.');
+  return answer;
+};
+function setLogo(side, url) {
+  logos[side] = url;
+  const img = $(`ms-${side}-logo`);
+  img.hidden = !url; $(`ms-${side}-clear`).hidden = !url;
+  if (url) img.src = url; else img.removeAttribute('src');
+}
+/** Games won only count in a series, up to what wins it. */
+function limitWins() {
+  const n = Number($('ms-bestof').value); const most = n ? Math.ceil(n / 2) : 0;
+  for (const side of SIDES) { const i = $(`ms-${side}-wins`); i.max = String(most); i.disabled = !n; if (Number(i.value) > most) i.value = String(most); }
+}
+function fillSetup(s) {
+  $('ms-bestof').value = s.bestOf === null ? '' : String(s.bestOf);
+  for (const side of SIDES) { $(`ms-${side}-name`).value = s[side].name ?? ''; $(`ms-${side}-wins`).value = String(s[side].wins); setLogo(side, s[side].logo); }
+  limitWins();
+}
+const readSetup = () => ({
+  bestOf: $('ms-bestof').value ? Number($('ms-bestof').value) : null,
+  ...Object.fromEntries(SIDES.map((side) => [side, { name: $(`ms-${side}-name`).value, wins: Number($(`ms-${side}-wins`).value), logo: logos[side] }])),
+});
+/** A picture file as a small PNG, whatever kind it was: the overlay shows it at 46 px. */
+async function logoFrom(file) {
+  const img = new Image();
+  img.src = await new Promise((resolve, reject) => { const r = new FileReader(); r.onload = () => resolve(r.result); r.onerror = reject; r.readAsDataURL(file); });
+  await img.decode();
+  const w = img.naturalWidth || 256; const h = img.naturalHeight || 256;
+  for (const box of [256, 128]) {
+    const k = Math.min(1, box / Math.max(w, h));
+    const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    const url = c.toDataURL('image/png');
+    if (url.length <= 400_000) return url;
+  }
+  throw new Error('too large');
+}
+$('ms-open').addEventListener('click', async () => {
+  $('ms-error').textContent = ''; $('ms-save').disabled = true; $('setup-dialog').showModal();
+  try { fillSetup(await setupCall()); $('ms-save').disabled = false; } catch (e) { $('ms-error').textContent = e.message; }
+});
+$('ms-bestof').addEventListener('change', limitWins);
+$('ms-swap').addEventListener('click', () => { const s = readSetup(); fillSetup({ ...s, amber: s.sapphire, sapphire: s.amber }); });
+$('ms-reset').addEventListener('click', () => { const none = { name: null, logo: null, wins: 0 }; fillSetup({ bestOf: null, amber: none, sapphire: none }); });
+$('ms-close').addEventListener('click', () => $('setup-dialog').close());
+for (const side of SIDES) {
+  $(`ms-${side}-clear`).addEventListener('click', () => setLogo(side, null));
+  $(`ms-${side}-file`).addEventListener('change', async (e) => {
+    const file = e.target.files[0]; e.target.value = '';
+    if (!file) return;
+    $('ms-error').textContent = '';
+    try { setLogo(side, await logoFrom(file)); } catch { $('ms-error').textContent = `Could not read ${file.name} as a picture. Try a PNG.`; }
+  });
+}
+$('setup-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  $('ms-error').textContent = ''; $('ms-save').disabled = true;
+  try { await setupCall({ method: 'POST', body: JSON.stringify(readSetup()) }); $('setup-dialog').close(); }
+  catch (err) { $('ms-error').textContent = err.message; }
+  finally { $('ms-save').disabled = false; }
+});
+
 /**
  * A log line with a portrait before each hero it names the way the spectator names one, `name (Hero, Team, slot N)`
  * (replay.ts), so a bare name can't match an ordinary word. The text stays as it was.
