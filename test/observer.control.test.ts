@@ -90,6 +90,35 @@ describe('observer control API (control.ts)', () => {
     expect(ended.internetEnabled).toBe(false); expect(ended.participants).toEqual([]);
   });
 
+  it('lets the guest with the camera play the newest clip only while the host allows it', async () => {
+    let port = 0; const commands: string[] = [];
+    const s = new ControlServer({ port: 0, token: TOKEN, tunnelFactory: async (p) => { port = p; return { url: 'https://test.trycloudflare.com', stop: async () => {} }; },
+      handlers: { state: () => ({}), command: (line) => { commands.push(line); return []; } } });
+    servers.push(s); await s.start();
+    const host = async (path: string, data: unknown, method = 'POST') => { const r = await call(s.port, { path, method, headers: { 'content-type': 'application/json' }, ...(method === 'DELETE' ? {} : { body: JSON.stringify(data) }) }); return { status: r.status, body: JSON.parse(r.body) }; };
+    expect((await host('/api/remote/replays', { on: true })).status).toBe(409);
+    const info = (await host('/api/internet', {})).body; expect(info.replays).toBe(false);
+    const api = (path: string, auth: string, data?: unknown) => call(port, { path, auth, headers: { host: 'observer-remote.local', origin: info.internetUrl, 'content-type': 'application/json' }, method: data ? 'POST' : 'GET', body: data ? JSON.stringify(data) : undefined });
+    const join = async (name: string) => { const g = JSON.parse((await api('/api/pair', info.code, { name })).body); await host('/api/participants', { id: g.id, action: 'approve' }); return g as { id: string; token: string }; };
+    const a = await join('Alice'); const b = await join('Bob');
+    const { epoch } = (await host('/api/participants', { id: a.id, action: 'control' })).body;
+    const run = async (auth: string, line: string) => (await api('/api/command', auth, { line, epoch })).status;
+    for (const line of [':replay last', ':replay back']) expect(await run(a.token, line)).toBe(403);
+    expect((await api('/api/remote/replays', a.token, { on: true })).status).not.toBe(200);
+    expect((await host('/api/remote/replays', { on: 'yes' })).status).toBe(400);
+    expect((await host('/api/remote/replays', { on: true })).body.replays).toBe(true);
+    expect(JSON.parse((await api('/api/poll', a.token)).body).session.replays).toBe(true);
+    for (const line of [':replay last', ':replay back']) expect(await run(a.token, line)).toBe(200);
+    // Only the newest clip, only with the camera; making the scene and older clips stay with the host.
+    for (const line of [':replay setup', ':replay 1', ':replay last slow', ':replay']) expect(await run(a.token, line)).toBe(403);
+    expect(await run(b.token, ':replay last')).toBe(403);
+    await host('/api/remote/replays', { on: false }); expect(await run(a.token, ':replay back')).toBe(403);
+    expect(commands).toEqual([':replay last', ':replay back']);
+    // Off again after sharing stops.
+    await host('/api/remote/replays', { on: true }); await host('/api/internet', {}, 'DELETE');
+    expect((await host('/api/internet', {})).body.replays).toBe(false);
+  });
+
   it('cleans up when the tunnel exits before creation resolves', async () => {
     const stop = vi.fn(async () => {});
     const s = new ControlServer({port:0,token:TOKEN,handlers:{state:()=>null,command:()=>[]},

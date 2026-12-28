@@ -152,6 +152,7 @@ function renderHostRoom(body) {
   $('internet-disable').hidden = !(body.internetEnabled && body.enabled);
   renderInvite(body);
   renderPeople($('phone-people'), body, true);
+  $('phone-replays').setAttribute('aria-pressed', String(body.replays)); $('phone-replays').textContent = `Phone replays: ${body.replays ? 'on' : 'off'}`;
   const waiting = body.participants.filter((p) => p.connected && (!p.approved || p.wantsControl)).length;
   const open = $('phone-open');
   open.textContent = waiting ? `Remote room · ${waiting} waiting` : 'Remote room';
@@ -161,6 +162,7 @@ $('phone-open').addEventListener('click', () => { $('phone-dialog').showModal();
 for (const id of ['phone-enable', 'phone-add']) $(id).addEventListener('click', () => phoneAccess('POST'));
 for (const id of ['internet-enable', 'internet-add']) $(id).addEventListener('click', () => phoneAccess('POST', '/api/internet'));
 for (const id of ['phone-renew', 'rr-renew-big']) $(id).addEventListener('click', () => phoneAccess('POST', '/api/remote/renew'));
+$('phone-replays').addEventListener('click', (e) => phoneAccess('POST', '/api/remote/replays', { on: e.currentTarget.getAttribute('aria-pressed') !== 'true' }));
 $('phone-disable').addEventListener('click', () => phoneAccess('DELETE'));
 $('internet-disable').addEventListener('click', () => phoneAccess('DELETE', '/api/internet'));
 $('phone-close').addEventListener('click', () => $('phone-dialog').close());
@@ -282,6 +284,7 @@ function syncRemoteControls() {
   if (localRoom) return;
   const enabled = remoteConnected && remoteSession?.approved && remoteSession.controller === remoteSession.self;
   for (const b of document.querySelectorAll('button[data-cmd], #cmd button, #cmd-line')) b.disabled = !enabled;
+  if (state?.obs?.replay?.playing) $('b-replay-last').disabled = true;
 }
 async function remoteAction(path) {
   const response = await fetch(path, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(8000) });
@@ -780,15 +783,31 @@ function clipsNote(o) {
   return [`${o.autoClips ? 'Fights on camera are saved once they end on screen.' : 'Only the clips you ask for are saved.'}${holds}${short}`, short ? 'warn' : ''];
 }
 
+/** Before a replay: whether a fight comes meanwhile, and how long the newest one takes: [text, look]. Null when unknown. */
+function quietNote(r) {
+  const q = r?.ready ? r.quiet : null;
+  if (!q || (q.takes === null && !r.playing)) return null;
+  const about = q.estimated ? 'about ' : '';
+  const first = !q.fight ? `No fight for at least ${about}${q.sec} s.` : q.sec > 0 ? `Fight in ${about}${q.sec} s.` : 'A fight is on screen now.';
+  if (r.playing) return [first, q.fight && q.sec < (r.playing.left ?? 0) ? 'warn' : ''];
+  return [`${first} The newest replay takes up to ${q.takes} s, or ${2 * q.takes} s slow.`, q.fight && q.sec < q.takes ? 'warn' : ''];
+}
+
 function makeClip() {
   const li = el('li', 'clip');
   const when = el('span', 'clip-when'); const main = el('div', 'clip-main'); const title = el('span', 'clip-title');
   const who = el('span', 'clip-who'); const file = el('span', 'clip-file'); const tags = el('div', 'clip-tags');
-  main.append(title, who, file); li.append(when, main, tags);
+  const play = el('button', 'chip-btn clip-play', 'Play replay'); play.type = 'button';
+  const slow = el('button', 'chip-btn', 'Slow'); slow.type = 'button'; const plays = el('div', 'clip-plays'); plays.append(play, slow);
+  main.append(title, who, file); li.append(when, main, tags, plays);
   return {
     el: li,
     update({ s, c }) {
       li.dataset.state = c.state;
+      const r = s.obs.replay;
+      plays.hidden = !localRoom || !r?.ready || c.state !== 'saved' || !c.file; play.disabled = slow.disabled = !!r?.playing;
+      slow.dataset.cmd = `:replay ${c.id} slow`; slow.title = `The same at half speed, which takes twice as long (:replay ${c.id} slow)`; slow.setAttribute('aria-label', `Play slow replay: ${c.title}`);
+      play.dataset.cmd = `:replay ${c.id}`; play.title = `Play this clip on stream, without sound, then go back to the scene before it (:replay ${c.id})`; play.setAttribute('aria-label', `Play replay: ${c.title}`);
       when.textContent = clock(c.time); title.textContent = c.title;
       sync(who, TEAMS.flatMap((t) => (c.sides[t] ?? []).map((id) => ({ s, id, t }))), (x) => x.id, () => {
         const m = el('span', 'mono mono-xs');
@@ -817,8 +836,19 @@ function renderClips(s) {
   $('obs-open').hidden = !localRoom; $('obs-open').textContent = o.state === 'off' ? 'Connect OBS' : 'OBS settings';
   const auto = $('b-autoclips');
   auto.hidden = !localRoom || o.state === 'off'; auto.setAttribute('aria-pressed', String(o.autoClips)); auto.dataset.cmd = `:clips auto ${o.autoClips ? 'off' : 'on'}`;
-  $('scenes-row').hidden = !localRoom || o.scenes.length < 2;
-  sync($('scenes'), o.scenes.map((name) => ({ name, on: name === o.scene })), (x) => x.name, () => {
+  const r = o.replay; const on = localRoom && o.state === 'connected';
+  $('b-replay-setup').hidden = !on || !r || r.ready;
+  // A guest: only while they have the camera and the host allows it.
+  const guest = !localRoom && o.state === 'connected' && !!remoteSession?.replays && remoteSession.controller === remoteSession.self;
+  $('b-replay-last').hidden = !(on || guest) || !r?.ready || !o.clips.some((c) => c.state === 'saved' && c.file); $('b-replay-last').disabled = !!r?.playing;
+  $('replay-row').hidden = !r?.playing; $('b-replay-back').hidden = !localRoom && !guest;
+  const quiet = localRoom ? quietNote(r) : null; $('replay-quiet').hidden = !quiet;
+  if (quiet) { if ($('replay-quiet').textContent !== quiet[0]) $('replay-quiet').textContent = quiet[0]; $('replay-quiet').dataset.kind = quiet[1]; }
+  if (r?.playing) $('replay-what').textContent = `${r.playing.title}${r.playing.slow ? ' · half speed' : ''} · ${r.playing.opening ? 'opening' : r.playing.left === null ? 'starting' : r.playing.left > 0 ? `${r.playing.left} s left` : 'going back'}`;
+  // The replay scene has its own buttons: picked by hand it would only show the last clip's end.
+  const scenes = o.scenes.filter((name) => name !== r?.scene);
+  $('scenes-row').hidden = !localRoom || scenes.length < 2;
+  sync($('scenes'), scenes.map((name) => ({ name, on: name === o.scene })), (x) => x.name, () => {
     const b = el('button', 'chip-btn'); b.type = 'button';
     return { el: b, update({ name, on }) { b.textContent = name; b.dataset.cmd = `:scene ${name}`; b.setAttribute('aria-pressed', String(on)); b.title = `Switch OBS to ${name}`; } };
   });

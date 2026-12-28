@@ -19,6 +19,19 @@ export class FakeObs {
   saving = 0; mostAtOnce = 0;
   requests: string[] = [];
   connections = 0;
+  /** Sources by name, and each scene's sources: what the client made. */
+  inputs = new Map<string, { kind: string; settings: Record<string, unknown>; muted: boolean }>();
+  items = new Map<string, string[]>();
+  transforms: Record<string, unknown>[] = [];
+  /** How long a clip lasts (ms), files OBS can't open, and whether it says when a clip ends. */
+  clipMs = 10_000; missing: string[] = []; saysEnded = true;
+  /** Requests that are refused. */
+  refuses: string[] = [];
+  cursor = 0; // ms, as last set
+  /** As the real one: a seek lands on the keyframe before it, and media requests are answered before they are done. */
+  keyframeMs = 1; private media = { state: 'OBS_MEDIA_STATE_NONE', from: 0, at: 0 };
+  private later(f: () => void) { setTimeout(f, 30); }
+  private endTimer: NodeJS.Timeout | undefined;
   private socks = new Set<Duplex>();
   private server: Server = createServer();
 
@@ -30,8 +43,16 @@ export class FakeObs {
   }
   get address() { return `127.0.0.1:${this.port}`; }
   drop() { for (const s of this.socks) s.destroy(); }
-  async stop() { this.drop(); await new Promise((r) => this.server.close(r)); }
+  async stop() { clearTimeout(this.endTimer); this.drop(); await new Promise((r) => this.server.close(r)); }
   event(eventType: string, eventData: unknown) { for (const s of this.socks) this.send(s, { op: 5, d: { eventType, eventIntent: 64, eventData } }); }
+
+  switchTo(sceneName: string) { this.scene = sceneName; this.event('CurrentProgramSceneChanged', { sceneName }); }
+  /** How fast the clip plays, as last set. */
+  get speed() { return Number(this.inputs.get('Observer Replay clip')?.settings.speed_percent ?? 100) / 100; }
+  private playFrom(ms: number) {
+    clearTimeout(this.endTimer); this.media = { state: 'OBS_MEDIA_STATE_PLAYING', from: ms, at: Date.now() };
+    this.endTimer = setTimeout(() => { this.media.state = 'OBS_MEDIA_STATE_ENDED'; if (this.saysEnded) this.event('MediaInputPlaybackEnded', { inputName: 'Observer Replay clip' }); }, Math.max(0, this.clipMs - ms) / this.speed);
+  }
 
   private open(key: string, sock: Duplex) {
     this.connections++; this.socks.add(sock);
@@ -66,11 +87,33 @@ export class FakeObs {
     this.requests.push(type);
     const answer = (responseData?: unknown) => this.send(sock, { op: 7, d: { requestType: type, requestId, requestStatus: { result: true, code: 100 }, responseData } });
     const refuse = (code: number, comment: string) => this.send(sock, { op: 7, d: { requestType: type, requestId, requestStatus: { result: false, code, comment } } });
-    if (type === 'GetProfileParameter') answer({ parameterValue: q.parameterName === 'Mode' ? 'Advanced' : q.parameterCategory === 'AdvOut' ? this.bufferSec : '20', defaultParameterValue: null });
+    if (this.refuses.includes(type)) refuse(600, 'made up to fail');
+    else if (type === 'GetProfileParameter') answer({ parameterValue: q.parameterName === 'Mode' ? 'Advanced' : q.parameterCategory === 'AdvOut' ? this.bufferSec : '20', defaultParameterValue: null });
     else if (type === 'GetSceneList') answer({ currentProgramSceneName: this.scene, scenes: this.scenes.map((sceneName) => ({ sceneName })) });
     else if (type === 'GetReplayBufferStatus') this.buffer === 'unavailable' ? refuse(604, 'Replay buffer is not available.') : answer({ outputActive: this.buffer === 'active' });
     else if (type === 'StartReplayBuffer') { this.buffer = 'active'; answer(); this.event('ReplayBufferStateChanged', { outputActive: true, outputState: 'OBS_WEBSOCKET_OUTPUT_STARTED' }); }
     else if (type === 'SetCurrentProgramScene') { this.scene = q.sceneName; answer(); this.event('CurrentProgramSceneChanged', { sceneName: this.scene }); }
+    else if (type === 'GetCurrentProgramScene') answer({ sceneName: this.scene, currentProgramSceneName: this.scene });
+    else if (type === 'CreateScene') { this.scenes.push(q.sceneName); this.items.set(q.sceneName, []); answer({}); this.event('SceneListChanged', { scenes: this.scenes.map((sceneName) => ({ sceneName })) }); }
+    else if (type === 'GetInputList') answer({ inputs: [...this.inputs].map(([inputName, i]) => ({ inputName, inputKind: i.kind })) });
+    else if (type === 'GetInputKindList') answer({ inputKinds: ['image_source', 'ffmpeg_source', 'text_gdiplus_v3', 'text_ft2_source_v2'] });
+    else if (type === 'GetVideoSettings') answer({ baseWidth: 1920, baseHeight: 1080 });
+    else if (type === 'CreateInput') { this.inputs.set(q.inputName, { kind: q.inputKind, settings: q.inputSettings, muted: false }); this.items.get(q.sceneName)!.push(q.inputName); answer({ sceneItemId: this.items.get(q.sceneName)!.length }); }
+    else if (type === 'CreateSceneItem') { this.items.get(q.sceneName)!.push(q.sourceName); answer({ sceneItemId: this.items.get(q.sceneName)!.length }); }
+    else if (type === 'GetSceneItemId') { const n = (this.items.get(q.sceneName) ?? []).indexOf(q.sourceName); n < 0 ? refuse(600, 'No scene items were found') : answer({ sceneItemId: n + 1 }); }
+    else if (type === 'SetSceneItemTransform') { this.transforms.push(q); answer(); }
+    else if (type === 'SetInputMute') { this.inputs.get(q.inputName)!.muted = q.inputMuted; answer(); }
+    else if (type === 'SetInputSettings') {
+      const i = this.inputs.get(q.inputName)!; const same = i.settings.local_file === q.inputSettings.local_file;
+      Object.assign(i.settings, q.inputSettings); answer();
+      if (!same && !q.inputSettings.local_file) this.later(() => { clearTimeout(this.endTimer); this.media.state = 'OBS_MEDIA_STATE_NONE'; });
+      else if (!same) { if (!this.missing.includes(q.inputSettings.local_file)) this.later(() => this.playFrom(0)); }
+    } else if (type === 'GetMediaInputStatus') answer({ mediaState: this.media.state, mediaDuration: this.media.state === 'OBS_MEDIA_STATE_NONE' ? null : this.clipMs, mediaCursor: this.media.state === 'OBS_MEDIA_STATE_PLAYING' ? this.media.from + (Date.now() - this.media.at) * this.speed : 0 });
+    else if (type === 'TriggerMediaInputAction') {
+      if (q.mediaAction.endsWith('_STOP')) this.later(() => { clearTimeout(this.endTimer); this.media.state = 'OBS_MEDIA_STATE_STOPPED'; });
+      else if (!this.missing.includes(String(this.inputs.get(q.inputName)!.settings.local_file))) this.later(() => this.playFrom(0));
+      answer();
+    } else if (type === 'SetMediaInputCursor') { this.cursor = q.mediaCursor; this.later(() => this.playFrom(Math.floor(q.mediaCursor / this.keyframeMs) * this.keyframeMs)); answer(); }
     else if (type === 'SaveReplayBuffer') {
       const n = ++this.saves; this.saving++; this.mostAtOnce = Math.max(this.mostAtOnce, this.saving);
       answer();

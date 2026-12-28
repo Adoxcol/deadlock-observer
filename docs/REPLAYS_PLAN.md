@@ -1,6 +1,6 @@
 # Instant replays: plan
 
-Status: proposed on 2026-12-28. Nothing here is built. It follows the "Production tools" step: play a saved clip on stream, then go back.
+Status: stages 1 and 2 are built (2026-12-28; how they work is in OBSERVER.md, under OBS), but not yet tried on a live match. Stage 3 is not built. It follows the "Production tools" step: play a saved clip on stream, then go back.
 
 ## What you'd see
 
@@ -33,7 +33,7 @@ Only a person starts a replay. Nothing goes on air by itself.
 
 ## What OBS offers
 
-Read in the obs-websocket 5 documentation and OBS's source on 2026-12-28. ⚠️ None of it has been tried in a real OBS yet.
+Read in the obs-websocket 5 documentation and OBS's source on 2026-12-28. The scene, seeking, mute and the end event have since been tried in OBS 33.0.3 (API_FEASIBILITY.md §9); so has half speed.
 
 | Need | OBS |
 |---|---|
@@ -58,7 +58,11 @@ Stage 1 needs no new dependency: it extends `obs.ts`, `clips.ts`, the control ro
 
 Another camera angle, trimming a clip, or a preview of the video on the phone.
 
-## To decide before stage 1
+## Decided for stage 2
 
-1. Is it fine for the app to add a Replay scene to your OBS?
-2. Sound off during replays, or game sound only? Game sound only needs your voices on a separate track in OBS, and it isn't known yet whether the media source can pick a track.
+Replays from the phone are off until the host turns on **Phone replays**; then only the guest with camera control can play the newest clip and go back to live.
+
+## Decided for stage 1
+
+1. The app adds a replay scene to OBS, after **Set up replays** is pressed.
+2. Sound is off during replays. Game sound only needs your voices on a separate track in OBS, and it isn't known yet whether the media source can pick a track.

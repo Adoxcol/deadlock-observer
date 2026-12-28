@@ -496,7 +496,8 @@ body.idle .facts { visibility: hidden; }
 /* ---------- Clips ---------- */
 
 .clips { display: flex; flex-direction: column; padding: 12px; }
-.clips-tools { margin-left: auto; display: flex; gap: 6px; }
+.clips-tools { margin-left: auto; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.clips-tools .chip-btn { white-space: nowrap; }
 /* The overlay's switches */
 .overlay-row { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline; gap: 6px 10px; margin-bottom: 8px; }
 .overlay-row .clips-note { grid-column: 1 / -1; margin: 0; }
@@ -509,6 +510,11 @@ body.idle .facts { visibility: hidden; }
 .scene-list .chip-btn { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .clip-list { list-style: none; margin: 0; padding: 0; overflow: auto; min-height: 0; }
 .clip { display: grid; grid-template-columns: 46px minmax(0, 1fr) auto; gap: 10px; align-items: start; padding: 8px 2px; border-top: 1px solid var(--line-soft); }
+.clip-plays { grid-column: 2 / -1; display: flex; gap: 6px; }
+.clip-plays[hidden] { display: none; }
+.replay-row { display: flex; align-items: center; gap: 10px; margin: 0 0 8px; padding: 8px 10px; border: 1px solid rgb(207 74 60 / .6); }
+.replay-row .btn { margin-left: auto; flex: none; }
+.replay-what { min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
 .clip-when { font: 700 12px/1.5 var(--mono); font-variant-numeric: tabular-nums; color: var(--muted); }
 .clip-main { display: grid; gap: 4px; min-width: 0; }
 .clip-title { font-weight: 600; overflow-wrap: anywhere; }
@@ -605,6 +611,9 @@ dialog .input { flex: none; height: 44px; font-size: 16px; } /* 16px: phones zoo
 .rr-kinds button[aria-pressed="true"] { border-color: var(--brass); color: var(--text); background: var(--raised); }
 .rr-more summary, .remote-banner summary { cursor: pointer; color: var(--muted); }
 .rr-more > * + * { margin-top: 10px; }
+.rr-switch { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 12px; }
+.rr-switch .chip-btn { flex: none; }
+.rr-switch .chip-btn[aria-pressed="true"] { background: var(--brass); border-color: var(--brass); color: var(--bg); }
 .rr-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
 .rr-foot { display: flex; align-items: center; gap: 12px; padding-top: 16px; border-top: 1px solid var(--line); }
 

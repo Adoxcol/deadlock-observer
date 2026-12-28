@@ -145,6 +145,8 @@ export class ControlServer {
   private tunnel: RemoteTunnel | null = null;
   private internetError = '';
   private guests = new RemoteSessions();
+  /** The host lets the guest with camera control play the newest clip on stream. Off again once sharing stops. */
+  private phoneReplays = false;
   private logSequence = 0;
   private logs: Array<{ seq: number; at: number; line: string }> = [];
   private pairCode = '';
@@ -156,8 +158,10 @@ export class ControlServer {
   private remoteInfo() {
     return { enabled: this.remote !== null, urls: this.remoteHosts.map((h) => `http://${h}`),
       internetEnabled: this.tunnel !== null, internetUrl: this.tunnel?.url ?? null, internetError: this.internetError,
-      code: this.pairCode, expiresAt: this.pairUntil, ...this.guests.view() };
+      code: this.pairCode, expiresAt: this.pairUntil, replays: this.phoneReplays, ...this.guests.view() };
   }
+
+  private guestView(guest: RemoteGuest) { return { ...this.guests.view(guest), replays: this.phoneReplays }; }
 
   private renewPairing() {
     this.pairCode = String(randomInt(10000000, 100000000));
@@ -196,7 +200,7 @@ export class ControlServer {
     const tunnel = this.tunnel; this.tunnel = null;
     const server = this.internet; this.internet = null;
     this.guests.clear('internet');
-    if (!this.remote) { this.pairCode = ''; this.pairUntil = 0; }
+    if (!this.remote) { this.pairCode = ''; this.pairUntil = 0; this.phoneReplays = false; }
     if (server) {
       server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -347,7 +351,7 @@ export class ControlServer {
     }
     if (guest && path === '/api/session' && req.method === 'GET') {
       this.guests.heartbeat(guest);
-      return this.json(res, 200, this.guests.view(guest));
+      return this.json(res, 200, this.guestView(guest));
     }
     if (guest && path === '/api/leave' && req.method === 'POST') {
       this.guests.remove(guest.id); return this.json(res, 200, { left: true });
@@ -371,6 +375,11 @@ export class ControlServer {
       });
     }
     if (!remote && path === '/api/remote/renew' && req.method === 'POST') { this.renewPairing(); return this.json(res, 200, this.remoteInfo()); }
+    if (!remote && path === '/api/remote/replays' && req.method === 'POST') return this.readJson(req, res, ({ on }) => {
+      if (typeof on !== 'boolean') return this.json(res, 400, { error: 'send {"on": true} or {"on": false}' });
+      if (on && !this.remote && !this.tunnel) return this.json(res, 409, { error: 'Open the remote room first.' });
+      this.phoneReplays = on; this.json(res, 200, this.remoteInfo());
+    });
     if (!remote && path === '/api/participants' && req.method === 'POST') return this.readJson(req, res, (body) => {
       try { this.guests.manage(String(body.id ?? ''), String(body.action)); this.json(res, 200, this.remoteInfo()); }
       catch (e) { this.json(res, 400, { error: (e as Error).message }); }
@@ -382,12 +391,12 @@ export class ControlServer {
       catch (e) { this.json(res, 400, { error: (e as Error).message }); }
     });
     if (guest && path === '/api/control/request' && req.method === 'POST') {
-      this.guests.requestControl(guest); return this.json(res, 200, this.guests.view(guest));
+      this.guests.requestControl(guest); return this.json(res, 200, this.guestView(guest));
     }
     if (guest && path === '/api/poll' && req.method === 'GET') {
       this.guests.heartbeat(guest);
       const after = Number(new URL(req.url ?? '/', 'http://localhost').searchParams.get('after') ?? 0);
-      return this.json(res, 200, { session: this.guests.view(guest), state: this.safeState(),
+      return this.json(res, 200, { session: this.guestView(guest), state: this.safeState(),
         logs: this.logs.filter((l) => l.seq > after), cursor: this.logSequence });
     }
     if (path === '/api/state' && req.method === 'GET') return this.json(res, 200, this.safeState());
@@ -429,10 +438,12 @@ export class ControlServer {
       const quiet = /^:(status|roster|help)$/.test(line.trim());
       if (guest) {
         if (this.guests.authenticate(req.headers.authorization, guest.transport) !== guest || !guest.approved) return this.json(res, 403, { error: 'Access was revoked.' });
-        if (!/^:(take|cue|pause|resume|lock|unlock|release|overview|frame|mark|cuts|stay|clip|status|roster|help)(\s|$)/.test(line.trim())) return this.json(res, 403, { error: 'This command is host-only.' });
+        const replay = /^:replay (last|back)$/.test(line.trim());
+        if (replay && !this.phoneReplays) return this.json(res, 403, { error: 'The host has not allowed replays from here.' });
+        if (!replay && !/^:(take|cue|pause|resume|lock|unlock|release|overview|frame|mark|cuts|stay|clip|status|roster|help)(\s|$)/.test(line.trim())) return this.json(res, 403, { error: 'This command is host-only.' });
         if (!quiet && !this.guests.canControl(guest, body.epoch)) return this.json(res, 403, { error: 'Ask the host for camera control.' });
-        // Clips, scenes and the overlay don't move the camera, so a guest who has it keeps it.
-      } else if (!quiet && !/^:(clips?|scene|overlay|gamehud)(\s|$)/.test(line.trim())) this.guests.takeBack();
+        // Clips, replays, scenes and the overlay don't move the camera, so a guest who has it keeps it.
+      } else if (!quiet && !/^:(clips?|replay|scene|overlay|gamehud)(\s|$)/.test(line.trim())) this.guests.takeBack();
       try { this.json(res, 200, { replies: this.o.handlers.command(line.trim()) }); } catch (e) { this.json(res, 500, { error: (e as Error).message }); }
     });
   }

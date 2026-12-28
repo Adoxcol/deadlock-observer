@@ -985,7 +985,7 @@ spectator tool is fine. That's for the observer account's owner to decide.
 Type, then Enter: Enter alone or `:mark` (kill on screen), `:pause`, `:resume`, `:take <slot|name|hero|#entity>`, `:release`, `:lock`, `:unlock`,
 `:stay on|off` (a taken or locked hero who dies: stay on them, or let the director step in), `:cuts late|early|reset` (How it times the cuts),
 `:cue <fight>|off` (follow a coming fight; the control room below lists them),
-`:clip [title]`, `:clips`, `:clips auto on|off` and `:scene <name>` (OBS, below),
+`:clip [title]`, `:clips`, `:clips auto on|off`, `:replay <n>|last [slow]`, `:replay back|setup` and `:scene <name>` (OBS, below),
 `:lead <sec|auto>`, `:offset <n>` and `:target entity|topbar|name` (when the camera shows a different player than the one named ON AIR),
 `:watch broadcast|lobby` (where the picture comes from), `:frame close|far` (zoom on the hero on air now; works without
 `--framing`, for the live test), `:overview` (a free camera above the director's fight now, then back as above; works without
@@ -1093,7 +1093,28 @@ saved if at least 2 kills were on camera (`"clipKills"`, `--clip-kills`). When a
   renamed. Each saved clip is a line in `match-<id>-clips-<stamp>.ndjson` beside the recordings, with its title, heroes, file and
   where in the clip the fight starts.
 - **Scenes:** the card's buttons and `:scene <name>` switch OBS's program scene. Host only.
+- **Replays** (`instantReplay.ts`): **Set up replays** (`:replay setup`) adds one scene to OBS, **Observer Replay**, with a player and a
+  REPLAY label, and changes no other scene. **Play replay** on a clip (`:replay <n>`) or **Play last** (`:replay last`) then shows it on
+  stream, without sound, and goes back to the scene before it. **Back to live** (`:replay back`) ends it early. Host only, unless Phone replays is on; nothing plays by itself.
+  - It starts about 3 s before the fight, or up to 8 s earlier than that, because OBS starts at a video keyframe.
+  - **Slow** beside it (`:replay <n> slow`) plays it at half speed. It takes twice as long, and from a 30 fps clip it shows 15 new
+    pictures a second.
+  - The line above the clips says whether a fight comes meanwhile ("Fight in 9 s. The newest replay takes up to 23 s, or 46 s slow.").
+    It knows the same fights as Coming up, so only as far as telemetry runs ahead of the picture. It only advises, and says nothing
+    with an unknown delay, a lobby slot, or once telemetry stops.
+  - **Phone replays** in the Remote room window lets the guest with camera control use Play last and Back to live, and nothing else of
+    replays. It is off at first, and again after sharing stops or the match ends.
+  - Choose another scene in OBS meanwhile and that scene stays. If the clip can't be opened, the stream stays on the game. If OBS doesn't
+    say the clip ended, or was closed meanwhile, it still goes back, trying until OBS answers.
+  - Clips hold no replays: a fight on camera is saved before the replay takes the stream, and a fight after it is saved once the
+    replay has left the replay buffer (45 s with a 45 s buffer). What happens during a replay isn't clipped. A **Clip that** soon
+    after one still holds its end, and playing that clip starts after it.
+  - Not while a full-screen scene is on stream, and not between matches: replays end with the match's telemetry.
 - The password is kept in `observer-settings.json` as typed, so don't share that file. It isn't logged, and crash reports have it removed.
+
+Replays are tested in `observer.instantReplay.test.ts` against a made-up OBS, and on 28 December 2026 with a real OBS 33.0.3 that wasn't
+streaming: ten in a row from saved clips, among them the same clip three times and a missing file, each back on the right scene; then half speed, which kept its time and went back too. Not yet
+tried: on a live match, while streaming, with OBS closed during one, and the label with a text source other than Windows's.
 
 Tested in `observer.clips.test.ts`: the client against a made-up OBS, the timing on made-up fights, and a whole run on the synthetic match.
 On 28 December 2026 also with a real OBS 32.2.1 on the same PC and a made-up fight: the password, starting the replay buffer, a clip

@@ -209,10 +209,14 @@
       <header class="sec-head">
         <h2 id="clips-h"><svg class="i" aria-hidden="true"><use href="#i-clip"/></svg>Clips</h2>
         <div class="clips-tools">
+          <button type="button" id="b-replay-setup" class="chip-btn" data-cmd=":replay setup" title="Adds one scene to OBS, called Observer Replay, that plays clips on stream. Your own scenes stay as they are (:replay setup)" hidden>Set up replays</button>
+          <button type="button" id="b-replay-last" class="chip-btn" data-cmd=":replay last" title="Play the newest clip on stream, without sound, then go back to this scene (:replay last)" hidden>Play last</button>
           <button type="button" id="b-autoclips" class="chip-btn" data-cmd=":clips auto on" aria-pressed="false" title="Save each fight the camera shows, once it's over on screen (:clips auto on / off)" hidden>Clip fights</button>
           <button type="button" id="obs-open" class="chip-btn" hidden>Connect OBS</button>
         </div>
       </header>
+      <div id="replay-row" class="replay-row" hidden><span class="tag live">Replay</span><span id="replay-what" class="replay-what"></span><button type="button" id="b-replay-back" class="btn btn-danger" data-cmd=":replay back" title="Go back to the scene before the replay (:replay back)">Back to live</button></div>
+      <p id="replay-quiet" class="clips-note" hidden></p>
       <p id="clips-note" class="clips-note" role="status"></p>
       <div id="scenes-row" class="scenes" role="group" aria-label="OBS scenes" hidden><span class="eyebrow">Scene</span><div id="scenes" class="scene-list"></div></div>
       <div id="overlay-row" class="overlay-row" role="group" aria-label="Stream overlay" hidden>
@@ -396,6 +400,7 @@
     <section id="rr-people" hidden>
       <h3 class="rr-title">People</h3>
       <div id="phone-people" class="people" aria-live="polite"></div>
+      <div class="rr-switch"><button id="phone-replays" type="button" class="chip-btn" aria-pressed="false">Phone replays: off</button><span class="rr-fine">On: whoever controls the camera can also play the newest clip on stream.</span></div>
     </section>
 
     <section id="rr-invite" hidden>

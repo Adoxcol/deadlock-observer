@@ -1,0 +1,207 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ClipDesk } from '../src/observer/clips.js';
+import { ObsClient } from '../src/observer/obs.js';
+import { REPLAY_SCENE, ReplayDesk, quietFor, replayStart, replayTakes } from '../src/observer/instantReplay.js';
+import { Room } from '../src/observer/room.js';
+import { FakeObs } from './fixtures/fakeObs.js';
+
+// SYNTHETIC TEST DATA only: a made-up OBS (fixtures/fakeObs.ts). No live OBS was used.
+
+const closing: (() => unknown)[] = [];
+afterEach(async () => { for (const f of closing.splice(0).reverse()) await f(); });
+
+const CLIP = { id: 3, title: 'Cy: 2 kills', path: 'C:/Videos/Replay 3.mp4', fightSec: null, cleanSec: null };
+async function desk(set: Partial<FakeObs> = {}, ready = true) {
+  const o = Object.assign(new FakeObs(), set); await o.start(); closing.push(() => o.stop());
+  const logs: string[] = [];
+  const c = new ObsClient({ address: o.address, password: null, log: () => {}, retryMs: 30, pollMs: 40, onEvent: (t, d) => r.event(t, d) });
+  const r: ReplayDesk = new ReplayDesk({ obs: () => c, log: (l) => logs.push(l), openMs: 900 });
+  closing.push(() => c.stop()); c.start();
+  const timer = setInterval(() => r.tick(Date.now()), 20); closing.push(() => clearInterval(timer));
+  await vi.waitFor(() => expect(c.status.buffer).toBe('active'));
+  if (ready) { await r.setup(); await vi.waitFor(() => expect(r.view(Date.now()).ready).toBe(true)); }
+  return { o, c, r, logs };
+}
+const live = (r: ReplayDesk) => vi.waitFor(() => expect(r.view(Date.now()).playing).toBeNull(), { timeout: 4000 });
+
+describe('replays (instantReplay.ts)', () => {
+  it('starts 3 s before the fight, and never inside an earlier replay', () => {
+    expect(replayStart(45, { fightSec: 30, cleanSec: null })).toBe(12);
+    expect(replayStart(45, { fightSec: 44, cleanSec: null })).toBe(0);
+    expect(replayStart(45, { fightSec: null, cleanSec: null })).toBe(0);
+    expect(replayStart(45, { fightSec: null, cleanSec: 20 })).toBe(33.5);
+    expect(replayStart(45, { fightSec: 19, cleanSec: 20 })).toBe(33.5);
+  });
+
+  it('makes one scene, once, and leaves the others alone', async () => {
+    const { o, r } = await desk({}, false);
+    await expect(r.play(CLIP)).rejects.toThrow(/Set up replays first/);
+    await r.setup();
+    expect(o.scenes).toEqual(['Break', 'Game', REPLAY_SCENE]); expect(o.scene).toBe('Game');
+    expect([...o.items.keys()]).toEqual([REPLAY_SCENE]);
+    expect(o.inputs.get('Observer Replay clip')).toMatchObject({ kind: 'ffmpeg_source', muted: true });
+    expect(o.inputs.get('Observer Replay label')).toMatchObject({ kind: 'text_gdiplus_v3', settings: { text: ' REPLAY ' } });
+    const n = o.requests.filter((x) => /^(Create|SetSceneItem)/.test(x)).length;
+    await r.setup();
+    expect(o.requests.filter((x) => /^(Create|SetSceneItem)/.test(x))).toHaveLength(n);
+  });
+
+  it("won't take over a source of the user's with the same name", async () => {
+    const { r } = await desk({ inputs: new Map([['Observer Replay clip', { kind: 'image_source', settings: {}, muted: false }]]) }, false);
+    await expect(r.setup()).rejects.toThrow(/Rename it/);
+  });
+
+  it('plays a clip without sound and goes back to the scene before it, ten times in a row', async () => {
+    const { o, r, logs } = await desk({ clipMs: 1000 });
+    for (let i = 0; i < 10; i++) {
+      const from = i % 2 ? 'Break' : 'Game';
+      o.switchTo(from);
+      // The same file every other time: OBS may not start that again by itself.
+      await r.play({ ...CLIP, id: i, path: `C:/Videos/${i >> 1}.mp4`, fightSec: 0 - 2.2 });
+      expect(o.scene).toBe(REPLAY_SCENE); expect(o.inputs.get('Observer Replay clip')!.muted).toBe(true); expect(o.cursor).toBe(200);
+      await expect(r.play(CLIP)).rejects.toThrow(/Go back to live first/);
+      await live(r);
+      expect(o.scene).toBe(from);
+    }
+    expect(logs.filter((l) => /over, back to/.test(l))).toHaveLength(10);
+  }, 30_000);
+
+  it('plays to the end from the keyframe OBS picks, and starts the next one where it should', async () => {
+    const { o, r } = await desk({ clipMs: 9000, keyframeMs: 7000 });
+    const t0 = Date.now();
+    await r.play({ ...CLIP, fightSec: -2.5 }); // asked for 8.5 s, plays from 7 s
+    expect(r.view(Date.now()).playing!.left).toBe(2);
+    await live(r); expect(Date.now() - t0).toBeGreaterThan(1900);
+    // Cut off while it plays: the next one, the same file, is still a fresh one.
+    await r.play({ ...CLIP, fightSec: 1 }); await r.back();
+    await r.play({ ...CLIP, fightSec: -2.5 });
+    expect(r.view(Date.now()).playing!.left).toBe(2); expect(o.scene).toBe(REPLAY_SCENE);
+  }, 10_000);
+
+  it('plays at half speed when asked, to the end, and the next one at full speed again', async () => {
+    const { o, r, logs } = await desk({ clipMs: 1000 });
+    const t0 = Date.now();
+    await r.play({ ...CLIP, slow: true });
+    expect(o.speed).toBe(0.5); expect(r.view(Date.now()).playing).toMatchObject({ slow: true, left: 2 });
+    await live(r); expect(Date.now() - t0).toBeGreaterThan(1900); expect(o.scene).toBe('Game');
+    expect(logs.join()).toMatch(/2 s at half speed, then back/);
+    await r.play(CLIP); expect(o.speed).toBe(1); expect(r.view(Date.now()).playing).toMatchObject({ slow: false, left: 1 });
+  });
+
+  it('says how long it stays quiet, and nothing when the delay is unknown', () => {
+    const f = (...at: number[]) => at.map((startsIn) => ({ startsIn }));
+    expect(quietFor(f(), 100, 122.6, 'measured')).toEqual({ sec: 22, fight: false, estimated: false });
+    expect(quietFor(f(14, 6.9), 100, 122, 'estimated')).toEqual({ sec: 6, fight: true, estimated: true });
+    expect(quietFor(f(0), 100, 122, 'measured')).toMatchObject({ sec: 0, fight: true });
+    for (const [a, b, from] of [[100, 122, 'assumed'], [100, 122, null], [null, 122, 'measured'], [100, null, 'measured'], [100, 101, 'measured'], [100, 90, 'measured']] as const) expect(quietFor(f(), a, b, from)).toBeNull();
+    expect(quietFor(f(0), 122, 122, 'measured')).toBeNull();
+    expect(replayTakes({ fightSec: 10, cleanSec: null }, 45)).toBe(22);
+    expect(replayTakes({ fightSec: 40, cleanSec: null }, 45)).toBe(45);
+    expect(replayTakes({ fightSec: null, cleanSec: 12 }, 45)).toBe(12);
+  });
+
+  it('goes back early when asked, and also before the clip is on stream', async () => {
+    const { o, r } = await desk();
+    await r.play(CLIP); expect(r.onAir).toBe(true);
+    await r.back(); expect(o.scene).toBe('Game'); expect(r.onAir).toBe(false);
+    const p = r.play({ ...CLIP, path: 'C:/Videos/other.mp4' });
+    await vi.waitFor(() => expect(o.inputs.get('Observer Replay clip')!.settings.local_file).toBe('C:/Videos/other.mp4'));
+    await r.back(); await p;
+    expect(o.scene).toBe('Game'); expect(r.view(Date.now()).playing).toBeNull();
+    await expect(r.back()).rejects.toThrow(/No replay/);
+  });
+
+  it('leaves a scene someone chose meanwhile', async () => {
+    const { o, r, logs } = await desk({ clipMs: 600 });
+    await r.play(CLIP); o.switchTo('Break'); await live(r);
+    await new Promise((x) => setTimeout(x, 800));
+    expect(o.scene).toBe('Break'); expect(logs.at(-1)).toMatch(/"Break"\), which stays/);
+  });
+
+  it('goes back when OBS never says the clip ended', async () => {
+    const { o, r } = await desk({ clipMs: 500, saysEnded: false });
+    await r.play(CLIP); await live(r); expect(o.scene).toBe('Game');
+  });
+
+  it("stays on the game when the clip can't be opened or the scene can't be shown", async () => {
+    const { o, r } = await desk({ missing: [CLIP.path] });
+    await expect(r.play(CLIP)).rejects.toThrow(/moved or deleted/);
+    expect(o.scene).toBe('Game'); expect(r.view(Date.now()).playing).toBeNull();
+    o.refuses = ['SetCurrentProgramScene'];
+    await expect(r.play({ ...CLIP, path: 'C:/Videos/good.mp4' })).rejects.toThrow(/made up to fail/);
+    await live(r); expect(o.scene).toBe('Game');
+  });
+
+  it('goes back once OBS answers again', async () => {
+    const { o, r, logs, c } = await desk();
+    await r.play(CLIP); o.refuses = ['SetCurrentProgramScene'];
+    await r.back(); expect(r.onAir).toBe(true); expect(logs.at(-1)).toMatch(/Trying again/);
+    o.refuses = []; o.drop();
+    await vi.waitFor(() => expect(c.status.state).toBe('connected'));
+    await live(r); expect(o.scene).toBe('Game');
+  }, 10_000);
+
+  it('puts the stream back when the match ends', async () => {
+    const { o, r } = await desk();
+    await r.play(CLIP); await r.close(); expect(o.scene).toBe('Game');
+  });
+
+  it('says from when on the replay buffer holds no replay', async () => {
+    const { r } = await desk();
+    expect(r.cleanAt(Date.now(), 45)).toBeNull();
+    await r.play(CLIP); expect(r.cleanAt(Date.now(), 45)).toBe(Infinity);
+    await r.back();
+    const at = r.cleanAt(Date.now(), 45)!; expect(at - Date.now()).toBeGreaterThan(44_000); expect(at - Date.now()).toBeLessThan(46_500);
+    expect(r.cleanAt(at + 1, 45)).toBeNull();
+  });
+});
+
+describe('clips around a replay', () => {
+  const kill = (time: number) => ({ time, victim: 3, attacker: 1 });
+  const slots = (kills: number[]) => Array.from({ length: 121 }, (_, i) => ({ t: i / 2, paused: false, teams: { 1: 2, 3: 3 }, kills: kills.filter((k) => k <= i / 2 && k > i / 2 - 0.5).map(kill), fights: kills.some((k) => Math.abs(k - i / 2) < 3) ? [{ id: 1, members: [1, 3], objective: false }] : [] })) as never;
+  const setup = () => {
+    let saves = 0; const logs: string[] = [];
+    const d = new ClipDesk({ minKills: 1, name: String, log: (l) => logs.push(l), save: async () => `C:/Videos/${++saves}.mp4` });
+    const run = (all: never, from: number, to: number, hold: boolean, onAir: number | null = 1) => { for (let t = from; t <= to; t += 0.5) d.tick({ slots: all, picture: t, now: 1e6 + t * 1000, onAir, afterSec: 3, bufferSec: 30 }, { auto: true, estimated: false, hold }); };
+    return { d, run, logs, saves: () => saves };
+  };
+
+  it('saves a fight after a replay only once the buffer holds none of the replay', async () => {
+    const { d, run, saves } = setup(); const all = slots([10]);
+    run(all, 1, 25, true); expect(saves()).toBe(0);
+    run(all, 25.5, 26, false); expect(saves()).toBe(1);
+    await vi.waitFor(() => expect(d.pathOf(1)).toBe('C:/Videos/1.mp4'));
+    expect(d.clips[0]).toMatchObject({ kills: 1, fightSec: expect.any(Number) }); expect(d.clips[0]!.fightSec!).toBeGreaterThan(14);
+    expect(JSON.stringify(d.clips)).not.toContain('Videos');
+  });
+
+  it("saves the fight on camera before a replay takes the stream, and doesn't clip what the replay hid", async () => {
+    const { d, run, saves } = setup(); const all = slots([10, 14]);
+    run(all, 1, 11, false); expect(saves()).toBe(0);
+    await d.cut({ picture: 11, now: 1e6 + 11_000, bufferSec: 30 }, { auto: true, estimated: false, hold: false });
+    expect(saves()).toBe(1); expect(d.clips[0]).toMatchObject({ kills: 1, more: true, state: 'saved' });
+    run(all, 11.5, 60, false, null); expect(saves()).toBe(1);
+  });
+
+  it('says so when a fight between two replays gets no clip', async () => {
+    const { d, run, saves, logs } = setup();
+    run(slots([10]), 1, 11, true);
+    await d.cut({ picture: 11, now: 1e6 + 11_000, bufferSec: 30 }, { auto: true, estimated: false, hold: true });
+    expect(saves()).toBe(0); expect(logs.join()).toMatch(/not saved: 1 kills 3.*too close together/);
+  });
+});
+
+it("refuses a replay while a full-screen scene is on stream, but still goes back", async () => {
+  const lines: string[] = [];
+  const room = new Room({ port: 0, apiUrl: 'https://api.test', print: () => {} }); closing.push(() => room.close());
+  let url = ''; let token = ''; (room.o as { onOpen: unknown }).onOpen = (u: string, t: string) => { url = u; token = t; };
+  await room.open();
+  room.attach({ state: () => ({}), overlay: () => ({}), obs: () => {}, command: (l) => { lines.push(l); return ['done']; } });
+  const post = async (path: string, body: unknown) => (await fetch(url + path, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify(body) })).json() as Promise<{ replies: string[] }>;
+  await post('/api/command', { line: ':replay last' });
+  await post('/api/scene', { scene: 'break' });
+  expect((await post('/api/command', { line: ':replay 3' })).replies[0]).toMatch(/Break is on stream/);
+  expect((await post('/api/command', { line: ':replay last slow' })).replies[0]).toMatch(/Break is on stream/);
+  await post('/api/command', { line: ':replay back' });
+  expect(lines).toEqual([':replay last', ':replay back']);
+});
