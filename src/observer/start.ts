@@ -13,6 +13,7 @@ import { ClientTracker, consoleTrouble, describeSituation, LogTail, situation, t
 import { RESTORE_CFG } from './framing.js';
 import { cfgDir, CUT_CFG, CUT_KEY, foreignFiles, installKeybinds, KEYBINDS_CFG, keybindsReady, keybindsStatus, UNBINDS_CFG } from './keybinds.js';
 import { NetconLink } from './netcon.js';
+import { obsAddress } from './obs.js';
 import { keepGameLog } from './report.js';
 import { DEFAULT_PROFILE, loadProfile } from './profiles.js';
 import { isBroadcastHost } from './record.js';
@@ -79,6 +80,13 @@ export interface ObserverSettings {
    * The launcher makes one token per start and keeps it across matches, so a screen reconnects without a new one.
    */
   controlPort: number | null;
+  /** OBS's WebSocket server (`host:port`) for fight clips and scenes (obs.ts); null is off. The control room sets it too. */
+  obsAddress: string | null;
+  /** Its password (OBS: Tools > WebSocket Server Settings). Kept here as typed, so this file isn't for sharing. */
+  obsPassword: string | null;
+  /** With OBS connected, save a clip of each fight on camera with at least `clipKills` kills. */
+  autoClips: boolean;
+  clipKills: number;
   /**
    * How the observer client watches: the spectator loads the broadcast (`playcast`), someone loaded the broadcast
    * (`broadcast`: the Watch tab, or playcast typed in the console), or someone took a lobby spectator slot (`lobby`,
@@ -99,6 +107,7 @@ export interface ObserverSettings {
 export const DEFAULT_SETTINGS: ObserverSettings = {
   liveEventsUrl: 'http://localhost:3000', downloadAhead: 3, aheadLiveEventsUrl: 'http://localhost:3002', proxyPort: 3129, port: 2121, target: 'entity', slotOffset: 0, anticipationSec: 1.5, leadSec: null, plan: true,
   framing: false, overview: false, cleanFeed: false, controlPort: null,
+  obsAddress: null, obsPassword: null, autoClips: true, clipKills: 2,
   watch: 'playcast', lastMatch: null, outDir: 'recordings', profile: null, matchFrom: 'client', deadlockDir: null,
 };
 
@@ -135,6 +144,11 @@ export function loadSettings(path: string): { settings: ObserverSettings; existe
   take('overview', (v) => typeof v === 'boolean', 'true or false');
   take('cleanFeed', (v) => typeof v === 'boolean', 'true or false');
   take('controlPort', (v) => v === null || int(1024, 65535)(v), 'a port number (1024-65535) or null (off)');
+  take('obsAddress', (v) => v === null || (typeof v === 'string' && obsAddress(v) !== null), 'host:port or null (off)');
+  if (settings.obsAddress) settings.obsAddress = obsAddress(settings.obsAddress);
+  take('obsPassword', (v) => v === null || typeof v === 'string', 'text or null');
+  take('autoClips', (v) => typeof v === 'boolean', 'true or false');
+  take('clipKills', int(1, 12), 'a whole number from 1 to 12');
   // "spectator" (before broadcast and lobby were told apart) meant a slot in the lobby, the safe reading: cuts are held.
   if (r.watch === 'spectator') r.watch = 'lobby';
   take('watch', (v) => v === 'playcast' || v === 'broadcast' || v === 'lobby', '"playcast", "broadcast" or "lobby"');
@@ -603,6 +617,9 @@ async function launch(o: StartOptions, s: ObserverSettings, feed: Feed): Promise
     framing: s.framing, overview: s.overview, cleanFeed: s.cleanFeed,
     restoreCfg: s.cleanFeed && deadlockDir ? join(cfgDir(deadlockDir), RESTORE_CFG) : null,
     controlPort, controlToken, onControl,
+    obs: s.obsAddress ? { address: s.obsAddress, password: s.obsPassword } : null, autoClips: s.autoClips, clipKills: s.clipKills,
+    onObs: (login) => { s.obsAddress = login?.address ?? null; s.obsPassword = login?.password ?? null; saveSettings(o.settingsPath, s); },
+    onAutoClips: (on) => { s.autoClips = on; saveSettings(o.settingsPath, s); },
     playcast, picture, tvDebug: true, signal, thisPc, cutCfg,
     gameLog: dry || !deadlockDir ? null : consoleLogPath(deadlockDir),
     feedNote: proxy ? (long: boolean) => aheadNote(proxy.stats(), long) : undefined,

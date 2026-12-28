@@ -506,7 +506,8 @@ console port, targeting (`entity`, `topbar` or `name`; the older `slot` reads as
 the match (`matchFrom`: `client` or `typed`), Deadlock's folder (`deadlockDir`; found through Steam when null), and download-ahead:
 `downloadAhead` (how many fragments ahead, 0 to 8; 3 by default, 0 turns it off), `aheadLiveEventsUrl` (its live-events,
 `http://localhost:3002`) and `proxyPort` (3129), `plan` (`true` by default; `false` is `--no-plan`), and `framing`, `overview` and
-`cleanFeed` (the P3 options below; `false` by default), and `controlPort` (the control API below; `null`, off, by default). A
+`cleanFeed` (the P3 options below; `false` by default), and `controlPort` (the control API below; `null`, off, by default), and `obsAddress`, `obsPassword`,
+`autoClips` and `clipKills` (OBS, below). A
 correction typed during a run (`:offset`, `:target`) is saved there for next time. `DEADLOCK_API_KEY` stays in `.env`.
 
 ### Following the client
@@ -977,6 +978,7 @@ spectator tool is fine. That's for the observer account's owner to decide.
 Type, then Enter: Enter alone or `:mark` (kill on screen), `:pause`, `:resume`, `:take <slot|name|hero|#entity>`, `:release`, `:lock`, `:unlock`,
 `:stay on|off` (a taken or locked hero who dies: stay on them, or let the director step in), `:cuts late|early|reset` (How it times the cuts),
 `:cue <fight>|off` (follow a coming fight; the control room below lists them),
+`:clip [title]`, `:clips`, `:clips auto on|off` and `:scene <name>` (OBS, below),
 `:lead <sec|auto>`, `:offset <n>` and `:target entity|topbar|name` (when the camera shows a different player than the one named ON AIR),
 `:watch broadcast|lobby` (where the picture comes from), `:frame close|far` (zoom on the hero on air now; works without
 `--framing`, for the live test), `:overview` (a free camera above the director's fight now, then back as above; works without
@@ -1028,7 +1030,51 @@ Invoke-RestMethod http://127.0.0.1:3131/api/state -Headers $h
 Invoke-RestMethod http://127.0.0.1:3131/api/command -Method Post -Headers $h -ContentType 'application/json' -Body '{"line": ":take 3"}'
 ```
 
+- `POST /api/obs` with `{"address": "127.0.0.1:4455", "password": "…"}` connects OBS, and `{"address": null}` disconnects it
+  (next section). Only the PC's own address takes it, never a remote guest. An empty password keeps the one already set for that
+  address. The state's `obs` has the connection, the replay buffer, the scenes, why fights aren't clipped now (`waiting`) and
+  the clips, never the password, and only the name of each clip's file.
+
 Tested with a fake session and a dry run of the synthetic match (`observer.control.test.ts`), not yet with a live client.
+
+### OBS: fight clips and scenes
+
+The spectator can save OBS's replay buffer after each fight the camera showed. It talks to the WebSocket server built into OBS 28
+and later (`obs.ts`; what was checked is in [API_FEASIBILITY.md](API_FEASIBILITY.md) §9). **Saving clips is tested with a real
+OBS (32.2.1) on a made-up match, not yet during a live one.**
+
+1. In OBS: Tools > WebSocket Server Settings > Enable WebSocket server. Show Connect Info has the password.
+2. In OBS: Settings > Output > Replay Buffer: turn it on. A clip holds up to the buffer's length, so 45 s or more suits most fights
+   (OBS's default is 20 s). It starts on a video keyframe, so it can be shorter: a 20 s buffer gave clips of 14 and 15 s.
+   A keyframe interval of 1 or 2 s (Settings > Output, Advanced mode) keeps it close to the full length. The spectator starts the buffer when it connects. Stopped in OBS afterwards, it stays stopped.
+3. In the control room: **Connect OBS** on the Clips card. Or `"obsAddress"` and `"obsPassword"` in the launcher's settings, or
+   `--obs <host:port>` with the password in `OBS_PASSWORD`. OBS may be on another PC; the connection isn't encrypted, so keep it
+   on your own network.
+
+**When a clip is saved** (`clips.ts`). Telemetry runs ahead of the picture, so the moment is taken from the picture's clock (How it
+times the cuts). A fight counts while the hero on air is in it, and a kill when the hero on air took part or was in that fight.
+Once the picture is `plan.aftermathSec` + 1 s past the last of it, and none of its heroes falls in the next 6 s, the buffer is
+saved if at least 2 kills were on camera (`"clipKills"`, `--clip-kills`). When a long fight's first kill may soon be out of the clip
+(counting 8.5 s less than the buffer, for the keyframe), that part is saved and the rest can make another clip ("fight goes on").
+
+- With only an **estimated** picture delay it waits 3 s longer, and the clip is marked "estimated timing": it can start or end a few
+  seconds off. A `:mark` or measured delay fixes that.
+- Nothing is saved by itself while the delay is unknown or assumed (a dry run), on a lobby spectator slot, while the camera is
+  paused, or before the roster check passes. The Clips card says which.
+- When telemetry ends, the clock carries on for 5 s only, so unless the client's own playback lines place the picture, a fight in
+  the match's last seconds can be missed. Use **Clip that**.
+- **Clip that** (C, or `:clip [title]`) saves the buffer now, whatever is on screen. A guest with camera control can use it. Its kills
+  don't make an automatic clip too.
+- Titles are suggestions from the kills on camera ("Cy: 2 kills", "3v3 fight, Amber 2–1"). OBS names the files; they aren't
+  renamed. Each saved clip is a line in `match-<id>-clips-<stamp>.ndjson` beside the recordings, with its title, heroes, file and
+  where in the clip the fight starts.
+- **Scenes:** the card's buttons and `:scene <name>` switch OBS's program scene. Host only.
+- The password is kept in `observer-settings.json` as typed, so don't share that file. It isn't logged, and crash reports have it removed.
+
+Tested in `observer.clips.test.ts`: the client against a made-up OBS, the timing on made-up fights, and a whole run on the synthetic match.
+On 28 December 2026 also with a real OBS 32.2.1 on the same PC and a made-up fight: the password, starting the replay buffer, a clip
+asked for and an automatic one, both saved as whole 1080p files with sound. Not yet with a real OBS: switching scenes, a refused
+password, reconnecting, and a live match.
 
 ### Control room
 
@@ -1123,7 +1169,7 @@ app window's last five logs (`logs/app-*.log` in its data folder; ten are kept).
 Nothing is sent anywhere. Deadlock starts `console.log` afresh at every launch, so follow mode copies it to
 `match-<id>-deadlock-log-<stamp>.log` beside the recordings when the game closes during a match (ten are kept).
 
-`app.json` is never included. The API key, control tokens, invite links, Windows user names, Steam IDs and network addresses
+`app.json` is never included. The API key, the OBS password, control tokens, invite links, Windows user names, Steam IDs and network addresses
 are taken out of the logs; player names stay. Dumps are the game's memory and can't be cleaned, so the zip is for sharing privately.
 
 ### Safety
@@ -1278,6 +1324,7 @@ Settled: an `-insecure` client can't use a lobby's spectator slot (the fourth ru
 | The control room with a live client (built, §7) | A live run with `--control`: checked on a dry run of a recording only |
 | The desktop app with a live client (built, §7) | A live run from the app: a live match through deadlock-api with download-ahead, following the client, the API key dialog. Checked on a dry run of a recording only; the whole app's memory over a real run isn't measured yet |
 | Phone remote on a live client (built) | Optional LAN listener and pairing from the control room; tested with synthetic sessions. Still needs a physical phone through Windows Firewall during a live match |
+| OBS clips in a live match, and scenes with a real OBS (built, §7) | A live run with OBS open: that clips on a measured picture delay hold the whole fight, and that the scene buttons switch |
 | Overlays for the stream | Hero state at the picture's moment rather than telemetry's, so nothing on stream runs ahead of the match |
 | Pressing the cut key from a program | Steam's automation clause (Subscriber Agreement 4.C); the observer account owner's decision |
 | Joining a match automatically with a bot account | Steam and game coordinator automation; not planned |
@@ -1286,14 +1333,14 @@ Settled: an `-insecure` client can't use a lobby's spectator slot (the fourth ru
 
 `src/observer/` — `frames.ts`, `engagements.ts`, `scoring.ts`, `director.ts`, `planner.ts`, `camera.ts`, `profiles.ts`, `metrics.ts`,
 `run.ts`, `replay.ts`, `service.ts`, `access.ts`, the spectator agent's `netcon.ts`, `sync.ts`, `agent.ts`, `framing.ts`, `spectate.ts`, its control
-API `control.ts` with `upcoming.ts` for the coming fights and the cue (the control room page is `web/control`), and its
+API `control.ts` with `upcoming.ts` for the coming fights and the cue (the control room page is `web/control`), `obs.ts` and `clips.ts` for OBS, and its
 launcher `start.ts` (with `gamelog.ts` for the game's log, `steam.ts` for Steam's folders and accounts, and `keybinds.ts` for the
 numpad fallback), `fetchtest.ts` for the broadcast download test, `relayproxy.ts` for download-ahead, and the `replay`,
 `spectate`, `start`, `keybinds`, `fetchtest` and `ahead` commands in `cli.ts`. `observer.cmd` at the repo root runs `start`, and `observer-fetchtest.cmd` runs `fetchtest`. The listener hook is in
 `live/ingestor.ts` (`LiveListener`), the routes and the WebSocket topic in `app.ts`, the access rule in `auth/rbac.ts`
 (`observerDenial`). Tests with synthetic, labelled fixtures in `test/observer.director.test.ts`, `observer.planner.test.ts`,
 `observer.service.test.ts`, `observer.spectator.test.ts`, `observer.framing.test.ts`, `observer.start.test.ts`, `observer.follow.test.ts`,
-`observer.keybinds.test.ts`, `observer.fetchtest.test.ts`, `observer.relayproxy.test.ts`, `observer.control.test.ts` and `observer.upcoming.test.ts`. The console is
+`observer.keybinds.test.ts`, `observer.fetchtest.test.ts`, `observer.relayproxy.test.ts`, `observer.control.test.ts`, `observer.clips.test.ts` and `observer.upcoming.test.ts`. The console is
 `apps/web/src/pages/ObserverConsole.vue`.
 
 The desktop app (§7, Desktop app) is in `app/`: the window's page in `app/ui` (`index.html`, `app.js`, `activity.js` for the

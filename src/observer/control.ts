@@ -19,6 +19,8 @@ export interface ControlHandlers {
   state(): unknown;
   /** Runs one command line in the terminal's language (`:take 3`, `:pause`, …) and returns what it answered. */
   command(line: string): string[];
+  /** Connects OBS (`address` null disconnects it); throws what's wrong with the input. Only the PC's own screen can ask. */
+  obs?(login: { address: string | null; password: string | null }): void;
 }
 
 export interface ControlOptions {
@@ -261,7 +263,7 @@ export class ControlServer {
     const origins = remote === 'internet' ? [this.tunnel?.url] : local.map((h) => `http://${h}`);
     if (origin !== undefined && !origins.includes(origin)) return this.json(res, 403, { error: 'requests from other sites are refused' });
     const path = (req.url ?? '/').split('?')[0] ?? '/';
-    if (remote && (path.startsWith('/api/remote') || path === '/api/internet' || path === '/api/participants')) return this.json(res, 403, { error: 'Manage remote access from the PC.' });
+    if (remote && (path.startsWith('/api/remote') || path === '/api/internet' || path === '/api/participants' || path === '/api/obs')) return this.json(res, 403, { error: 'Only the host PC can change this.' });
     if (remote && path === '/api/pair' && req.method === 'POST') {
       if (Date.now() > this.pairUntil || this.pairAttempts >= 10) return this.json(res, 429, { error: 'Join code expired or locked. Ask the host for a new code.' });
       if (!this.pairCode || req.headers.authorization !== `Bearer ${this.pairCode}`) { this.pairAttempts++; return this.json(res, 401, { error: 'Incorrect pairing code.' }); }
@@ -295,6 +297,12 @@ export class ControlServer {
     if (!remote && path === '/api/remote/renew' && req.method === 'POST') { this.renewPairing(); return this.json(res, 200, this.remoteInfo()); }
     if (!remote && path === '/api/participants' && req.method === 'POST') return this.readJson(req, res, (body) => {
       try { this.guests.manage(String(body.id ?? ''), String(body.action)); this.json(res, 200, this.remoteInfo()); }
+      catch (e) { this.json(res, 400, { error: (e as Error).message }); }
+    });
+    if (!remote && path === '/api/obs' && req.method === 'POST') return this.readJson(req, res, ({ address, password }) => {
+      if (!this.o.handlers.obs) return this.json(res, 404, { error: 'not found' });
+      if ((address !== null && typeof address !== 'string') || (password !== undefined && typeof password !== 'string')) return this.json(res, 400, { error: 'send {"address": "host:port", "password": "…"}, or "address": null to disconnect' });
+      try { this.o.handlers.obs({ address, password: password ?? null }); this.json(res, 200, { ok: true }); }
       catch (e) { this.json(res, 400, { error: (e as Error).message }); }
     });
     if (guest && path === '/api/control/request' && req.method === 'POST') {
@@ -345,9 +353,10 @@ export class ControlServer {
       const quiet = /^:(status|roster|help)$/.test(line.trim());
       if (guest) {
         if (this.guests.authenticate(req.headers.authorization, guest.transport) !== guest || !guest.approved) return this.json(res, 403, { error: 'Access was revoked.' });
-        if (!/^:(take|cue|pause|resume|lock|unlock|release|overview|frame|mark|cuts|stay|status|roster|help)(\s|$)/.test(line.trim())) return this.json(res, 403, { error: 'This command is host-only.' });
+        if (!/^:(take|cue|pause|resume|lock|unlock|release|overview|frame|mark|cuts|stay|clip|status|roster|help)(\s|$)/.test(line.trim())) return this.json(res, 403, { error: 'This command is host-only.' });
         if (!quiet && !this.guests.canControl(guest, body.epoch)) return this.json(res, 403, { error: 'Ask the host for camera control.' });
-      } else if (!quiet) this.guests.takeBack();
+        // Clips and scenes don't move the camera, so a guest who has it keeps it.
+      } else if (!quiet && !/^:(clips?|scene)(\s|$)/.test(line.trim())) this.guests.takeBack();
       try { this.json(res, 200, { replies: this.o.handlers.command(line.trim()) }); } catch (e) { this.json(res, 500, { error: (e as Error).message }); }
     });
   }

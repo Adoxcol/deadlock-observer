@@ -56,6 +56,14 @@ describe('crash report', () => {
     for (const kept of ['127.0.0.1:4000', 'AppData', 'driver 32.0.16.2140', 'spec_player 5']) expect(t).toContain(kept);
   });
 
+  it('takes the OBS password out of the settings, however short or odd', () => {
+    for (const obsPassword of ['ab', 'with "quotes" and \\ slash', 'plain-password']) {
+      const t = clean(JSON.stringify({ obsAddress: '127.0.0.1:4455', obsPassword, autoClips: true }, null, 2), []);
+      expect(JSON.parse(t)).toEqual({ obsAddress: '127.0.0.1:4455', obsPassword: '<removed>', autoClips: true });
+    }
+    expect(clean('{"obsPassword": null}', [])).toBe('{"obsPassword": null}');
+  });
+
   it('collects the logs and the newest dumps, never the key file or the recordings', () => {
     const root = temp(); const s = sources(root);
     const bin = join(root, 'Deadlock', 'game', 'bin', 'win64'); const rec = s.recordingsDir;

@@ -60,6 +60,12 @@ describe('observer start: settings', () => {
     const r = loadSettings(path);
     expect(r.settings).toMatchObject({ port: 2200, slotOffset: 1, target: 'entity', lastMatch: '123' });
     expect(r.problems).toEqual(['"target" should be "entity", "topbar" or "name", so "entity" is used']);
+    // OBS: the address is completed, and a bad password's value isn't repeated.
+    writeFileSync(path, JSON.stringify({ obsAddress: 'obs-pc', obsPassword: 12345678, clipKills: 0 }));
+    const obs = loadSettings(path);
+    expect(obs.settings).toMatchObject({ obsAddress: 'obs-pc:4455', obsPassword: null, autoClips: true, clipKills: 2 });
+    expect(obs.problems).toHaveLength(2);
+    expect(obs.problems.join()).not.toContain('12345678');
     // "slot" sent the wrong number (spec_player takes the entity index), so it becomes "entity", and its offset is dropped.
     writeFileSync(path, JSON.stringify({ target: 'slot', slotOffset: -1 }));
     expect(loadSettings(path)).toMatchObject({ settings: { target: 'entity', slotOffset: 0 }, problems: [] });

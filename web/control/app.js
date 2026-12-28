@@ -489,6 +489,7 @@ function render(s) {
   renderScore(s);
   renderAhead(s);
   renderFights(s);
+  renderClips(s);
 }
 
 function renderFacts(s) {
@@ -751,6 +752,90 @@ function renderFights(s) {
   sync($('fights'), s.upcoming.map((f) => ({ s, f })), (x) => x.f.id, makeFight);
 }
 
+// ---------- OBS and clips ----------
+
+/** One line on whether clips can be saved now, the most pressing thing first: [text, look]. */
+function clipsNote(o) {
+  if (o.state === 'off') return [localRoom ? 'Connect OBS to save clips of the fights on camera.' : 'The host has not connected OBS.', ''];
+  if (o.state === 'connecting') return ['Connecting to OBS…', ''];
+  if (o.state !== 'connected') return [`${o.note}.`, 'bad'];
+  if (o.buffer === 'unavailable') return ['The replay buffer is turned off. Turn it on in OBS: Settings > Output > Replay Buffer.', 'bad'];
+  if (o.buffer === 'stopped') return ["OBS's replay buffer is stopped. Start it in OBS to save clips.", 'bad'];
+  if (o.buffer !== 'active') return ['Asking OBS for its replay buffer…', ''];
+  const holds = o.bufferSec === null ? '' : ` Each clip holds up to the last ${o.bufferSec} s.`;
+  const short = o.bufferSec !== null && o.bufferSec < 30 ? ' Longer fights won\'t fit: 45 s or more is better.' : '';
+  if (o.autoClips && o.waiting) return [`Not clipping fights by itself: ${o.waiting}.${holds}`, 'warn'];
+  return [`${o.autoClips ? 'Fights on camera are saved once they end on screen.' : 'Only the clips you ask for are saved.'}${holds}${short}`, short ? 'warn' : ''];
+}
+
+function makeClip() {
+  const li = el('li', 'clip');
+  const when = el('span', 'clip-when'); const main = el('div', 'clip-main'); const title = el('span', 'clip-title');
+  const who = el('span', 'clip-who'); const file = el('span', 'clip-file'); const tags = el('div', 'clip-tags');
+  main.append(title, who, file); li.append(when, main, tags);
+  return {
+    el: li,
+    update({ s, c }) {
+      li.dataset.state = c.state;
+      when.textContent = clock(c.time); title.textContent = c.title;
+      sync(who, TEAMS.flatMap((t) => (c.sides[t] ?? []).map((id) => ({ s, id, t }))), (x) => x.id, () => {
+        const m = el('span', 'mono mono-xs');
+        return { el: m, update({ s, id }) { setMono(m, rowOf(s, id)); m.title = nameOf(s, id); m.setAttribute('role', 'img'); m.setAttribute('aria-label', nameOf(s, id)); } };
+      });
+      file.textContent = c.state === 'failed' ? c.note ?? '' : c.file ?? '';
+      const t = [];
+      if (c.kills) t.push(el('span', 'tag kill', `${c.kills} kill${c.kills === 1 ? '' : 's'}`));
+      if (c.more) t.push(el('span', 'tag dim', 'fight goes on'));
+      if (c.estimated && c.kind === 'auto') { const x = el('span', 'tag dim', 'estimated timing'); x.title = 'The picture delay was a guess, so this may start or end a few seconds off.'; t.push(x); }
+      t.push(el('span', `tag clip-${c.state}`, { saving: 'Saving…', saved: 'Saved', failed: 'Not saved' }[c.state]));
+      tags.replaceChildren(...t);
+    },
+  };
+}
+
+function renderClips(s) {
+  const o = s.obs;
+  $('clips-card').hidden = !o || (!localRoom && o.state === 'off');
+  $('b-clip').hidden = !o || o.state === 'off';
+  if (!o) return;
+  const [note, kind] = clipsNote(o);
+  const n = $('clips-note'); if (n.textContent !== note) n.textContent = note;
+  n.dataset.kind = kind;
+  n.hidden = !kind && o.clips.length > 0; // all is well: the room goes to the clips
+  $('obs-open').hidden = !localRoom; $('obs-open').textContent = o.state === 'off' ? 'Connect OBS' : 'OBS settings';
+  const auto = $('b-autoclips');
+  auto.hidden = !localRoom || o.state === 'off'; auto.setAttribute('aria-pressed', String(o.autoClips)); auto.dataset.cmd = `:clips auto ${o.autoClips ? 'off' : 'on'}`;
+  $('scenes-row').hidden = !localRoom || o.scenes.length < 2;
+  sync($('scenes'), o.scenes.map((name) => ({ name, on: name === o.scene })), (x) => x.name, () => {
+    const b = el('button', 'chip-btn'); b.type = 'button';
+    return { el: b, update({ name, on }) { b.textContent = name; b.dataset.cmd = `:scene ${name}`; b.setAttribute('aria-pressed', String(on)); b.title = `Switch OBS to ${name}`; } };
+  });
+  sync($('clips'), o.clips.map((c) => ({ s, c })), (x) => x.c.id, makeClip);
+}
+
+async function setObs(body) {
+  const buttons = $('obs-form').querySelectorAll('button');
+  $('obs-error').textContent = '';
+  for (const b of buttons) b.disabled = true;
+  try {
+    const res = await fetch('/api/obs', { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(8000) });
+    const answer = await res.json();
+    if (!res.ok) throw new Error(answer.error ?? 'Could not change the OBS connection.');
+    $('obs-dialog').close();
+  } catch (e) { $('obs-error').textContent = e.message; }
+  finally { for (const b of buttons) b.disabled = false; }
+}
+$('obs-open').addEventListener('click', () => {
+  const o = state?.obs; const on = !!o && o.state !== 'off';
+  $('obs-address').value = o?.address ?? '127.0.0.1:4455'; $('obs-off').hidden = !on;
+  $('obs-password').placeholder = on ? 'Leave empty to keep the current one' : '';
+  $('obs-error').textContent = ''; $('obs-dialog').showModal(); $('obs-password').focus();
+});
+$('obs-form').addEventListener('submit', (e) => { e.preventDefault(); setObs({ address: $('obs-address').value.trim(), password: $('obs-password').value }); });
+$('obs-off').addEventListener('click', () => setObs({ address: null }));
+$('obs-close').addEventListener('click', () => $('obs-dialog').close());
+$('obs-dialog').addEventListener('close', () => { $('obs-password').value = ''; });
+
 /**
  * A log line with a portrait before each hero it names the way the spectator names one, `name (Hero, Team, slot N)`
  * (replay.ts), so a bare name can't match an ordinary word. The text stays as it was.
@@ -815,7 +900,7 @@ document.addEventListener('keydown', (e) => {
   if (e.target.closest('input, textarea, dialog') || $('room').hidden) return;
   if (e.key === '/') { e.preventDefault(); $('cmd-line').focus(); return; }
   const b = document.querySelector(`.controls button[data-key="${CSS.escape(e.key.toLowerCase())}"]`);
-  if (b) { e.preventDefault(); press(b); }
+  if (b && !b.hidden && !b.disabled) { e.preventDefault(); press(b); }
 });
 
 connect();

@@ -1,15 +1,17 @@
-import { readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { appendFileSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { clearLine, createInterface, cursorTo, type Interface } from 'node:readline';
 import { parseEntityEventName } from '../live/normalize.js';
 import { gameClock } from './analyze.js';
 import { SpectatorAgent, type AgentLink, type AgentNote, type Picture } from './agent.js';
 import { TOPBAR_COMMAND, type Targeting } from './camera.js';
+import { ClipDesk } from './clips.js';
 import { CONTROL_ROOM, ControlServer } from './control.js';
 import { briefCommand, CleanFeed, parseRestoreCfg, RESTORE_CFG } from './framing.js';
 import { CUT_KEY, KEYBINDS_CFG, keyFor, writeCut } from './keybinds.js';
 import { cueHeldAt, cueStep, deadInPicture, upcomingFights, type Cue } from './upcoming.js';
 import { formatReplay, heroName } from './replay.js';
 import { NetconLink, type NetconState } from './netcon.js';
+import { ObsClient, obsAddress } from './obs.js';
 import { portraitSource } from './portraits.js';
 import { ProbeLog } from './probe.js';
 import type { DirectorConfig } from './profiles.js';
@@ -90,7 +92,20 @@ export interface SpectateOptions {
   controlToken?: string;
   /** Called once the control API listens, with its address and token. */
   onControl?: (url: string, token: string) => void;
+  /** OBS's WebSocket server (obs.ts), for fight clips and scenes. Null or unset: not connected until the control room does it. */
+  obs?: ObsLogin | null;
+  /** Save a clip of each fight on camera with at least `clipKills` kills (clips.ts). On unless false; needs OBS. */
+  autoClips?: boolean;
+  /** Default 2. */
+  clipKills?: number;
+  /** Called when the control room sets or drops the OBS connection, to keep it. */
+  onObs?: (login: ObsLogin | null) => void;
+  /** Called when `:clips auto` changes it, to keep it for the next match. */
+  onAutoClips?: (on: boolean) => void;
 }
+
+/** `address`: `host:port`. The password stays out of logs and the control API's state. */
+export interface ObsLogin { address: string; password: string | null }
 
 export interface SpectateResult {
   recording: string;
@@ -182,6 +197,8 @@ export const SPECTATE_KEYS = `Keys (type, then Enter):
   :frame close|far     zoom on the hero on air now (dolly)     :overview   a free camera above the director's fight now
   :cleanfeed on|off    hide the replay HUD and glows, hero names over health bars (put back on exit)
   :cue <fight>|off     show a coming fight when it reaches the picture, then back to the director (fight numbers: the control room)
+  :clip [title]        save what OBS's replay buffer holds now   :clips auto on|off   save each fight on camera by itself
+  :clips               the clips saved so far                    :scene <name>        switch OBS to that scene
   :status   :roster    :playcast    !<console command>     :quit (or Ctrl+C)`;
 
 /** Commands the agent sends, logged from its notes (with what they mean) rather than as they go out. */
@@ -405,6 +422,63 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
     return true;
   };
 
+  // OBS: fight clips from its replay buffer, timed to the picture (clips.ts), and its scenes. Like the console, it's left
+  // alone until the roster check passes.
+  let obsLogin: ObsLogin | null = o.obs ?? null;
+  let obs: ObsClient | null = null;
+  let autoClips = o.autoClips !== false;
+  const clipList = clog.path.replace(/-console-(?=[^\\/]*$)/, '-clips-');
+  const shortName = (c: number) => { const r = agent.hero(c); return r ? r.name ?? heroName(r.heroId) : `#${c}`; };
+  const desk = new ClipDesk({
+    minKills: o.clipKills ?? 2, name: shortName, log: (s) => log(`${wall()}  ${s}`),
+    save: () => (obs ? obs.saveReplay() : Promise.reject(new Error('OBS is not connected'))),
+    onSaved: (c, path) => appendFileSync(clipList, `${JSON.stringify({
+      savedAt: new Date().toISOString(), gameTime: c.time, title: c.title, kind: c.kind, file: path, kills: c.kills, fightStartsSecBeforeEnd: c.fightSec,
+      delayEstimated: c.estimated, heroes: Object.values(c.sides).flat().map((x) => ({ name: shortName(x), hero: heroName(agent.hero(x)?.heroId ?? null), team: agent.hero(x)?.team ?? null })),
+    })}\n`),
+  });
+  const openObs = () => {
+    if (obs || !obsLogin) return;
+    obs = new ObsClient({ ...obsLogin, log: (s) => log(`${wall()}  ${s}`) });
+    obs.start();
+  };
+  const setObs = (login: ObsLogin | null) => {
+    obs?.stop(); obs = null; obsLogin = login;
+    if (!login) log(`${wall()}  OBS: disconnected`);
+    openObs();
+    o.onObs?.(login);
+  };
+  /** Why fights aren't clipped by themselves now, or null when they are. */
+  const clipsWait = (now: number): string | null => {
+    if (!autoClips) return 'automatic clips are off';
+    if (agent.picture === 'lobby') return "a lobby spectator slot runs ahead of telemetry, so fights can't be timed";
+    const lead = agent.clock.lead(now);
+    if (!lead || lead.source === 'assumed') return 'the picture delay is unknown';
+    if (agent.status(now).paused) return 'the camera is paused, so what it shows is unknown';
+    return null;
+  };
+  const clipMoment = (now: number) => {
+    const estimated = agent.clock.lead(now)?.source === 'estimated';
+    const s = agent.status(now);
+    return {
+      estimated,
+      m: {
+        slots: agent.run.slots, picture: s.clientTime, now, onAir: s.paused ? null : s.onAir?.controller ?? null,
+        // An estimate can be a few seconds off: saving later keeps the fight's end in.
+        afterSec: o.profile.plan.aftermathSec + (estimated ? 4 : 1), bufferSec: obs?.status.bufferSec ?? null,
+      },
+    };
+  };
+  const clipTick = (now: number) => {
+    if (!obs || agent.gate) return;
+    const { m, estimated } = clipMoment(now);
+    desk.tick(m, { auto: obs.status.buffer === 'active' && clipsWait(now) === null, estimated });
+  };
+  const obsState = (now: number) => ({
+    ...(obs ? obs.status : { state: 'off' as const, note: '', buffer: null, bufferSec: null, scene: null, scenes: [] }),
+    address: obsLogin?.address ?? null, autoClips, waiting: clipsWait(now), clips: desk.clips.slice(0, 20),
+  });
+
   // With a roster check, the client's console is left alone until it passes: nothing reaches a game this PC may play.
   const openConsole = () => {
     if (dry || link) return;
@@ -427,7 +501,7 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
     });
     link.start();
   };
-  if (!guard) openConsole();
+  if (!guard) { openConsole(); openObs(); }
 
   log([
     `Smart Observer spectator. Profile "${o.profile.name}"${o.profile.untuned ? ' (UNTUNED: placeholder numbers until tuned on real recordings)' : ''}.`,
@@ -467,7 +541,7 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
     agent.command({ kind: 'release' }, now);
     log(`${wall(now)}  CUE  fight ${c.fight} ${step.why === 'ended' ? 'is over' : 'has left the picture'}: back to the director`);
   };
-  const timer = setInterval(() => { agent.tick(); feedTick(Date.now()); cueTick(Date.now()); }, 100);
+  const timer = setInterval(() => { agent.tick(); feedTick(Date.now()); cueTick(Date.now()); clipTick(Date.now()); }, 100);
   const playbackLog = !dry && o.gameLog && LOCAL_HOSTS.has(o.host)
     ? new PlaybackLog(o.gameLog, () => o.stream.matchId ?? (broadcastUrl ? broadcastMatchId(broadcastUrl) : null)) : null;
   const pollLog = () => {
@@ -511,6 +585,7 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
       ...(o.feedNote ? [`download   ${o.feedNote(true)}`] : []),
       `camera     ${s.hold ? `holding (${s.hold.reason}): ${s.hold.note}` : 'driving'} · ${s.queued} decision(s) waiting for the picture · ${s.sent} cuts sent${s.onAir ? ` · ${s.onAir.view === 'hero' ? 'zoom not set by the spectator' : `${s.onAir.view} view`}` : ''}`,
       `framing    ${[o.framing ? 'close/far by dolly (--framing)' : null, o.overview ? 'overviews of big fights (--overview)' : null].filter(Boolean).join(', ') || 'off'} · ${s.framed} framing line(s), ${s.overviews} overview(s) · clean feed ${feed.state}`,
+      `obs        ${obs ? `${obs.status.state}${obs.status.note ? ` (${obs.status.note})` : ''} · replay buffer ${obs.status.buffer ?? 'unknown'}${obs.status.bufferSec === null ? '' : ` (${obs.status.bufferSec} s)`} · ${desk.clips.filter((c) => c.state === 'saved').length} clip(s) saved · ${clipsWait(Date.now()) ?? 'fights on camera are clipped'}` : 'not connected'}`,
       `console    ${dry ? 'dry run' : link ? `${link.state}: ${link.note}` : 'not opened until the roster check passes'} · targeting ${targetingText(agent.targeting)}`,
     ].join('\n');
   };
@@ -654,6 +729,28 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
           cueTick(Date.now());
           break;
         }
+        case 'clip': {
+          if (!obs) { out('OBS is not connected, so there is nothing to save a clip from (the control room connects it).'); break; }
+          const { m, estimated } = clipMoment(Date.now());
+          const c = desk.now(arg.slice(0, 80), m, estimated);
+          out(`${wall()}  clip #${c.id}: saving ${c.title}`);
+          break;
+        }
+        case 'clips': {
+          if (arg === 'auto on' || arg === 'auto off') { autoClips = arg === 'auto on'; o.onAutoClips?.(autoClips); out(`${wall()}  automatic clips ${autoClips ? 'on' : 'off'}`); break; }
+          if (arg) { out('usage: :clips  or  :clips auto on  or  :clips auto off'); break; }
+          out(desk.clips.length ? desk.clips.map((c) => `  #${c.id}  ${c.time === null ? '?' : gameClock(c.time)}  ${c.title}  ${c.state === 'saved' ? c.file ?? 'saved' : c.state === 'failed' ? `not saved: ${c.note}` : 'saving'}`).join('\n') : 'No clips yet.');
+          break;
+        }
+        case 'scene': {
+          const scenes = obs?.status.scenes ?? [];
+          // The rest of the line as typed: a scene's name may hold several spaces in a row.
+          const name = line.slice(line.indexOf('scene') + 5).trim();
+          if (!obs || obs.status.state !== 'connected') { out('OBS is not connected.'); break; }
+          if (!scenes.includes(name)) { out(`${name ? `OBS has no scene "${name}"` : 'usage: :scene <name>'}. Scenes: ${scenes.join(', ') || 'none'}`); break; }
+          obs.setScene(name).then(() => log(`${wall()}  OBS scene: ${name}`), (e: Error) => log(`${wall()}  OBS scene not changed: ${e.message}`));
+          break;
+        }
         case 'status': out(status()); break;
         case 'roster': out(guard && !guard.passed ? 'The roster is shown once the check that this PC doesn\'t play in the match passes.' : roster()); break;
         case 'playcast': playcast(); break;
@@ -696,6 +793,7 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
       })),
       upcoming: upcomingFights(agent.run.slots, s.clientTime),
       cue,
+      obs: obsState(at),
     };
   };
   if (o.controlPort !== undefined && o.controlPort !== null) {
@@ -705,6 +803,14 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
       portraits: portraitSource(o.stream.apiUrl),
       handlers: {
         state: controlState,
+        obs: ({ address, password }) => {
+          if (agent.gate) throw new Error('Wait for the roster check.');
+          if (address === null) { setObs(null); return; }
+          const to = obsAddress(address);
+          if (!to) throw new Error('Type the address as host:port, for example 127.0.0.1:4455.');
+          // An empty field keeps the password already set for that OBS.
+          setObs({ address: to, password: password || (obsLogin?.address === to ? obsLogin.password : null) });
+        },
         command: (line) => {
           const replies: string[] = [];
           // Questions are answered to the screen that asked; the terminal shows the rest, with who sent it.
@@ -742,7 +848,7 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
         if (g?.verdict === 'spectator') log(`${wall(at)}  "${g.who}", a Steam account that uses this PC, is in this match on team ${g.team}, which doesn't play (a spectator slot). Allowed.`);
         if (g?.verdict === 'pass') {
           agent.gate = null; log(`${wall(at)}  roster checked: none of this PC's Steam accounts plays in this match.`);
-          openConsole();
+          openConsole(); openObs();
         }
         agent.event(name, data, at);
       },
@@ -753,6 +859,9 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
   } finally {
     // `link` is set in a callback, which TypeScript's narrowing doesn't see.
     clearInterval(timer); clearInterval(statusTimer); if (logTimer) clearInterval(logTimer); if (summaryTimer) clearInterval(summaryTimer);
+    // Started now, waited for below: the game's settings are put back first.
+    const last = clipMoment(Date.now());
+    const clipsDone = obs && !refused ? desk.finish(last.m, { auto: (obs as ObsClient).status.buffer === 'active' && clipsWait(Date.now()) === null, estimated: last.estimated }, 3000) : null;
     await control?.stop(); control = null;
     // The last prompt goes, so the run's summary starts on a clean line.
     if (typing) { typing = null; clearLine(process.stdout, 0); cursorTo(process.stdout, 0); }
@@ -763,6 +872,7 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
     // Nothing of this match stays behind the cut key (a roster refusal included).
     cut?.(null);
     agent.run.finish();
+    await clipsDone; (obs as ObsClient | null)?.stop();
     await clog.close();
   }
   if (refused) {
@@ -777,6 +887,8 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
   const result = agent.run.result();
   log(`\n${formatReplay(result, recording, { log: 'none', heading: ['SPECTATOR RUN', "The director's decisions on this run's telemetry, operator takes included. Coverage is judged at telemetry time; the client got each cut later, when its picture caught up (times in the console log)."] })}`);
   log(`\n${agent.sent} camera cuts sent${dry ? ' (dry run: none really sent)' : ''}.`);
+  const saved = desk.clips.filter((c) => c.state === 'saved').length;
+  if (saved) log(`${saved} clip${saved === 1 ? '' : 's'} saved by OBS, listed in ${clipList}`);
   log(`Telemetry: ${recording}\nConsole log: ${clog.path}\nPicture delay report: npm run observer -- analyze "${recording}" --probe "${clog.path}"`);
   return { recording, consoleLog: clog.path, sent: agent.sent, stoppedBy };
 }
