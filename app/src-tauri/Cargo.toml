@@ -1,7 +1,7 @@
 [package]
-name = "deadlock-observer-app"
-version = "0.1.9"
-description = "Deadlock Observer: the desktop app around the standalone spectator"
+name = "castlock-app"
+version = "0.2.0"
+description = "Castlock: the desktop app around the standalone spectator"
 edition = "2021"
 rust-version = "1.89"
 license = "MIT"
@@ -10,7 +10,7 @@ publish = false
 resolver = "3"
 
 [[bin]]
-name = "deadlock-observer"
+name = "castlock"
 path = "src/main.rs"
 
 [build-dependencies]

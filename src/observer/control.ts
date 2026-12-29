@@ -22,6 +22,8 @@ export interface ControlHandlers {
   command(line: string): string[];
   /** Connects OBS (`address` null disconnects it); throws what's wrong with the input. Only the PC's own screen can ask. */
   obs?(login: { address: string | null; password: string | null }): void;
+  /** Makes in OBS what a broadcast needs (obsSetup.ts); an empty login uses the one kept, or this PC's own OBS. Host only. */
+  obsSetup?(login: { address: string | null; password: string | null }): Promise<unknown>;
   /** What the stream overlay draws (overlay.ts): only what the picture has already reached, since it goes on stream. */
   overlay?(): unknown;
   /** The match setup (show.ts): team names, logos, series score. `set` throws what's wrong with it. Host only. */
@@ -328,7 +330,7 @@ export class ControlServer {
     const origins = remote === 'internet' ? [this.tunnel?.url] : local.map((h) => `http://${h}`);
     if (origin !== undefined && !origins.includes(origin)) return this.json(res, 403, { error: 'requests from other sites are refused' });
     const path = (req.url ?? '/').split('?')[0] ?? '/';
-    if (remote && (path.startsWith('/api/remote') || path === '/api/internet' || path === '/api/participants' || path === '/api/obs' || path === '/api/show' || path === '/api/game' || path === '/api/scene' || path === '/api/check' || path.startsWith('/overlay') || path.startsWith('/icon/') || path === '/map' || path.startsWith('/api/overlay'))) return this.json(res, 403, { error: 'Only the host PC can change this.' });
+    if (remote && (path.startsWith('/api/remote') || path === '/api/internet' || path === '/api/participants' || path.startsWith('/api/obs') || path === '/api/show' || path === '/api/game' || path === '/api/scene' || path === '/api/check' || path.startsWith('/overlay') || path.startsWith('/icon/') || path === '/map' || path.startsWith('/api/overlay'))) return this.json(res, 403, { error: 'Only the host PC can change this.' });
     if (remote && path === '/api/pair' && req.method === 'POST') {
       if (Date.now() > this.pairUntil || this.pairAttempts >= 10) return this.json(res, 429, { error: 'Join code expired or locked. Ask the host for a new code.' });
       if (!this.pairCode || req.headers.authorization !== `Bearer ${this.pairCode}`) { this.pairAttempts++; return this.json(res, 401, { error: 'Incorrect pairing code.' }); }
@@ -421,6 +423,14 @@ export class ControlServer {
       try { this.o.handlers.obs({ address, password: password ?? null }); this.json(res, 200, { ok: true }); }
       catch (e) { this.json(res, 400, { error: (e as Error).message }); }
     });
+    if (!remote && path === '/api/obs/setup' && this.o.handlers.obsSetup) {
+      if (req.method !== 'POST') return this.json(res, 405, { error: `not with ${req.method}` });
+      return this.readJson(req, res, ({ address, password }) => {
+        if ((address !== undefined && typeof address !== 'string') || (password !== undefined && typeof password !== 'string')) return this.json(res, 400, { error: 'send {} or {"address": "host:port", "password": "…"}' });
+        this.o.handlers.obsSetup!({ address: address || null, password: password || null }).then((r) => { if (!res.destroyed) this.json(res, 200, r); },
+          (e: Error) => { if (!res.destroyed) this.json(res, 400, { error: e.message }); });
+      });
+    }
     if (guest && path === '/api/control/request' && req.method === 'POST') {
       this.guests.requestControl(guest); return this.json(res, 200, this.guestView(guest));
     }

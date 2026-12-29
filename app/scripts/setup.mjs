@@ -18,8 +18,8 @@ const compiler = values.makensis ?? [
   join(process.env['ProgramFiles(x86)'] ?? '', 'NSIS/makensis.exe'),
 ].find(existsSync) ?? 'makensis';
 if (!values['skip-build']) execFileSync(process.execPath, [join(scripts, 'package.mjs'), '--no-zip'], { cwd: root, stdio: 'inherit' });
-const output = join(root, 'app/dist', `Deadlock-Observer-${version}-Setup.exe`);
-execFileSync(compiler, ['/V3', `/DVERSION=${version}`, `/DPAYLOAD=${join(root, 'app/dist/Deadlock Observer')}`, `/DOUTPUT=${output}`, join(scripts, 'setup.nsi')], { cwd: scripts, stdio: 'inherit' });
+const output = join(root, 'app/dist', `Castlock-${version}-Setup.exe`);
+execFileSync(compiler, ['/V3', `/DVERSION=${version}`, `/DPAYLOAD=${join(root, 'app/dist/Castlock')}`, `/DOUTPUT=${output}`, join(scripts, 'setup.nsi')], { cwd: scripts, stdio: 'inherit' });
 signInstaller(root, output, version);
 console.log(`Setup: ${output} (${(statSync(output).size / 1048576).toFixed(1)} MB)`);
 console.log('Upload latest.json and the installer .sig alongside the setup executable in every release.');

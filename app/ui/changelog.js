@@ -2,6 +2,16 @@
 // Updates window, what opens after an update, and the notes in the update feed (app/scripts/setup.mjs).
 export const CHANGELOG = [
   {
+    version: '0.2.0', date: '29 December 2026', title: 'A new name: Castlock',
+    changes: [
+      'Deadlock Observer is now called Castlock. It is the same app: your settings, recordings, API key and the overlay links in OBS stay as they are.',
+      'The desktop and Start menu shortcuts have the new name. If you pinned the app to the taskbar, pin it again.',
+      'New "Set up OBS" button in the control room: it adds a match scene with Deadlock and the overlay, a replay scene and clip saving to OBS. Your own scenes stay as they are.',
+      'The "Souls lead" strip no longer flickers when the souls change.',
+      'Set up OBS was tried with a real OBS, but not yet with Deadlock running. Try it off stream first.',
+    ],
+  },
+  {
     version: '0.1.9', date: '29 December 2026', title: 'A new control room and app window, item screens and fight recaps',
     changes: [
       'New control room with larger text and three tabs: Camera, Stream and Clips. All 12 heroes are large portraits with souls, health and ultimate, and the camera buttons have icons and show their keys. Everything else is in the Menu.',

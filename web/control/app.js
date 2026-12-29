@@ -504,7 +504,7 @@ function render(s) {
   state = s;
   if (s.stage) renderStream(s.stage);
   if (!s.obs) for (const id of ['replay-row', 'scenes-row', 'overlay-row']) $(id).hidden = true;
-  document.body.classList.toggle('idle', !!s.idle);
+  document.body.classList.toggle('idle', !!s.idle); $('gate-obs').hidden = !localRoom || !s.idle || !!s.obs;
   if (s.idle || s.gate || s.error) {
     $('f-clock').textContent = '–:––'; $('f-delay').textContent = '';
     for (const id of ['f-picture', 'f-ahead', 'f-console', 'f-cuts']) $(id).textContent = '–';
@@ -710,7 +710,7 @@ function renderFights(s) {
 
 /** One line on whether clips can be saved now, the most pressing thing first: [text, look]. */
 function clipsNote(o) {
-  if (o.state === 'off') return [localRoom ? 'Connect OBS to save clips of the fights on camera.' : 'The host has not connected OBS.', ''];
+  if (o.state === 'off') return [localRoom ? 'Set up OBS to save clips of the fights on camera.' : 'The host has not connected OBS.', ''];
   if (o.state === 'connecting') return ['Connecting to OBS…', ''];
   if (o.state !== 'connected') return [`${o.note}.`, 'bad'];
   if (o.buffer === 'unavailable') return ['The replay buffer is turned off. Turn it on in OBS: Settings > Output > Replay Buffer.', 'bad'];
@@ -779,7 +779,7 @@ function renderClips(s) {
   n.dataset.kind = kind;
   n.hidden = !kind && !s.idle && o.clips.length > 0; // all is well: the room goes to the clips
   $('obs-open').hidden = !localRoom || !!s.idle; $('obs-open').textContent = o.state === 'off' ? 'Connect OBS' : 'OBS settings';
-  $('obs-open').classList.toggle('btn-primary', o.state === 'off');
+  $('os-clips').hidden = !localRoom || o.state === 'connected' || !!s.idle;
   const auto = $('b-autoclips');
   auto.hidden = !localRoom || o.state === 'off' || !!s.idle; auto.setAttribute('aria-pressed', String(o.autoClips)); auto.dataset.cmd = `:clips auto ${o.autoClips ? 'off' : 'on'}`;
   const r = o.replay; const on = localRoom && o.state === 'connected';
@@ -859,25 +859,27 @@ $('ov-copy').addEventListener('click', async () => {
 // ---------- Pre-show check ----------
 
 const CHECK_MARKS = { ok: ['✓', 'Ready'], warn: ['!', 'Look at this'], bad: ['✕', 'Not ready'], off: ['–', 'Not checked'] };
+/** One line of a check: its mark, what it is, and how to put it right. */
+function checkRow(i) {
+  const [mark, means] = CHECK_MARKS[i.state]; const li = el('li'); li.dataset.state = i.state;
+  const sign = el('span', 'ck-mark', mark); sign.setAttribute('role', 'img'); sign.setAttribute('aria-label', means);
+  const body = el('div'); body.append(el('b', '', i.name), el('span', 'ck-text', i.text));
+  if (i.fix) {
+    const fix = el('span', 'ck-fix');
+    // Launch options such as -insecure stay whole at a line's end.
+    for (const word of i.fix.split(/(?<=\s)(-\S+)/)) fix.append(/^-./.test(word) ? el('span', 'ck-word', word) : word);
+    body.append(fix);
+  }
+  li.append(sign, body);
+  return li;
+}
 async function check() {
   const again = $('ck-again');
   if (again.disabled) return;
   again.disabled = true; $('ck-sum').textContent = 'Checking…'; $('ck-sum').dataset.kind = ''; $('ck-list').replaceChildren();
   try {
     const { items } = await setupCall({ method: 'POST', body: '{}' }, '/api/check');
-    $('ck-list').replaceChildren(...items.map((i) => {
-      const [mark, means] = CHECK_MARKS[i.state]; const li = el('li'); li.dataset.state = i.state;
-      const sign = el('span', 'ck-mark', mark); sign.setAttribute('role', 'img'); sign.setAttribute('aria-label', means);
-      const body = el('div'); body.append(el('b', '', i.name), el('span', 'ck-text', i.text));
-      if (i.fix) {
-        const fix = el('span', 'ck-fix');
-        // Launch options such as -insecure stay whole at a line's end.
-        for (const word of i.fix.split(/(?<=\s)(-\S+)/)) fix.append(/^-./.test(word) ? el('span', 'ck-word', word) : word);
-        body.append(fix);
-      }
-      li.append(sign, body);
-      return li;
-    }));
+    $('ck-list').replaceChildren(...items.map(checkRow));
     const bad = items.filter((i) => i.state === 'bad').length; const warn = items.filter((i) => i.state === 'warn').length;
     $('ck-sum').textContent = bad ? `${bad} ${bad === 1 ? 'thing is' : 'things are'} not ready${warn ? `, and ${warn} more to look at` : ''}.` : warn ? `Nothing is broken. ${warn} ${warn === 1 ? 'thing' : 'things'} to look at.` : 'Ready for the show.';
     $('ck-sum').dataset.kind = bad ? 'bad' : warn ? 'warn' : 'ok';
@@ -887,6 +889,32 @@ async function check() {
 $('check-open').addEventListener('click', () => { $('check-dialog').showModal(); void check(); });
 $('ck-again').addEventListener('click', check);
 $('ck-close').addEventListener('click', () => $('check-dialog').close());
+
+// ---------- Set up OBS ----------
+
+function sayObsSetup(text, kind) { $('os-sum').textContent = text; $('os-sum').dataset.kind = kind; }
+for (const b of document.querySelectorAll('.os-open')) b.addEventListener('click', () => {
+  $('os-before').hidden = false; $('os-pass').hidden = true; $('os-list').replaceChildren(); sayObsSetup('', ''); $('os-go').textContent = 'Set up OBS';
+  $('os-dialog').showModal(); $('os-go').focus();
+});
+$('os-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const go = $('os-go'); if (go.disabled) return;
+  const password = $('os-pass').hidden ? '' : $('os-password').value;
+  go.disabled = true; $('os-list').replaceChildren(); sayObsSetup('Setting up OBS…', '');
+  try {
+    const { connected, refused, items } = await setupCall({ method: 'POST', body: JSON.stringify(password ? { password } : {}), signal: AbortSignal.timeout(60_000) }, '/api/obs/setup');
+    $('os-before').hidden = connected; $('os-list').replaceChildren(...items.map(checkRow));
+    const left = items.filter((i) => i.state === 'bad' || i.state === 'warn').length;
+    if (connected) sayObsSetup(left ? `OBS is set up, but ${left} ${left === 1 ? 'thing needs' : 'things need'} you.` : 'OBS is ready.', left ? 'warn' : 'ok');
+    else sayObsSetup(password && refused ? 'OBS refused that password.' : 'OBS is not set up yet.', 'bad');
+    $('os-pass').hidden = !refused; if (refused) $('os-password').focus();
+    go.textContent = connected ? 'Run it again' : 'Set up OBS';
+  } catch (err) { sayObsSetup(err.name === 'TimeoutError' ? 'OBS took too long. Look at what it has now, then press Set up OBS again.' : err.message, 'bad'); }
+  finally { go.disabled = false; }
+});
+$('os-close').addEventListener('click', () => $('os-dialog').close());
+$('os-dialog').addEventListener('close', () => { $('os-password').value = ''; });
 
 async function setObs(body) {
   const buttons = $('obs-form').querySelectorAll('button');
@@ -920,7 +948,7 @@ const logos = { amber: null, sapphire: null };
 let setupGames = []; let setupSwapped = false; let hadGames = false;
 const won = (side) => setupGames.filter((g) => g.winner === side).length;
 const setupCall = async (init = {}, path = '/api/show') => {
-  const res = await fetch(path, { ...init, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(8000) });
+  const res = await fetch(path, { signal: AbortSignal.timeout(8000), ...init, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' } });
   const answer = await res.json();
   if (!res.ok) throw new Error(answer.error ?? 'Could not reach the observer.');
   return answer;

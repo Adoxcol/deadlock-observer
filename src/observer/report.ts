@@ -108,7 +108,7 @@ export function collectReport(s: ReportSources): ReportEntry[] {
 
   const day = (d: Date) => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`;
   const readme = [
-    `Deadlock Observer crash report, version ${s.version}, saved ${day(now)} (UTC${now.getTimezoneOffset() > 0 ? '-' : '+'}${Math.abs(now.getTimezoneOffset()) / 60})`,
+    `Castlock crash report, version ${s.version}, saved ${day(now)} (UTC${now.getTimezoneOffset() > 0 ? '-' : '+'}${Math.abs(now.getTimezoneOffset()) / 60})`,
     '',
     'deadlock/console.log   Deadlock\'s log since it last started. If the game was started again after the crash, look at',
     '                       the match-...-deadlock-log files: copies kept when the game closed during a match.',
@@ -156,7 +156,7 @@ export function zip(entries: readonly ReportEntry[]): Buffer {
 export function saveReport(s: ReportSources, outDir: string): { path: string; files: number } {
   const entries = collectReport(s);
   mkdirSync(outDir, { recursive: true });
-  const path = join(outDir, `deadlock-observer-report-${stamp(s.now ?? new Date())}.zip`);
+  const path = join(outDir, `castlock-report-${stamp(s.now ?? new Date())}.zip`);
   writeFileSync(path, zip(entries), { flag: 'wx' });
   return { path, files: entries.length - 1 };
 }

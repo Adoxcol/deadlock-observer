@@ -66,7 +66,7 @@ describe('observer control API (control.ts)', () => {
     const b = JSON.parse((await api('/api/pair',info.code,{name:'Bob'})).body);
     expect((await api('/api/poll',a.token)).status).toBe(403);
     expect(JSON.parse((await api('/api/session',a.token)).body).participants).toHaveLength(1);
-    for (const path of ['/api/remote','/api/internet','/api/participants','/api/obs']) expect((await api(path,a.token,{})).status).toBe(403);
+    for (const path of ['/api/remote','/api/internet','/api/participants','/api/obs','/api/obs/setup']) expect((await api(path,a.token,{})).status).toBe(403);
     await manage(a.id,'approve'); await manage(b.id,'approve');
     expect((await api('/api/poll',a.token)).status).toBe(200);
     expect((await api('/api/command',a.token,{line:':take 3'})).status).toBe(403);

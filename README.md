@@ -1,6 +1,6 @@
-# Deadlock Observer
+# Castlock
 
-Standalone automatic spectator for Deadlock. Runs on the spectator PC, consumes live-events telemetry and directs the game camera. No PUG server, PostgreSQL, Redis, Discord or website is required.
+Standalone automatic spectator for Deadlock (called Deadlock Observer up to v0.1.9). Runs on the spectator PC, consumes live-events telemetry and directs the game camera. No PUG server, PostgreSQL, Redis, Discord or website is required.
 
 ## Setup
 
@@ -15,9 +15,9 @@ On Windows, double-click `observer.cmd` for the guided launcher. It checks the g
 
 ## Desktop app (Windows)
 
-The same launcher in a window, for staff who'd rather not use a terminal. It needs no Node.js, Docker or repository: the app folder holds `Deadlock Observer.exe` (a small Tauri window), `observer.exe` (the observer packed with Node.js) and `live-events.exe` (a Windows build of deadlock-api's live-events). The observer starts live-events and the download-ahead proxy itself, on this PC only.
+The same launcher in a window, for staff who'd rather not use a terminal. It needs no Node.js, Docker or repository: the app folder holds `Castlock.exe` (a small Tauri window), `observer.exe` (the observer packed with Node.js) and `live-events.exe` (a Windows build of deadlock-api's live-events). The observer starts live-events and the download-ahead proxy itself, on this PC only.
 
-To use it, unzip `deadlock-observer-<version>-windows-x64.zip`, keep its files together, and run `Deadlock Observer.exe`. Press Start and answer its questions. Then the control room opens in a second window. The programs aren't signed, so SmartScreen may ask before the first start.
+To use it, unzip `castlock-<version>-windows-x64.zip`, keep its files together, and run `Castlock.exe`. Press Start and answer its questions. Then the control room opens in a second window. The programs aren't signed, so SmartScreen may ask before the first start.
 
 For phone controls, open **Remote room** in the PC control room and press **Create invite link**. Your crew scan the QR code or open the link, type a name and wait; you press **Let them control** or **Watch only**. They install nothing. One person controls the camera at a time, and using a camera control on the PC takes it back. Invites last 30 minutes, and access resets each match. Internet links are experimental: they use Cloudflare Quick Tunnels, with no uptime guarantee. On a trusted Wi-Fi you can share without Cloudflare instead.
 
@@ -34,8 +34,9 @@ node app/scripts/package.mjs
 ```
 
 For a Windows setup installer, run `node app/scripts/setup.mjs` with NSIS 3 installed (or pass `--makensis <path>`).
-It creates `app/dist/Deadlock-Observer-<version>-Setup.exe`, installs for the current user, and adds desktop and Start
-menu shortcuts plus an uninstaller. Settings and recordings in AppData are retained on uninstall. The installer needs
+It creates `app/dist/Castlock-<version>-Setup.exe`, installs for the current user, and adds desktop and Start
+menu shortcuts plus an uninstaller. Over a copy from when the app was called Deadlock Observer, it replaces the old
+program and shortcuts. Settings and recordings in AppData are retained on uninstall. The installer needs
 Microsoft Edge WebView2 already installed. `--skip-build` packages an already-built portable folder.
 
 Starting with v0.1.2, **Updates** checks GitHub on startup and every six hours. When a newer version is available,
@@ -53,7 +54,7 @@ Upload the setup executable, its `.sig`, and `latest.json` to each stable `v<ver
 portable ZIP and checksums. Mark the release latest only when all assets are uploaded. Verify the signature with
 `OBSERVER_TEST_INSTALLER` set to the executable's absolute path and `cargo test --manifest-path app/src-tauri/Cargo.toml -- --ignored`.
 
-`build.mjs` patches that checkout for Windows (`patch.mjs`) and copies `live-events.exe` and deadlock-api's licence into `app/build/`. It also needs `protoc` (or `PROTOC` set to it), and deadlock-api asks for Rust 1.93 or newer (`--old-rust` patches the one line that needs it). `package.mjs` makes `observer.exe` (`bundle-observer.mjs`, Node's single executable applications), builds the window (`cargo build --release` in `app/src-tauri`), and puts everything, with the licences, into `app/dist/Deadlock Observer/` and a zip. `--live-events <file>` takes another `live-events.exe`; `--no-zip` skips the zip. Build outputs are not committed. See the [observer guide](docs/OBSERVER.md#desktop-app) for what the window does and how it is kept apart from the spectator.
+`build.mjs` patches that checkout for Windows (`patch.mjs`) and copies `live-events.exe` and deadlock-api's licence into `app/build/`. It also needs `protoc` (or `PROTOC` set to it), and deadlock-api asks for Rust 1.93 or newer (`--old-rust` patches the one line that needs it). `package.mjs` makes `observer.exe` (`bundle-observer.mjs`, Node's single executable applications), builds the window (`cargo build --release` in `app/src-tauri`), and puts everything, with the licences, into `app/dist/Castlock/` and a zip. `--live-events <file>` takes another `live-events.exe`; `--no-zip` skips the zip. Build outputs are not committed. See the [observer guide](docs/OBSERVER.md#desktop-app) for what the window does and how it is kept apart from the spectator.
 
 ## Commands
 
@@ -64,6 +65,8 @@ npm run observer -- spectate --match <id> --port 2121
 npm run observer -- fetchtest
 npm run observer -- ahead
 ```
+
+**Set up OBS** in the control room adds a match scene with Deadlock and the overlay, a replay scene and clip saving to the OBS on your PC, and leaves your own scenes as they are. It has been tried with a real OBS, not yet with Deadlock running or during a stream.
 
 With OBS's WebSocket server and replay buffer on, the control room can save a clip of each fight the camera showed, play it on stream as a replay, or several in a row as a reel (**Top plays** picks the match's best), and switch scenes ([how](docs/OBSERVER.md#obs-fight-clips-and-scenes)). Clips have been saved during a live match. Replays and the reel are tested with a real OBS that wasn't streaming, not yet during a live match. Replay titles and their transition have not been tried in a real OBS yet. **Pre-show check** looks at the game, OBS, the overlay and clips, and says how to fix what isn't ready.
 

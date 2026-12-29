@@ -273,6 +273,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "castlock-app"
+version = "0.2.0"
+dependencies = [
+ "base64 0.22.1",
+ "minisign-verify",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-updater",
+ "windows-sys 0.59.0",
+]
+
+[[package]]
 name = "cc"
 version = "1.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -522,20 +536,6 @@ dependencies = [
  "libc",
  "libdbus-sys",
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "deadlock-observer-app"
-version = "0.1.9"
-dependencies = [
- "base64 0.22.1",
- "minisign-verify",
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
- "tauri-plugin-updater",
- "windows-sys 0.59.0",
 ]
 
 [[package]]

@@ -6,7 +6,7 @@
   <meta name="referrer" content="no-referrer">
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#0f0d0a">
-  <title>Control room · Deadlock Observer</title>
+  <title>Control room · Castlock</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 2 4 8v9c0 6.5 5 11.5 12 13 7-1.5 12-6.5 12-13V8Z' fill='%2315120e' stroke='%23d4a24c' stroke-width='2'/%3E%3Cpath d='M8 16.5s3-4.5 8-4.5 8 4.5 8 4.5-3 4.5-8 4.5-8-4.5-8-4.5Z' fill='none' stroke='%23ece2cc' stroke-width='1.8'/%3E%3Ccircle cx='16' cy='16.5' r='2.4' fill='%23d4a24c'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/scenes.css">
@@ -32,7 +32,7 @@
   </svg>
 
   <a class="skip" href="#controls">Skip to the camera buttons</a>
-  <h1 class="sr">Deadlock Observer control room</h1>
+  <h1 class="sr">Castlock control room</h1>
   <header class="bar">
     <div class="clock"><span class="sr">Game time on screen:</span> <span id="f-clock">–:––</span></div>
     <nav class="tabs" aria-label="Screens">
@@ -50,12 +50,13 @@
     <section id="menu-host" aria-labelledby="mn-h">
       <h2 id="mn-h">Before the show</h2>
       <div class="menu-list">
+        <button type="button" class="btn os-open">Set up OBS</button>
         <button type="button" id="check-open" class="btn">Pre-show check</button>
         <button type="button" id="ms-open" class="btn">Match setup</button>
         <button type="button" id="ov-copy" class="btn">Copy OBS link</button>
         <button type="button" id="phone-open" class="btn" hidden>Remote room</button>
       </div>
-      <p class="muted">The OBS link goes in a Browser source on this PC, 1920 wide and 1080 high.</p>
+      <p class="muted">Set up OBS adds the scenes, the overlay and clip saving for you. To do it by hand, copy the OBS link into a Browser source, 1920 wide and 1080 high.</p>
     </section>
     <section aria-labelledby="mn-cuts">
       <h2 id="mn-cuts">Cuts reach the screen</h2>
@@ -205,6 +206,7 @@
 
   <div id="gate" class="gate" role="status" hidden>
     <h2 id="gate-h">Roster check</h2><p id="gate-text"></p><p id="gate-more" class="muted"></p>
+    <button type="button" id="gate-obs" class="btn btn-primary os-open" hidden>Set up OBS</button>
   </div>
 
   <section id="remote-banner" class="remote-banner" data-kind="wait" hidden>
@@ -258,6 +260,7 @@
           <button type="button" id="b-replay-setup" class="chip-btn" data-cmd=":replay setup" title="Adds one scene to OBS, called Observer Replay, that plays clips on stream. Your own scenes stay as they are (:replay setup)" hidden>Set up replays</button>
           <button type="button" id="b-replay-last" class="chip-btn" data-cmd=":replay last" title="Play the newest clip on stream, without sound, then go back to this scene (:replay last)" hidden>Play last</button>
           <button type="button" id="b-autoclips" class="chip-btn sw" data-cmd=":clips auto on" aria-pressed="false" title="Save each fight the camera shows, once it's over on screen (:clips auto on / off)" hidden>Clip fights</button>
+          <button type="button" id="os-clips" class="chip-btn btn-primary os-open" hidden>Set up OBS</button>
           <button type="button" id="obs-open" class="chip-btn" hidden>Connect OBS</button>
         </div>
       </header>
@@ -330,6 +333,30 @@
         <button type="submit" class="btn btn-primary">Connect</button>
         <button type="button" id="obs-off" class="btn btn-danger" hidden>Disconnect</button>
         <button type="button" id="obs-close" class="btn btn-ghost">Cancel</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="os-dialog" aria-labelledby="os-dh">
+    <form id="os-form" autocomplete="off">
+      <h2 id="os-dh">Set up OBS</h2>
+      <div id="os-before">
+        <p>Open OBS, then press the button. It adds what is missing:</p>
+        <ul class="os-adds">
+          <li><b>A match scene</b> with Deadlock and the overlay</li>
+          <li><b>A replay scene</b> that plays saved clips</li>
+          <li><b>Clip saving</b> for the last 45 seconds or more</li>
+        </ul>
+        <p class="muted">Your own scenes stay as they are. To connect, it uses the password saved in OBS on this PC. If you aren't streaming or recording, OBS switches to the new scene.</p>
+      </div>
+      <p id="os-sum" role="status"></p>
+      <ul id="os-list" class="ck-list"></ul>
+      <div id="os-pass" hidden>
+        <label for="os-password" class="label">OBS password</label>
+        <input id="os-password" class="input" type="password" autocomplete="off" maxlength="500">
+      </div>
+      <div class="obs-buttons">
+        <button type="submit" id="os-go" class="btn btn-primary">Set up OBS</button>
+        <button type="button" id="os-close" class="btn btn-ghost">Close</button>
       </div>
     </form>
   </dialog>
