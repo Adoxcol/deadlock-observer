@@ -131,6 +131,24 @@ function drawPopups(list) {
   });
 }
 
+/** An item just bought: its line never changes, so it is drawn once. */
+function buyLine({ id, who, item }) {
+  const face = make('span', 'badge'); badge(face, { ...who, alive: true }, 'icon'); const pic = make('span', 'pic'); icon(pic, item.id);
+  const node = make('div', `buy ${item.kind} ${who.team === 2 ? 'amber' : 'sapphire'}`, face, make('b', '', who.name ?? who.hero ?? '?'), pic,
+    make('span', 'what', make('span', '', item.name), make('small', '', make('b', '', ...unit(souls(item.cost))), KINDS.find(([k]) => k === item.kind)[1])));
+  node.dataset.id = id;
+  return node;
+}
+function drawBought(list) {
+  const box = $('bought');
+  for (const node of [...box.children]) if (!list.some((p) => p.id === node.dataset.id)) node.remove();
+  list.forEach((p, i) => {
+    const old = [...box.children].find((x) => x.dataset.id === p.id); const node = old ?? buyLine(p);
+    if (box.children[i] !== node) box.insertBefore(node, box.children[i] ?? null);
+    if (!old) { const name = node.querySelector(':scope > b'); fitName(name, name.textContent, 21, 15, 12); }
+  });
+}
+
 /** A kill's line never changes, so it is drawn once. */
 function killLine(k) {
   const face = (h, alive) => { const b = make('span', 'badge'); badge(b, { ...h, alive }, 'icon'); return b; };
@@ -314,11 +332,11 @@ async function poll() {
     if (view.show !== setupIs) { setup = await get('/api/overlay/show'); setupIs = view.show; }
     stage = { scene: view.stage.scene, endsAt: view.stage.left === null ? null : Date.now() + view.stage.left * 1000 };
     const strip = view.strip ?? null;
-    drawBar(view.bar); drawStrip(strip, setup); drawCard(strip ? null : view.card); drawPopups(view.popups ?? []); drawFeed(view.feed ?? []); drawMap(strip ? null : view.map); drawMapBase(view.mapBase); drawNames(!!view.stage.names);
+    drawBar(view.bar); drawStrip(strip, setup); drawCard(strip ? null : view.card); drawPopups(view.popups ?? []); drawBought(view.items ?? []); drawFeed(view.feed ?? []); drawMap(strip ? null : view.map); drawMapBase(view.mapBase); drawNames(!!view.stage.names);
     freshAt = Date.now();
   } catch {
     // The observer is off, and comes back on the same address.
-    if (Date.now() - freshAt > STALE_MS) { drawBar(null); drawStrip(null); drawCard(null); drawPopups([]); drawFeed([]); drawMap(null); drawNames(false); }
+    if (Date.now() - freshAt > STALE_MS) { drawBar(null); drawStrip(null); drawCard(null); drawPopups([]); drawBought([]); drawFeed([]); drawMap(null); drawNames(false); }
   }
   showScene();
   setTimeout(poll, POLL_MS);

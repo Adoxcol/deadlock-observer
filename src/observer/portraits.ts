@@ -95,13 +95,18 @@ async function image(url: string, fetchImpl: typeof fetch): Promise<Portrait | n
 export type AbilityKit = readonly [number, number, number, number];
 export const ITEM_KINDS = ['weapon', 'vitality', 'spirit'] as const;
 export type ItemKind = (typeof ITEM_KINDS)[number];
-/** Abilities, items and the map for the overlay. `kit`, `itemKind`, `itemCost` and `mapRadius` answer null until their lists have loaded, which the first question starts. */
+/** Abilities, items and the map for the overlay. `kit`, `itemKind`, `itemCost`, `itemName` and `mapRadius` answer null until their lists have loaded, which the first question starts. */
 export interface GameArt {
   kit(heroId: number): AbilityKit | null;
   itemKind(id: number): ItemKind | null;
   /** An item's full price in souls. */
   itemCost(id: number): number | null;
+  itemName(id: number): string | null;
+  /** The items it is an upgrade of; empty without any. */
+  itemParts(id: number): readonly number[];
   icon(id: number): Promise<Portrait | null>;
+  /** Fetches these icons ahead, one at a time: a scene can need seventy at once, and they would come in one by one on stream. */
+  warm(ids: Iterable<number>): void;
   /** World units from the map's centre to the edge of its picture. */
   mapRadius(): number | null;
   map(): Promise<Portrait | null>;
@@ -113,12 +118,12 @@ export type LanePath = Array<[number, number]>;
 
 /**
  * Abilities and items from `GET {apiUrl}/v1/assets/heroes` (`items.signature1` to `signature4`, class names) and
- * `/v1/assets/items` (about 7 MB; only IDs, kinds and icon addresses are kept). Checked 2026-12-28 against two
+ * `/v1/assets/items` (about 7 MB; only IDs, names, kinds, prices, what each is upgraded from and icon addresses are kept). Checked 2026-12-28 against two
  * recordings: every hero's four and every item in them resolved. The minimap's picture and size are from `/v1/assets/map`.
  */
 export function gameArt(apiUrl: string, fetchImpl: typeof fetch = fetch, now: () => number = Date.now): GameArt {
   const base = apiUrl.replace(/\/+$/, '');
-  interface Loaded { kits: Map<number, AbilityKit>; kinds: Map<number, ItemKind>; costs: Map<number, number>; urls: Map<number, string> }
+  interface Loaded { kits: Map<number, AbilityKit>; kinds: Map<number, ItemKind>; costs: Map<number, number>; names: Map<number, string>; parts: Map<number, number[]>; urls: Map<number, string> }
   let loaded: Loaded | null = null;
   const get = async (path: string) => {
     const res = await fetchImpl(`${base}/v1/assets/${path}`, { signal: AbortSignal.timeout(30_000) });
@@ -128,17 +133,19 @@ export function gameArt(apiUrl: string, fetchImpl: typeof fetch = fetch, now: ()
   const load = retrying(async () => {
     const [heroes, items] = await Promise.all([get('heroes'), get('items')]);
     if (!heroes || !items) return null;
-    const out: Loaded = { kits: new Map(), kinds: new Map(), costs: new Map(), urls: new Map() };
-    const byClass = new Map<unknown, number>();
+    const out: Loaded = { kits: new Map(), kinds: new Map(), costs: new Map(), names: new Map(), parts: new Map(), urls: new Map() };
+    const byClass = new Map<unknown, number>(); const itemClass = new Map<unknown, number>();
     for (const x of items) {
       if (typeof x?.id !== 'number') continue;
       if (x.type === 'ability') byClass.set(x.class_name, x.id);
       const kind = ITEM_KINDS.find((k) => k === x.item_slot_type);
-      if (x.type === 'upgrade' && kind) out.kinds.set(x.id, kind);
+      if (x.type === 'upgrade' && kind) { out.kinds.set(x.id, kind); itemClass.set(x.class_name, x.id); }
+      if (x.type === 'upgrade' && typeof x.name === 'string' && x.name) out.names.set(x.id, x.name);
       if (typeof x.cost === 'number' && x.cost >= 0) out.costs.set(x.id, x.cost);
       const url = [x.shop_image_webp, x.shop_image, x.image_webp, x.image].find((u) => typeof u === 'string' && /^https:\/\//i.test(u));
       if (url) out.urls.set(x.id, url as string);
     }
+    for (const x of items) if (typeof x?.id === 'number' && Array.isArray(x.component_items)) out.parts.set(x.id, x.component_items.flatMap((c) => itemClass.get(c) ?? []));
     for (const h of heroes) {
       const own = h?.items as Record<string, unknown> | null | undefined;
       const kit = [1, 2, 3, 4].map((n) => byClass.get(own?.[`signature${n}`]));
@@ -161,17 +168,22 @@ export function gameArt(apiUrl: string, fetchImpl: typeof fetch = fetch, now: ()
   const mapPicture = retrying(async () => { const url = await mapInfo(); return url === null ? null : image(url, fetchImpl); }, now);
 
   const icons = new Map<number, () => Promise<Portrait | null>>();
+  const icon = async (id: number) => {
+    const url = (await load())?.urls.get(id);
+    if (!url) return null;
+    let one = icons.get(id);
+    if (!one) { one = retrying(() => image(url, fetchImpl), now); icons.set(id, one); }
+    return one();
+  };
+  const warmed = new Set<number>(); let warming: Promise<unknown> = Promise.resolve();
   return {
     kit: (heroId) => ready()?.kits.get(heroId) ?? null,
     itemKind: (id) => ready()?.kinds.get(id) ?? null,
     itemCost: (id) => ready()?.costs.get(id) ?? null,
-    icon: async (id) => {
-      const url = (await load())?.urls.get(id);
-      if (!url) return null;
-      let one = icons.get(id);
-      if (!one) { one = retrying(() => image(url, fetchImpl), now); icons.set(id, one); }
-      return one();
-    },
+    itemName: (id) => ready()?.names.get(id) ?? null,
+    itemParts: (id) => ready()?.parts.get(id) ?? [],
+    icon,
+    warm: (ids) => { for (const id of ids) if (!warmed.has(id)) { warmed.add(id); warming = warming.then(() => icon(id)); } },
     mapRadius: () => { if (radius === null) void mapInfo(); return radius; },
     map: mapPicture,
     mapLanes: () => lanes,

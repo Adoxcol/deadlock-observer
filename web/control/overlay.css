@@ -73,6 +73,23 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: transparent;
 .popup span { flex: none; padding: 0 16px; background: var(--dark); color: #fff; }
 @keyframes pop { from { opacity: 0; transform: translateY(-14px); } }
 
+/* Dear items just bought, newest on top. Beside the pop-ups in the middle, which reach to 635 px. */
+.bought { position: absolute; left: 40px; top: 128px; display: grid; justify-items: start; gap: 5px; }
+.buy { max-width: 580px; height: 48px; display: flex; animation: pop .25s ease-out; white-space: nowrap; }
+.buy .badge { width: 48px; height: 48px; }
+.buy > b { max-width: 180px; align-content: center; padding: 0 12px; overflow: hidden; text-overflow: ellipsis; background: var(--team); font: 900 21px/1.1 var(--display); }
+.buy .pic { position: relative; flex: none; width: 48px; height: 48px; background: var(--dark); }
+.buy .pic img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.buy .pic::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 5px; background: var(--kind); }
+.buy .what { min-width: 0; padding: 4px 13px 0 10px; background: var(--dark); color: #fff; font: 900 18px/1.2 var(--display); }
+.buy .what > span { display: block; overflow: hidden; text-overflow: ellipsis; }
+.buy small { display: flex; align-items: baseline; gap: 8px; color: var(--kind); font: 700 15px/1.05 var(--sans); }
+.buy small b { color: var(--souls); font: 700 19px/1 var(--num); }
+.buy small small { display: inline; margin: 0; color: inherit; font: 600 .62em/1 var(--num); }
+.buy.weapon { --kind: var(--gun); }
+.buy.vitality { --kind: var(--vitality); }
+.buy.spirit { --kind: var(--spirit); }
+
 /* The last kills, newest on top: killer (with who helped), then the victim. */
 .feed { position: absolute; right: 40px; top: 128px; display: grid; justify-items: end; gap: 5px; }
 .kill { display: flex; height: 40px; animation: pop .25s ease-out; font: 900 21px/40px var(--display); white-space: nowrap; }

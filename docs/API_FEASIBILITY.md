@@ -59,6 +59,7 @@ GC broadcast → so it is subject to the live/url spectate quota and to whatever
 | Team score | ✅ | `team.score` |
 | Objectives | ✅ | `destroyable_building`, `boss_tier2/3`, `mid_boss`, `trooper_barrack_boss` health → infer destruction on `_deleted` / health 0 |
 | Kill feed | ✅ | `hero_killed` |
+| Item purchases | ✅ inferred | `upgrades` lists the item IDs a hero holds; no event says when one was bought, so it is an ID that wasn't in the update before. In recordings of 162302889 and 148478851 nobody held more than 12, an upgrade's parts left the list as it came, and one purchase was undone 2 s later |
 | Match completion | ✅ | `end` event |
 | Positions | ✅ | `player_pawn.position` — **competitive-integrity risk**; never forwarded to public clients |
 | Spectator delay | ⚠️ | not documented; broadcast is inherently delayed (Source 2 tv_delay). Display "delay unknown" + our own configurable public delay |
