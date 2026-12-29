@@ -98,7 +98,7 @@ const readme = [
   '',
   'Where it keeps things',
   '  %APPDATA%\\com.deadlockpugs.observer: settings (observer-settings.json), recordings, live-events.log and the',
-  '  API key you saved. The folder button in the app opens it. Online services are deadlock-api (match lookups,',
+  '  API key you saved. The app\'s Menu opens it. Online services are deadlock-api (match lookups,',
   '  hero portraits) and Valve\'s broadcast relay. Optional internet sharing sends approved guests telemetry through Cloudflare.',
   '',
   'Keep these files together: the app runs observer.exe and live-events.exe from its own folder, and the control',

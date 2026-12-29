@@ -22,6 +22,13 @@
     <symbol id="i-overview" viewBox="0 0 48 48"><path d="M4 4h15v6H10v9H4zM29 4h15v15h-6v-9h-9zM4 29h6v9h9v6H4zM38 29h6v15H29v-6h9zM18 18h12v12H18z"/></symbol>
     <symbol id="i-kill" viewBox="0 0 48 48"><path fill-rule="evenodd" d="M21 2h6v6.300a16 16 0 0 1 12.700 12.700H46v6h-6.300A16 16 0 0 1 27 39.700V46h-6v-6.300A16 16 0 0 1 8.300 27H2v-6h6.300A16 16 0 0 1 21 8.300zM24 14a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 6a4 4 0 1 1 0 8 4 4 0 0 1 0-8z"/></symbol>
     <symbol id="i-clip" viewBox="0 0 48 48"><path fill-rule="evenodd" d="M4 8h40v32H4zM8 12v5h5v-5zM8 21v6h5v-6zM8 31v5h5v-5zM35 12v5h5v-5zM35 21v6h5v-6zM35 31v5h5v-5zM19 16v16l13-8z"/></symbol>
+    <symbol id="i-names" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.2" d="M3 6h18v12H3zM7 15c0-3 6-3 6 0M10 9.5v.1M16 10h2M16 14h2"/></symbol>
+    <symbol id="i-lead" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.2" d="M3 18l6-7 4 3 8-9M15 5h6v6"/></symbol>
+    <symbol id="i-duel" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.2" d="M7 8a3 3 0 1 0 .1 0M17 8a3 3 0 1 0 .1 0M2 20c0-6 10-6 10 0M12 20c0-6 10-6 10 0"/></symbol>
+    <symbol id="i-build" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.2" d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/></symbol>
+    <symbol id="i-put" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.2" d="M4 12h15M13 6l6 6-6 6"/></symbol>
+    <symbol id="i-wait" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.2" d="M6 11h12v9H6zM8 11V8a4 4 0 0 1 8 0v3"/></symbol>
+    <symbol id="i-ask" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.2" d="M12 5v14M5 12h14"/></symbol>
   </svg>
 
   <a class="skip" href="#controls">Skip to the camera buttons</a>
@@ -77,53 +84,123 @@
   <div id="replay-row" class="replay-row" hidden><b>Replay</b><span id="replay-what" class="replay-what"></span><button type="button" id="b-replay-back" class="btn" data-cmd=":replay back" title="Go back to the scene before the replay (:replay back)">Back to live</button></div>
 
   <section id="stream-bar" class="stream" aria-label="Stream" hidden>
-    <div class="scene-cols">
-      <div role="group" aria-labelledby="sg-live"><h2 id="sg-live">Live</h2>
-        <button type="button" class="pick" data-scene="live">Live match</button>
-        <button type="button" id="st-names" class="pick" aria-pressed="false" title="Shows the casters' names over the live match for 12 seconds">Caster names</button>
-        <button type="button" id="st-lead" class="pick" aria-pressed="false" title="Shows the souls lead so far over the live match for 20 seconds, in the place of the player card and the map">Souls lead</button>
-        <button type="button" id="st-duel" class="pick" aria-pressed="false" title="Shows two players side by side over the live match for 20 seconds. You choose them first">Head to head</button>
-        <button type="button" id="st-build" class="pick" aria-pressed="false" title="Shows one player's items over the live match for 20 seconds. You choose the player first">Player's build</button>
+    <div class="screens">
+      <section class="screen-now" aria-labelledby="now-h">
+        <h2 id="now-h"><span class="dot" aria-hidden="true"></span>On stream now: <span id="now-name">Live match</span> <span id="now-left"></span></h2>
+        <div id="now-screen" class="screen">
+          <p id="now-none" hidden>No match is on stream yet</p>
+          <span id="now-strip" class="now-strip" hidden></span>
+          <div id="now-stage" aria-hidden="true" inert></div>
+          <div id="overlay-row" class="pieces" role="group" aria-label="Shown over the match. Press a piece to hide or show it" hidden>
+          <button type="button" id="b-ov-bar" class="piece" aria-pressed="false" title="Team names, heroes, souls and the match clock, at the top of the stream">Team bar</button>
+          <button type="button" id="b-ov-items" class="piece" aria-pressed="false" title="Items of 6,400 souls or more as they are bought, at the top left of the stream for a few seconds" hidden>Item pop-ups</button>
+          <button type="button" id="b-ov-popups" class="piece" aria-pressed="false" title="Objectives a team wins, under the team bar for a few seconds">Pop-ups</button>
+          <button type="button" id="b-ov-feed" class="piece" aria-pressed="false" title="The last kills, at the top right of the stream">Kill feed</button>
+          <button type="button" id="b-ov-fights" class="piece" aria-pressed="false" title="After a fight of three kills or more: who won it, kills, damage and souls, at the top left of the stream for 10 seconds" hidden>Fight recap</button>
+          <button type="button" id="b-ov-card" class="piece" aria-pressed="false" title="The hero on camera, at the bottom left of the stream">Player card</button>
+          <button type="button" id="b-ov-map" class="piece" aria-pressed="false" title="The map with every living hero, at the bottom right of the stream" hidden>Minimap</button>
+          </div>
+        </div>
+      </section>
+      <div class="put">
+        <button type="button" id="sd-put" class="btn btn-go"><svg aria-hidden="true"><use href="#i-put"/></svg><span id="sd-put-text">Put on stream</span></button>
+        <button type="button" id="st-back" class="btn" title="Takes the full-screen scene off and shows the game again">Back to live match</button>
+        <button type="button" id="st-more" class="btn" title="Adds a minute to the countdown on stream" hidden>Add a minute</button>
       </div>
-      <div role="group" aria-labelledby="sg-before"><h2 id="sg-before">Before</h2>
-        <button type="button" class="pick" data-scene="soon">Starting soon</button>
-        <button type="button" class="pick" data-scene="casters">Casters</button>
-        <button type="button" class="pick" data-scene="matchup">Match-up</button>
-        <button type="button" class="pick" data-scene="key">Key players</button>
-      </div>
-      <div role="group" aria-labelledby="sg-break"><h2 id="sg-break">Break</h2>
-        <button type="button" class="pick" data-scene="break">Break</button>
-        <button type="button" class="pick" data-scene="story">Turning points</button>
-        <button type="button" class="pick" data-scene="fight">Team fight</button>
-        <button type="button" class="pick" data-scene="builds">Builds</button>
-        <button type="button" class="pick" data-scene="versus">Build against build</button>
-        <button type="button" class="pick" data-scene="timeline">Build timeline</button>
-      </div>
-      <div role="group" aria-labelledby="sg-after"><h2 id="sg-after">After</h2>
-        <button type="button" class="pick" data-scene="result">Game result</button>
-        <button type="button" class="pick" data-scene="mvp">MVP</button>
-        <button type="button" class="pick" data-scene="winner">Series winner</button>
-      </div>
+      <section class="screen-next" aria-labelledby="next-h">
+        <h2 id="next-h" role="status">Next: <span id="sd-name"></span></h2>
+        <div id="sd-preview" class="screen"><p id="sd-game"></p><div id="sd-stage" aria-hidden="true" inert></div><div id="sd-over" aria-hidden="true" inert></div></div>
+      </section>
     </div>
-    <div class="stream-foot">
-      <p class="muted">A scene opens as a preview first. Nothing changes on stream until you press Put on stream.</p>
-      <button type="button" id="st-more" class="chip-btn" hidden>Add a minute to the countdown</button>
+    <div class="strip" role="group" aria-label="Choose what comes next">
+      <div role="group" aria-labelledby="sg-live" class="of-1"><h2 id="sg-live">Live</h2><div>
+        <button type="button" class="tile" data-pick="live" aria-pressed="false"><span class="tile-pic" aria-hidden="true" inert><span class="tile-game"></span></span><span class="tile-name">Live match</span><span class="tile-air" hidden>On stream</span></button>
+      </div></div>
+      <div role="group" aria-labelledby="sg-before" class="of-4"><h2 id="sg-before">Before</h2><div>
+        <button type="button" class="tile" data-pick="soon" aria-pressed="false"><span class="tile-pic" aria-hidden="true" inert><span class="tile-stage"></span></span><span class="tile-name">Starting soon</span><span class="tile-air" hidden>On stream</span></button>
+        <button type="button" class="tile" data-pick="casters" aria-pressed="false"><span class="tile-pic" aria-hidden="true" inert><span class="tile-stage"></span></span><span class="tile-name">Casters</span><span class="tile-air" hidden>On stream</span></button>
+        <button type="button" class="tile" data-pick="matchup" aria-pressed="false"><span class="tile-pic" aria-hidden="true" inert><span class="tile-stage"></span></span><span class="tile-name">Match-up</span><span class="tile-air" hidden>On stream</span></button>
+        <button type="button" class="tile" data-pick="key" aria-pressed="false"><span class="tile-pic" aria-hidden="true" inert><span class="tile-stage"></span></span><span class="tile-name">Key players</span><span class="tile-air" hidden>On stream</span></button>
+      </div></div>
+      <div role="group" aria-labelledby="sg-break" class="of-6"><h2 id="sg-break">Break</h2><div>
+        <button type="button" class="tile" data-pick="break" aria-pressed="false"><span class="tile-pic" aria-hidden="true" inert><span class="tile-stage"></span></span><span class="tile-name">Break</span><span class="tile-air" hidden>On stream</span></button>
+        <button type="button" class="tile" data-pick="story" aria-pressed="false"><span class="tile-pic" aria-hidden="true" inert><span class="tile-stage"></span></span><span class="tile-name">Turning points</span><span class="tile-air" hidden>On stream</span></button>
+        <button type="button" class="tile" data-pick="fight" aria-pressed="false"><span class="tile-pic" aria-hidden="true" inert><span class="tile-stage"></span></span><span class="tile-name">Team fight</span><span class="tile-air" hidden>On stream</span></button>
+        <button type="button" class="tile" data-pick="builds" aria-pressed="false"><span class="tile-pic" aria-hidden="true" inert><span class="tile-stage"></span></span><span class="tile-name">Builds</span><span class="tile-air" hidden>On stream</span></button>
+        <button type="button" class="tile" data-pick="versus" aria-pressed="false"><span class="tile-pic" aria-hidden="true" inert><span class="tile-stage"></span></span><span class="tile-name">Build against build</span><span class="tile-air" hidden>On stream</span></button>
+        <button type="button" class="tile" data-pick="timeline" aria-pressed="false"><span class="tile-pic" aria-hidden="true" inert><span class="tile-stage"></span></span><span class="tile-name">Build timeline</span><span class="tile-air" hidden>On stream</span></button>
+      </div></div>
+      <div role="group" aria-labelledby="sg-after" class="of-3"><h2 id="sg-after">After</h2><div>
+        <button type="button" class="tile" data-pick="result" aria-pressed="false"><span class="tile-pic" aria-hidden="true" inert><span class="tile-stage"></span></span><span class="tile-name">Game result</span><span class="tile-air" hidden>On stream</span></button>
+        <button type="button" class="tile" data-pick="mvp" aria-pressed="false"><span class="tile-pic" aria-hidden="true" inert><span class="tile-stage"></span></span><span class="tile-name">MVP</span><span class="tile-air" hidden>On stream</span></button>
+        <button type="button" class="tile" data-pick="winner" aria-pressed="false"><span class="tile-pic" aria-hidden="true" inert><span class="tile-stage"></span></span><span class="tile-name">Series winner</span><span class="tile-air" hidden>On stream</span></button>
+      </div></div>
     </div>
-    <div id="overlay-row" class="opts" role="group" aria-labelledby="ov-h" hidden>
-      <h2 id="ov-h">Shown over the match</h2>
-      <div class="scene-list">
-      <button type="button" id="b-ov-bar" class="chip-btn sw" aria-pressed="false" title="Team names, heroes, souls and the match clock, at the top of the stream">Team bar</button>
-      <button type="button" id="b-ov-card" class="chip-btn sw" aria-pressed="false" title="The hero on camera, at the bottom left of the stream">Player card</button>
-      <button type="button" id="b-ov-popups" class="chip-btn sw" aria-pressed="false" title="Objectives a team wins, under the team bar for a few seconds">Pop-ups</button>
-      <button type="button" id="b-ov-items" class="chip-btn sw" aria-pressed="false" title="Items of 6,400 souls or more as they are bought, at the top left of the stream for a few seconds" hidden>Item pop-ups</button>
-      <button type="button" id="b-ov-fights" class="chip-btn sw" aria-pressed="false" title="After a fight of three kills or more: who won it, kills, damage and souls, at the top left of the stream for 10 seconds" hidden>Fight recap</button>
-      <button type="button" id="b-ov-feed" class="chip-btn sw" aria-pressed="false" title="The last kills, at the top right of the stream">Kill feed</button>
-      <button type="button" id="b-ov-map" class="chip-btn sw" aria-pressed="false" title="The map with every living hero, at the bottom right of the stream" hidden>Minimap</button>
-      <button type="button" id="b-gamehud" class="chip-btn sw" aria-pressed="false" title="Hides Deadlock's own team bar, items, abilities and minimap during the match, so they don't show around the overlay">Hide game display</button>
+    <div class="stream-low">
+      <div class="over-match">
+        <div class="over-note"><p id="ov-note" class="clips-note" role="status"></p>
+        <button type="button" id="b-gamehud" class="chip-btn sw" aria-pressed="false" title="Hides Deadlock's own team bar, items, abilities and minimap during the match, so they don't show around the overlay" hidden>Hide the game's own display</button></div>
+        <h2>Show for a moment</h2>
+        <div class="moments">
+          <button type="button" id="st-names" class="moment" aria-pressed="false" title="Shows the casters' names over the live match for 12 seconds"><svg aria-hidden="true"><use href="#i-names"/></svg><span><b>Caster names</b><small>12 seconds</small></span></button>
+          <button type="button" id="st-lead" class="moment" aria-pressed="false" title="Shows the souls lead so far over the live match for 20 seconds, in the place of the player card and the map"><svg aria-hidden="true"><use href="#i-lead"/></svg><span><b>Souls lead</b><small>20 seconds</small></span></button>
+          <button type="button" id="st-duel" class="moment" aria-pressed="false" title="Shows two players side by side over the live match for 20 seconds. You choose them first"><svg aria-hidden="true"><use href="#i-duel"/></svg><span><b>Head to head</b><small>Pick two players first</small></span></button>
+          <button type="button" id="st-build" class="moment" aria-pressed="false" title="Shows one player's items over the live match for 20 seconds. You choose the player first"><svg aria-hidden="true"><use href="#i-build"/></svg><span><b>Player's build</b><small>Pick a player first</small></span></button>
+        </div>
+        <div id="scenes-row" role="group" aria-labelledby="os-h" hidden><h2 id="os-h">OBS scene</h2><div id="scenes" class="scene-list"></div></div>
       </div>
-      <p id="ov-note" class="clips-note" role="status"></p>
+      <form id="scene-form" class="scene-fields" autocomplete="off" aria-labelledby="next-h">
+        <p id="sd-error" class="obs-error" role="alert"></p>
+        <p id="sd-hint"></p>
+        <div id="sd-fields" class="scene-fields">
+          <div id="sd-timer">
+            <label class="label" for="sd-minutes">Countdown, minutes</label>
+            <input id="sd-minutes" class="input" type="number" min="1" max="180" step="1" placeholder="None">
+          </div>
+          <div id="sd-mvp">
+            <label class="label" for="sd-mvp-who">Player</label>
+            <select id="sd-mvp-who" class="input"></select>
+          </div>
+          <div id="sd-key">
+            <label class="label" id="sd-key-amber-l" for="sd-key-amber"></label>
+            <select id="sd-key-amber" class="input"></select>
+            <label class="label" id="sd-key-sapphire-l" for="sd-key-sapphire"></label>
+            <select id="sd-key-sapphire" class="input"></select>
+          </div>
+          <div id="sd-one">
+            <label class="label" for="sd-one-who">Player</label>
+            <select id="sd-one-who" class="input"></select>
+          </div>
+          <div id="sd-fight">
+            <label class="label" for="sd-fight-which">Fight</label>
+            <select id="sd-fight-which" class="input"></select>
+          </div>
+          <div id="sd-casters" role="group" aria-label="Casters">
+            <div class="caster-row"><input class="input" maxlength="40" placeholder="Name" aria-label="Caster 1, name" spellcheck="false"><input class="input" maxlength="40" placeholder="Role" aria-label="Caster 1, role" spellcheck="false"><label class="gr-check"><input type="checkbox" checked aria-label="Caster 1, webcam"> Webcam</label></div>
+            <div class="caster-row"><input class="input" maxlength="40" placeholder="Name" aria-label="Caster 2, name" spellcheck="false"><input class="input" maxlength="40" placeholder="Role" aria-label="Caster 2, role" spellcheck="false"><label class="gr-check"><input type="checkbox" checked aria-label="Caster 2, webcam"> Webcam</label></div>
+            <div class="caster-row"><input class="input" maxlength="40" placeholder="Name" aria-label="Caster 3, name" spellcheck="false"><input class="input" maxlength="40" placeholder="Role" aria-label="Caster 3, role" spellcheck="false"><label class="gr-check"><input type="checkbox" checked aria-label="Caster 3, webcam"> Webcam</label></div>
+            <div class="caster-row"><input class="input" maxlength="40" placeholder="Name" aria-label="Caster 4, name" spellcheck="false"><input class="input" maxlength="40" placeholder="Role" aria-label="Caster 4, role" spellcheck="false"><label class="gr-check"><input type="checkbox" checked aria-label="Caster 4, webcam"> Webcam</label></div>
+          </div>
+          <div id="sd-words" class="scene-fields">
+          <label class="label" for="sd-event">Event</label>
+          <input id="sd-event" class="input" maxlength="60" spellcheck="false">
+          <label class="label" for="sd-round">Round</label>
+          <input id="sd-round" class="input" maxlength="40" placeholder="Semifinal" spellcheck="false">
+          </div>
+        </div>
+        <div id="gr" class="scene-fields" hidden>
+          <p id="gr-seen" role="status"></p>
+          <label class="label" for="gr-time">Length</label>
+          <input id="gr-time" class="input" placeholder="38:05" maxlength="8" inputmode="numeric" spellcheck="false">
+          <label class="gr-check"><input id="gr-stats" type="checkbox"> Show the players' stats</label>
+          <span class="label">Who won?</span>
+          <button type="button" id="gr-amber" class="btn gr-win amber"></button>
+          <button type="button" id="gr-sapphire" class="btn gr-win sapphire"></button>
+          <p class="muted">Pressing one adds the game to the list and to the series score.</p>
+          <ol id="gr-list" class="gr-list"></ol>
+        </div>
+      </form>
     </div>
-    <div id="scenes-row" class="opts" role="group" aria-labelledby="os-h" hidden><h2 id="os-h">OBS scene</h2><div id="scenes" class="scene-list"></div></div>
   </section>
 
   <div id="gate" class="gate" role="status" hidden>
@@ -264,89 +341,6 @@
       <button type="button" id="ck-again" class="btn btn-primary">Check again</button>
       <button type="button" id="ck-close" class="btn btn-ghost">Close</button>
     </div>
-  </dialog>
-  <dialog id="scene-dialog" aria-labelledby="sd-h">
-    <form id="scene-form" autocomplete="off">
-      <h2 id="sd-h">Scenes</h2>
-      <p>The preview shows what viewers will see. Nothing changes on stream until you press Put on stream.</p>
-      <div class="st-scenes" role="group" aria-label="Scene">
-        <button type="button" class="chip-btn" data-pick="live">Live match</button>
-        <button type="button" class="chip-btn" data-pick="soon">Starting soon</button>
-        <button type="button" class="chip-btn" data-pick="casters">Casters</button>
-        <button type="button" class="chip-btn" data-pick="matchup">Match-up</button>
-        <button type="button" class="chip-btn" data-pick="key">Key players</button>
-        <button type="button" class="chip-btn" data-pick="break">Break</button>
-        <button type="button" class="chip-btn" data-pick="result">Game result</button>
-        <button type="button" class="chip-btn" data-pick="story">Turning points</button>
-        <button type="button" class="chip-btn" data-pick="fight">Team fight</button>
-        <button type="button" class="chip-btn" data-pick="builds">Builds</button>
-        <button type="button" class="chip-btn" data-pick="versus">Build against build</button>
-        <button type="button" class="chip-btn" data-pick="timeline">Build timeline</button>
-        <button type="button" class="chip-btn" data-pick="mvp">MVP</button>
-        <button type="button" class="chip-btn" data-pick="winner">Series winner</button>
-        <button type="button" class="chip-btn" data-pick="duel">Head to head</button>
-        <button type="button" class="chip-btn" data-pick="build">Player's build</button>
-      </div>
-      <div class="scene-grid">
-        <div class="scene-fields">
-          <div id="sd-fields" class="scene-fields">
-            <div id="sd-timer">
-              <label class="label" for="sd-minutes">Countdown, minutes</label>
-              <input id="sd-minutes" class="input" type="number" min="1" max="180" step="1" placeholder="None">
-            </div>
-            <div id="sd-mvp">
-              <label class="label" for="sd-mvp-who">Player</label>
-              <select id="sd-mvp-who" class="input"></select>
-            </div>
-            <div id="sd-key">
-              <label class="label" id="sd-key-amber-l" for="sd-key-amber"></label>
-              <select id="sd-key-amber" class="input"></select>
-              <label class="label" id="sd-key-sapphire-l" for="sd-key-sapphire"></label>
-              <select id="sd-key-sapphire" class="input"></select>
-            </div>
-            <div id="sd-one">
-              <label class="label" for="sd-one-who">Player</label>
-              <select id="sd-one-who" class="input"></select>
-            </div>
-            <div id="sd-fight">
-              <label class="label" for="sd-fight-which">Fight</label>
-              <select id="sd-fight-which" class="input"></select>
-            </div>
-            <div id="sd-casters" role="group" aria-label="Casters">
-              <div class="caster-row"><input class="input" maxlength="40" placeholder="Name" aria-label="Caster 1, name" spellcheck="false"><input class="input" maxlength="40" placeholder="Role" aria-label="Caster 1, role" spellcheck="false"><label class="gr-check"><input type="checkbox" checked aria-label="Caster 1, webcam"> Webcam</label></div>
-              <div class="caster-row"><input class="input" maxlength="40" placeholder="Name" aria-label="Caster 2, name" spellcheck="false"><input class="input" maxlength="40" placeholder="Role" aria-label="Caster 2, role" spellcheck="false"><label class="gr-check"><input type="checkbox" checked aria-label="Caster 2, webcam"> Webcam</label></div>
-              <div class="caster-row"><input class="input" maxlength="40" placeholder="Name" aria-label="Caster 3, name" spellcheck="false"><input class="input" maxlength="40" placeholder="Role" aria-label="Caster 3, role" spellcheck="false"><label class="gr-check"><input type="checkbox" checked aria-label="Caster 3, webcam"> Webcam</label></div>
-              <div class="caster-row"><input class="input" maxlength="40" placeholder="Name" aria-label="Caster 4, name" spellcheck="false"><input class="input" maxlength="40" placeholder="Role" aria-label="Caster 4, role" spellcheck="false"><label class="gr-check"><input type="checkbox" checked aria-label="Caster 4, webcam"> Webcam</label></div>
-            </div>
-            <div id="sd-words" class="scene-fields">
-            <label class="label" for="sd-event">Event</label>
-            <input id="sd-event" class="input" maxlength="60" spellcheck="false">
-            <label class="label" for="sd-round">Round</label>
-            <input id="sd-round" class="input" maxlength="40" placeholder="Semifinal" spellcheck="false">
-            </div>
-            <p id="sd-hint" class="muted"></p>
-          </div>
-          <div id="gr" class="scene-fields" hidden>
-            <p id="gr-seen" role="status"></p>
-            <label class="label" for="gr-time">Length</label>
-            <input id="gr-time" class="input" placeholder="38:05" maxlength="8" inputmode="numeric" spellcheck="false">
-            <label class="gr-check"><input id="gr-stats" type="checkbox"> Show the players' stats</label>
-            <span class="label">Who won?</span>
-            <button type="button" id="gr-amber" class="btn gr-win amber"></button>
-            <button type="button" id="gr-sapphire" class="btn gr-win sapphire"></button>
-            <p class="muted">Pressing one adds the game to the list and to the series score.</p>
-            <ol id="gr-list" class="gr-list"></ol>
-          </div>
-        </div>
-        <div id="sd-preview" class="scene-preview" aria-label="Preview"><p id="sd-game"></p><div id="sd-stage"></div><div id="sd-over"></div></div>
-      </div>
-      <p id="sd-error" class="obs-error" role="alert"></p>
-      <div class="setup-row">
-        <button type="submit" id="sd-put" class="btn btn-primary">Put on stream</button>
-        <button type="button" id="sd-close" class="btn btn-ghost">Close</button>
-        <span id="sd-now" class="muted"></span>
-      </div>
-    </form>
   </dialog>
   <dialog id="setup-dialog" aria-labelledby="ms-h">
     <form id="setup-form" autocomplete="off">

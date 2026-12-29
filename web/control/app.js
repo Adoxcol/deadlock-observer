@@ -827,20 +827,21 @@ function renderReel(o, on) {
 
 /** What the stream overlay shows now: [text, look]. */
 function overlayNote(o) {
-  if (state.stage?.scene !== 'live') return ['A full-screen scene is on stream, so these are hidden.', ''];
-  if (!o.teamBar && !o.card && !o.popups && !o.items && !o.fights && !o.feed && !o.map) return ['Every piece is off.', ''];
+  if (state.stage?.scene !== 'live') return ['A full-screen scene is on stream, so the pieces over the match are hidden.', ''];
+  if (!o.teamBar && !o.card && !o.popups && !o.items && !o.fights && !o.feed && !o.map) return ['Every piece is off. Press one on the picture to show it.', ''];
   if (o.hidden) return [`Hidden on stream: ${o.hidden}.`, 'warn'];
   if (o.estimated) return ['Timed on an estimated delay, so it can run ahead of the picture. Press Kill on screen at the next kill.', 'warn'];
-  return ['On stream, timed to the picture.', ''];
+  return ['Press a piece on the picture to hide or show it.', ''];
 }
 function renderOverlay(o, display) {
   $('overlay-row').hidden = !localRoom || !o;
+  $('b-gamehud').hidden = !localRoom || !display;
   if (!o) return;
   for (const [id, piece, on] of [['b-ov-bar', 'bar', o.teamBar], ['b-ov-card', 'card', o.card], ['b-ov-popups', 'popups', o.popups], ['b-ov-items', 'items', o.items], ['b-ov-fights', 'fights', o.fights], ['b-ov-feed', 'feed', o.feed], ['b-ov-map', 'map', o.map]]) {
     $(id).hidden = on === undefined; $(id).setAttribute('aria-pressed', String(on)); $(id).dataset.cmd = `:overlay ${piece} ${on ? 'off' : 'on'}`;
   }
   const hud = $('b-gamehud');
-  hud.hidden = !display; hud.setAttribute('aria-pressed', String(!!display?.hide)); hud.dataset.cmd = `:gamehud ${display?.hide ? 'on' : 'off'}`;
+  hud.setAttribute('aria-pressed', String(!!display?.hide)); hud.dataset.cmd = `:gamehud ${display?.hide ? 'on' : 'off'}`;
   const [note, kind] = overlayNote(o);
   if ($('ov-note').textContent !== note) $('ov-note').textContent = note;
   $('ov-note').dataset.kind = kind;
@@ -992,8 +993,10 @@ $('setup-form').addEventListener('submit', async (e) => {
 // ---------- Scenes ----------
 
 const SCENES = { live: 'Live match', soon: 'Starting soon', casters: 'Casters', matchup: 'Match-up', key: 'Key players', break: 'Break', result: 'Game result', story: 'Turning points', fight: 'Team fight', builds: 'Builds', versus: 'Build against build', timeline: 'Build timeline', mvp: 'MVP', winner: 'Series winner' };
+const NEXT = { ...SCENES, duel: 'Head to head', build: "Player's build" };
 const TIMED = ['soon', 'break'];
 const HINTS = {
+  live: 'The game, with the pieces that are on.', result: 'Say who won first. Putting it on stream is a separate press.',
   soon: 'Team names, logos and the score come from Match setup.', break: 'The score comes from Match setup, the games from Game result.',
   matchup: 'The players fill in once a match has loaded on stream.', winner: 'The games come from Game result.',
   mvp: "From the last game under Game result. The first choice is a suggestion from its stats.", key: 'Their numbers stay as they are when you press Put on stream.',
@@ -1003,18 +1006,18 @@ const HINTS = {
   fight: 'A fight of three kills or more, once it is over on stream. Damage counts only the players who were near.', duel: 'Shows over the live match for 20 seconds, with their numbers as they are on stream.',
 };
 /** What is on stream, with the countdown's end by this browser's clock. */
-let onStream = { scene: 'live', endsAt: null };
+let onStream = { scene: 'live', strip: null, match: false, endsAt: null };
 const streamLeft = () => (onStream.endsAt === null ? null : Math.max(0, (onStream.endsAt - Date.now()) / 1000));
 function renderStream(stage) {
-  onStream = { scene: stage.scene, match: !!stage.match, endsAt: stage.left === null ? null : Date.now() + stage.left * 1000 };
+  onStream = { scene: stage.scene, strip: stage.strip ?? null, match: !!stage.match, endsAt: stage.left === null ? null : Date.now() + stage.left * 1000 };
   $('stream-bar').hidden = !localRoom; $('on-stream').hidden = !localRoom; $('on-stream').dataset.scene = stage.scene;
   const name = SCENES[stage.scene] ?? stage.scene; if ($('st-name').textContent !== name) $('st-name').textContent = name;
   $('st-left').textContent = stage.left === null ? '' : stage.left > 0 ? countdown(stage.left) : 'Time is up';
   $('st-more').hidden = stage.left === null;
   $('st-names').disabled = stage.scene !== 'live'; $('st-names').dataset.casters = stage.casters; $('st-names').setAttribute('aria-pressed', String(!!stage.names));
   for (const kind of ['lead', 'duel', 'build']) { $(`st-${kind}`).disabled = stage.scene !== 'live' || !stage.match; $(`st-${kind}`).setAttribute('aria-pressed', String(stage.strip === kind)); }
-  for (const b of document.querySelectorAll('button[data-scene]')) b.setAttribute('aria-pressed', String(b.dataset.scene === stage.scene));
-  $('sd-now').textContent = `On stream now: ${SCENES[stage.scene]}`;
+  $('st-back').disabled = stage.scene === 'live';
+  drawNow();
 }
 const putOn = async (body) => renderStream(await setupCall({ method: 'POST', body: JSON.stringify(body) }, '/api/scene'));
 
@@ -1022,41 +1025,107 @@ const putOn = async (body) => renderStream(await setupCall({ method: 'POST', bod
 const STRIPS = ['duel', 'build']; const BUILDS = ['builds', 'versus', 'timeline', 'build'];
 let picked = 'live'; let sceneShow = null; let lineup = null; let seen = null; let pool = null; let builds = null; let fights = []; const drawPreview = sceneStage($('sd-stage')); const drawOver = overStage($('sd-over'));
 const typedMinutes = () => ($('sd-minutes').value === '' ? null : Number($('sd-minutes').value));
+let putting = false;
+const shown = () => localRoom && document.body.dataset.view === 'stream' && !document.hidden;
+const toWidth = (stage, box) => { stage.style.transform = `scale(${box.clientWidth / 1920})`; };
+const storyNow = () => (seen ? seen.story : sceneShow?.story);
+
+/** Why a scene can't go on stream yet; empty when it can. */
+function lacks(scene) {
+  if (!sceneShow || scene === 'live') return '';
+  if (scene === 'casters') return readCasters().some((c) => c.name) ? '' : "Type the casters' names, and they show here.";
+  if (scene === 'result') return sceneShow.games.length ? '' : 'Confirm who won, and the result shows here.';
+  if (scene === 'winner') return sceneShow.bestOf === null ? 'Choose the series length in Match setup first.' : seriesWinner(sceneShow) ? '' : 'Nobody has won the series yet.';
+  if (scene === 'mvp') return mvpGame() ? '' : "Confirm a game with its players' stats under Game result first.";
+  if (BUILDS.includes(scene) && !hasBuilds()) return 'Nobody has bought an item in a match shown here yet.';
+  if (scene === 'timeline' && !builds[onePick().side][onePick().player]?.items.some((i) => i.known)) return "This player hasn't bought anything since the observer joined the match.";
+  if (scene === 'fight') return fightPick() ? '' : 'No fight of three kills or more has been on stream yet.';
+  if (scene === 'story') return storyNow()?.marks.some((m) => m.top) ? '' : 'Nothing has moved the souls lead yet.';
+  if (STRIPS.includes(scene) && !(onStream.scene === 'live' && onStream.match)) return 'This shows over the live match. Put Live match on during a match first.';
+  if ((scene === 'key' || scene === 'duel') && !(pool?.amber.players.length && pool.sapphire.players.length)) return 'Choose the players once a match has been shown.';
+  return '';
+}
+
 function preview() {
-  for (const b of document.querySelectorAll('[data-pick]')) b.setAttribute('aria-pressed', String(b.dataset.pick === picked));
+  if ($('sd-name').textContent !== NEXT[picked]) $('sd-name').textContent = NEXT[picked];
   $('sd-fields').hidden = picked === 'live' || picked === 'result'; $('gr').hidden = picked !== 'result';
   $('sd-timer').hidden = !TIMED.includes(picked); $('sd-hint').textContent = HINTS[picked] ?? '';
-  $('sd-casters').hidden = picked !== 'casters'; document.querySelector('.scene-grid').classList.toggle('wide', picked === 'casters');
+  $('sd-casters').hidden = picked !== 'casters';
   const casters = readCasters().filter((c) => c.name);
   if (picked === 'casters') $('sd-hint').textContent = camHint(casters);
   $('sd-mvp').hidden = picked !== 'mvp'; $('sd-key').hidden = !['key', 'duel', 'versus'].includes(picked); $('sd-one').hidden = picked !== 'timeline' && picked !== 'build'; $('sd-fight').hidden = picked !== 'fight'; $('sd-words').hidden = picked === 'fight' || STRIPS.includes(picked) || BUILDS.includes(picked);
-  const story = seen ? seen.story : sceneShow?.story;
-  const missing = !sceneShow ? '' : picked === 'live' ? 'The game, with the overlay'
-    : picked === 'casters' && !casters.length ? 'Type the casters\' names, and they show here.'
-    : picked === 'result' && !sceneShow.games.length ? 'Confirm who won, and the result shows here.'
-      : picked === 'winner' && sceneShow.bestOf === null ? 'Choose the series length in Match setup first.'
-        : picked === 'winner' && !seriesWinner(sceneShow) ? 'Nobody has won the series yet.'
-          : picked === 'mvp' && !mvpGame() ? "Confirm a game with its players' stats under Game result first."
-            : BUILDS.includes(picked) && !hasBuilds() ? 'Nobody has bought an item in a match shown here yet.'
-              : picked === 'timeline' && !builds[onePick().side][onePick().player]?.items.some((i) => i.known) ? "This player hasn't bought anything since the observer joined the match."
-            : picked === 'fight' && !fightPick() ? 'No fight of three kills or more has been on stream yet.'
-            : picked === 'story' && !story?.marks.some((m) => m.top) ? 'Nothing has moved the souls lead yet.'
-              : STRIPS.includes(picked) && !(onStream.scene === 'live' && onStream.match) ? 'This shows over the live match. Put Live match on during a match first.'
-                : (picked === 'key' || picked === 'duel') && !(pool?.amber.players.length && pool.sapphire.players.length) ? 'Choose the players once a match has been shown.' : '';
+  const story = storyNow();
+  const missing = picked === 'live' && sceneShow ? 'The game, with the overlay' : lacks(picked);
   $('sd-game').hidden = !missing; $('sd-game').textContent = missing;
-  $('sd-put').disabled = !sceneShow || (!!missing && picked !== 'live');
+  const again = !STRIPS.includes(picked) && picked === onStream.scene;
+  $('sd-put').disabled = putting || !sceneShow || (picked === 'live' ? again : !!missing);
+  { const say = !again ? 'Put on stream' : picked === 'live' ? 'On stream' : 'Update on stream'; if ($('sd-put-text').textContent !== say) $('sd-put-text').textContent = say; }
+  drawTiles();
   if (!sceneShow) return;
-  for (const id of ['sd-stage', 'sd-over']) $(id).style.transform = `scale(${$('sd-preview').clientWidth / 1920})`;
-  const show = { ...sceneShow, lineup, casters, story, event: $('sd-event').value.trim() || null, round: $('sd-round').value.trim() || null };
-  if (!missing && picked === 'mvp') show.games = [...show.games.slice(0, -1), { ...mvpGame(), mvp: mvpPick() }];
-  if (!missing && picked === 'key') { const k = keyPick(); show.key = { time: pool.time, amber: pool.amber.players[k.amber], sapphire: pool.sapphire.players[k.sapphire] }; }
-  if (!missing && BUILDS.includes(picked)) show.builds = { ...builds, versus: keyPick(), one: onePick() };
-  if (!missing && picked === 'fight') show.fight = fightPick();
+  if (!shown()) return; // names are measured, so nothing is drawn while the tab is away
+  for (const id of ['sd-stage', 'sd-over']) toWidth($(id), $('sd-preview'));
+  const show = showFor(picked, missing);
   const own = !missing && picked === 'build' ? onePick() : null;
   const duel = !missing && picked === 'duel' ? keyPick() : null;
   drawOver(own ? { kind: 'build', side: own.side, player: builds[own.side][own.player] } : duel && { kind: 'duel', time: pool.time, amber: pool.amber.players[duel.amber], sapphire: pool.sapphire.players[duel.sapphire], kills: { amber: pool.amber.kills, sapphire: pool.sapphire.kills } }, show);
   const min = typedMinutes();
-  drawPreview(missing || duel || own ? 'live' : picked, show, min > 0 ? min * 60 : null, JSON.stringify([show.event, show.round, picked === 'matchup' && lineup, picked === 'key' && show.key, picked === 'casters' && casters, picked === 'story' && story, picked === 'fight' && show.fight, BUILDS.includes(picked) && show.builds, show.games]) + sceneShow.opened);
+  drawPreview(missing || duel || own ? 'live' : picked, show, min > 0 ? min * 60 : null, versionOf(picked, show));
+}
+
+/** What a scene would show if it went on stream now, with what is typed. */
+function showFor(scene, missing) {
+  const show = { ...sceneShow, lineup, casters: readCasters().filter((c) => c.name), story: storyNow(), event: $('sd-event').value.trim() || null, round: $('sd-round').value.trim() || null };
+  if (missing) return show;
+  if (scene === 'mvp') show.games = [...show.games.slice(0, -1), { ...mvpGame(), mvp: mvpPick() }];
+  if (scene === 'key') { const k = keyPick(); show.key = { time: pool.time, amber: pool.amber.players[k.amber], sapphire: pool.sapphire.players[k.sapphire] }; }
+  if (BUILDS.includes(scene)) show.builds = { ...builds, versus: keyPick(), one: onePick() };
+  if (scene === 'fight') show.fight = fightPick();
+  return show;
+}
+/** Another version is drawn anew, so only what the scene shows counts. */
+const versionOf = (scene, show) => JSON.stringify([show.event, show.round, show.amber, show.sapphire, show.bestOf, show.games, { matchup: show.lineup, key: show.key, casters: show.casters, story: show.story, fight: show.fight }[scene] ?? (BUILDS.includes(scene) && show.builds)]) + sceneShow.opened;
+
+/** The picture on each button: what that scene would show, redrawn at most every 20 s and one at a time, since a match goes on beside it. */
+const TILES = [...document.querySelectorAll('.tile')].map((b) => {
+  const scene = b.dataset.pick; const root = b.querySelector('.tile-stage'); const mark = el('span', 'tile-mark');
+  mark.innerHTML = `<svg><use href="#i-${['casters', 'result'].includes(scene) ? 'ask' : 'wait'}"/></svg>`; mark.hidden = true;
+  b.querySelector('.tile-pic').append(mark);
+  return { b, scene, root, mark, draw: root && sceneStage(root), at: 0, is: '' };
+});
+const TILE_MS = 20_000; let tileTimer;
+function drawTiles() {
+  for (const { b, scene, mark, root } of TILES) {
+    const why = lacks(scene); const air = scene === onStream.scene;
+    b.setAttribute('aria-pressed', String(scene === picked)); b.classList.toggle('on-air', air); b.querySelector('.tile-air').hidden = !air;
+    mark.hidden = !why; if (root) root.hidden = !!why; b.classList.toggle('waits', !!why); if (b.title !== why) b.title = why;
+  }
+  if (tileTimer === undefined && sceneShow && shown()) tileTimer = setTimeout(nextTile, 60);
+}
+function nextTile() {
+  tileTimer = undefined;
+  if (!sceneShow || !shown()) return;
+  // What the crew typed or confirmed shows at once; the match's own numbers can wait.
+  const typed = JSON.stringify([sceneShow.event, sceneShow.round, sceneShow.amber, sceneShow.sapphire, sceneShow.bestOf, sceneShow.games.length, sceneShow.casters]);
+  const t = TILES.find((x) => x.draw && !lacks(x.scene) && (x.is !== typed || Date.now() - x.at > TILE_MS));
+  if (!t) return;
+  toWidth(t.root, t.root.parentElement);
+  const show = showFor(t.scene, ''); t.draw(t.scene, show, minutes[t.scene] ? Number(minutes[t.scene]) * 60 : null, versionOf(t.scene, show));
+  t.at = Date.now(); t.is = typed;
+  tileTimer = setTimeout(nextTile, 60);
+}
+
+/** The screen on the left: over a live match the pieces to press, else the scene as viewers see it. */
+const drawStage = sceneStage($('now-stage')); let nowShow = null;
+function drawNow() {
+  const live = onStream.scene === 'live'; const name = SCENES[onStream.scene] ?? onStream.scene;
+  if ($('now-name').textContent !== name) $('now-name').textContent = name;
+  $('now-left').textContent = $('st-left').textContent;
+  $('now-screen').dataset.scene = live ? 'live' : 'full'; $('now-screen').dataset.strip = onStream.strip ?? '';
+  $('now-strip').hidden = !live || !onStream.strip; $('now-strip').textContent = { ...NEXT, lead: 'Souls lead' }[onStream.strip] ?? '';
+  $('now-none').hidden = !live || onStream.match;
+  if (!shown()) return;
+  toWidth($('now-stage'), $('now-screen'));
+  drawStage(live || !nowShow ? 'live' : onStream.scene, nowShow, streamLeft(), nowShow && JSON.stringify(nowShow));
 }
 
 /** The four rows of the form, empty ones too. */
@@ -1142,9 +1211,10 @@ function renderGames() {
   }));
 }
 function takeGames(r) {
-  // The match goes on; what the person typed in this dialog stays.
+  // The match goes on; what the person typed stays.
+  nowShow = { ...r.show, lineup: r.lineup };
   sceneShow = { ...r.show, opened: sceneShow?.opened ?? Date.now() }; lineup = r.lineup; seen = r.seen; pool = r.pool; builds = r.builds ?? null; fights = r.fights ?? [];
-  renderGames(); renderPlayers(); preview();
+  renderGames(); renderPlayers(); fillWords(r.show); preview(); drawNow();
 }
 async function changeGames(body) {
   $('sd-error').textContent = '';
@@ -1159,50 +1229,61 @@ for (const side of SIDES) $(`gr-${side}`).addEventListener('click', () => {
 });
 $('gr-time').addEventListener('input', () => { typedTime = true; });
 $('gr-stats').addEventListener('change', () => { typedStats = true; });
-// Enter in the length would put a scene on stream.
-$('gr-time').addEventListener('keydown', (e) => { if (e.key === 'Enter') e.preventDefault(); });
-setInterval(() => {
-  if (!$('scene-dialog').open || !sceneShow || !['result', 'matchup', 'key', 'story', 'fight', 'duel', ...BUILDS].includes(picked)) return;
+/** The event, the round and the casters follow what is saved until the person types; putting a scene on saves them. */
+let typedWords = false; let typedCasters = false;
+function fillWords(show) {
+  if (!typedWords) { $('sd-event').value = show.event ?? ''; $('sd-round').value = show.round ?? ''; }
+  if (!typedCasters) fillCasters(show.casters);
+}
+async function askGames() {
+  if (!shown()) return;
   const was = sceneShow;
   // Not over a change made while this was on its way.
-  setupCall({}, '/api/game').then((r) => { if (sceneShow === was) takeGames(r); }, () => {});
-}, 2000);
+  try { const r = await setupCall({}, '/api/game'); if (sceneShow === was) takeGames(r); if (!was) $('sd-error').textContent = ''; }
+  catch (e) { if (!sceneShow) $('sd-error').textContent = e.message; }
+}
+setInterval(askGames, 2000);
 /** Minutes to start from, for each scene; the last typed ones after that. */
 const minutes = { live: '', soon: '10', casters: '', matchup: '', key: '', break: '5', result: '', story: '', fight: '', builds: '', versus: '', timeline: '', mvp: '', winner: '', duel: '', build: '' };
-function pick(scene) { minutes[picked] = $('sd-minutes').value; picked = scene; $('sd-minutes').value = minutes[scene]; preview(); }
-async function openScenes(scene) {
-  $('sd-error').textContent = ''; sceneShow = null; delete $('sd-one-who').dataset.is; typedTime = typedStats = false;
-  $('scene-dialog').showModal(); pick(scene); $('sd-put').focus();
-  try {
-    const r = await setupCall({}, '/api/game'); const { show } = r;
-    $('sd-event').value = show.event ?? ''; $('sd-round').value = show.round ?? ''; fillCasters(show.casters);
-    takeGames(r); $('sd-put').focus();
-  } catch (e) { $('sd-error').textContent = e.message; }
+function pick(scene) {
+  if (scene === picked) return;
+  minutes[picked] = $('sd-minutes').value; picked = scene; $('sd-minutes').value = minutes[scene]; $('sd-error').textContent = '';
+  // The list of players starts on the hero on camera at this moment.
+  if (['timeline', 'build'].includes(scene)) delete $('sd-one-who').dataset.is;
+  if (scene === 'result') typedTime = typedStats = false;
+  if (sceneShow) { renderGames(); renderPlayers(); }
+  preview();
 }
-for (const b of document.querySelectorAll('button[data-scene]')) b.addEventListener('click', () => openScenes(b.dataset.scene));
-for (const b of document.querySelectorAll('[data-pick]')) b.addEventListener('click', () => pick(b.dataset.pick));
+for (const { b, scene } of TILES) b.addEventListener('click', () => pick(scene));
 for (const id of ['sd-minutes', 'sd-event', 'sd-round', 'sd-mvp-who', 'sd-one-who', 'sd-key-amber', 'sd-key-sapphire']) $(id).addEventListener('input', preview);
 $('sd-casters').addEventListener('input', preview);
+for (const id of ['sd-event', 'sd-round']) $(id).addEventListener('input', () => { typedWords = true; });
+$('sd-casters').addEventListener('input', () => { typedCasters = true; });
 $('st-names').addEventListener('click', (e) => {
-  if (e.currentTarget.dataset.casters === '0') { openScenes('casters'); return; }
+  if (e.currentTarget.dataset.casters === '0') { pick('casters'); $('sd-casters').querySelector('input').focus(); return; }
   putOn({ names: e.currentTarget.getAttribute('aria-pressed') !== 'true' }).catch((err) => addLog(`not changed: ${err.message}`, 'bad'));
 });
 /** Pressed again, it goes. */
 const strip = (body) => putOn(body).catch((err) => addLog(`not changed: ${err.message}`, 'bad'));
 $('st-lead').addEventListener('click', (e) => strip({ strip: e.currentTarget.getAttribute('aria-pressed') === 'true' ? null : 'lead' }));
-for (const kind of STRIPS) $(`st-${kind}`).addEventListener('click', (e) => { if (e.currentTarget.getAttribute('aria-pressed') === 'true') strip({ strip: null }); else openScenes(kind); });
-new ResizeObserver(preview).observe($('sd-preview'));
-$('sd-close').addEventListener('click', () => $('scene-dialog').close());
-$('scene-form').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  $('sd-error').textContent = ''; $('sd-put').disabled = true;
-  const min = typedMinutes();
+for (const kind of STRIPS) $(`st-${kind}`).addEventListener('click', (e) => { if (e.currentTarget.getAttribute('aria-pressed') === 'true') strip({ strip: null }); else pick(kind); });
+new ResizeObserver(() => { preview(); drawNow(); for (const t of TILES) if (t.root) toWidth(t.root, t.root.parentElement); }).observe($('stream-bar'));
+// Enter in a field must not put a scene on stream.
+$('scene-form').addEventListener('submit', (e) => e.preventDefault());
+$('sd-put').addEventListener('click', async () => {
+  $('sd-error').textContent = ''; putting = true; $('sd-put').disabled = true;
+  const min = typedMinutes(); const sent = picked;
   try {
     await putOn(picked === 'duel' ? { strip: 'duel', key: keyPick() } : picked === 'build' ? { strip: 'build', one: onePick() } : picked === 'live' ? { scene: 'live' } : { scene: picked, seconds: min === null || !TIMED.includes(picked) ? null : min * 60, event: $('sd-event').value, round: $('sd-round').value,
       ...(picked === 'mvp' ? { mvp: mvpPick() } : picked === 'key' ? { key: keyPick() } : picked === 'versus' ? { versus: keyPick() } : picked === 'timeline' ? { one: onePick() } : picked === 'fight' ? { fight: fightPick()?.t } : picked === 'casters' ? { casters: readCasters() } : {}) });
-    $('scene-dialog').close();
-  } catch (err) { $('sd-error').textContent = err.message; } finally { $('sd-put').disabled = false; }
+    // What was typed is saved with a scene now. An answer asked for before that would bring the old words back.
+    if (sent !== 'live' && !STRIPS.includes(sent)) { typedWords = false; if (sent === 'casters') typedCasters = false; }
+    sceneShow = { ...sceneShow };
+    void askGames();
+  } catch (err) { $('sd-error').textContent = err.message; say(err.message, 'bad'); } finally { putting = false; preview(); }
 });
+$('st-back').addEventListener('click', () => { putOn({ scene: 'live' }).then(preview).catch((e) => addLog(`not changed: ${e.message}`, 'bad')); });
+for (const b of document.querySelectorAll('button[data-view="stream"]')) b.addEventListener('click', () => { preview(); drawNow(); void askGames(); });
 $('st-more').addEventListener('click', () => {
   putOn({ scene: onStream.scene, seconds: Math.min(4 * 3600, streamLeft() + 60) }).catch((e) => addLog(`not changed: ${e.message}`, 'bad'));
 });
