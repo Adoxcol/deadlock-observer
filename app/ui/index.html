@@ -44,119 +44,137 @@
   </svg>
 
   <header class="top">
-    <svg class="lens" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="9.5"/><circle cx="16" cy="16" r="4"/><path d="M16 1.5v4M16 26.5v4M1.5 16h4M26.5 16h4"/></svg>
-    <div class="brand"><div class="word">Observer</div><div class="by">Deadlock PUGs</div></div>
-    <div id="state" class="pill" data-state="idle" role="status"><span class="dot"></span><span id="state-text">Ready</span></div>
+    <div class="word">Observer</div>
+    <div class="tabs" role="tablist" aria-label="View">
+      <button id="tab-now" role="tab" type="button" aria-selected="true" aria-controls="view-now">Now</button>
+      <button id="tab-activity" role="tab" type="button" aria-selected="false" aria-controls="view-activity" tabindex="-1">Activity<span id="tab-problems" class="problems" hidden></span></button>
+      <button id="tab-log" role="tab" type="button" aria-selected="false" aria-controls="view-log" tabindex="-1">Full log</button>
+    </div>
+    <div id="state" class="pill" data-state="idle" role="status"><span id="state-text">Ready</span></div>
     <div class="actions">
-      <button id="update-btn" class="btn" type="button">Updates</button>
-      <button id="room-btn" class="btn primary" type="button" hidden title="The control room, in its own window"><svg><use href="#i-monitor"/></svg>Control room</button>
-      <button id="stop-btn" class="btn danger" type="button" hidden><svg><use href="#i-stop"/></svg>Stop</button>
-      <button id="key-btn" class="btn key-btn" type="button"><svg><use href="#i-key"/></svg>API key <span id="key-state" class="muted">not set</span></button>
-      <button id="report-btn" class="btn" type="button" title="Save the logs from a crash in one file"><svg><use href="#i-file"/></svg>Crash report</button>
-      <button id="folder-btn" class="btn square" type="button" aria-label="Data folder" title="Data folder: settings, recordings and live-events.log"><svg><use href="#i-folder"/></svg></button>
+      <button id="stop-btn" class="btn danger" type="button" hidden><svg aria-hidden="true"><use href="#i-stop"/></svg>Stop</button>
+      <button id="key-btn" class="plain key-btn" type="button">API key <span id="key-state">not set</span></button>
+      <button id="update-btn" class="plain" type="button">Updates</button>
+      <button id="menu-btn" class="plain" type="button" popovertarget="menu">Menu</button>
     </div>
   </header>
-
-  <nav class="steps" aria-label="Steps">
-    <div class="step" data-step="1" data-state="pending"><span class="num"><span>1</span><svg><use href="#i-check"/></svg></span><div class="sw"><div class="name">live-events</div><div class="sub">Reads the match broadcast</div></div></div>
-    <div class="step" data-step="2" data-state="pending"><span class="num"><span>2</span><svg><use href="#i-check"/></svg></span><div class="sw"><div class="name">Deadlock</div><div class="sub">Console check</div></div></div>
-    <div class="step" data-step="3" data-state="pending"><span class="num"><span>3</span><svg><use href="#i-check"/></svg></span><div class="sw"><div class="name">Match</div><div class="sub">Which one to follow</div></div></div>
-    <div class="step" data-step="4" data-state="pending"><span class="num"><span>4</span><svg><use href="#i-check"/></svg></span><div class="sw"><div class="name">Spectate</div><div class="sub">Camera and control room</div></div></div>
-  </nav>
-
-  <div class="strip">
-    <b id="m-match">Match</b>
-    <span id="m-picture" class="chip" hidden>Broadcast</span>
-    <span id="m-dry" class="chip warn" hidden>Dry run</span>
-    <span id="m-rec" class="chip" hidden><span class="rec"></span>Recording</span>
-    <span id="m-time" class="since">Running for 0:00</span>
+  <div id="menu" class="menu" popover>
+    <button id="report-btn" type="button"><svg aria-hidden="true"><use href="#i-file"/></svg><span><b>Crash report</b><span class="d">Save the logs from a crash in one file</span></span></button>
+    <button id="folder-btn" type="button"><svg aria-hidden="true"><use href="#i-folder"/></svg><span><b>Data folder</b><span class="d">Settings, recordings and live-events.log</span></span></button>
   </div>
 
-  <div class="tiles">
-    <div class="tile" id="t-camera" data-tone="ok"><span class="ico"><svg><use href="#i-play"/></svg></span><div class="tw"><div class="label">Camera</div><div class="value">Starting</div><div class="sub">&nbsp;</div></div></div>
-    <div class="tile" id="t-telemetry" data-tone="feed"><span class="ico"><svg><use href="#i-clock"/></svg></span><div class="tw"><div class="label">Telemetry</div><div class="value">–</div><div class="sub">No broadcast timing yet</div></div></div>
-    <div class="tile" id="t-download" data-tone="feed"><span class="ico"><svg><use href="#i-download"/></svg></span><div class="tw"><div class="label">Download-ahead</div><div class="value">–</div><div class="sub">&nbsp;</div></div></div>
-    <div class="tile" id="t-cuts" data-tone="cam"><span class="ico"><svg><use href="#i-camera"/></svg></span><div class="tw"><div class="label">Cuts</div><div class="value">0</div><div class="sub">None yet</div></div></div>
-  </div>
-
-  <main class="body">
-    <section id="idle" class="card main-card">
-      <div class="eyebrow" id="idle-eyebrow">Ready</div>
-      <h1 id="idle-title">Start spectating</h1>
-      <p class="lede">The observer starts live-events on this PC, checks Deadlock's console, then asks which match to follow.
-        Once it runs, the control room opens in a window of its own.</p>
-      <p id="missing" class="callout bad" hidden></p>
-      <div class="row-line">
-        <button id="start-btn" class="btn primary big" type="button"><svg><use href="#i-play"/></svg>Start</button>
-        <span id="version" class="muted small"></span>
+  <main id="view-now" class="view now" role="tabpanel" aria-labelledby="tab-now">
+    <section id="idle" class="split" data-tone="plain">
+      <div class="panel">
+        <div class="eyebrow" id="idle-eyebrow">Ready</div>
+        <h1 id="idle-title">Start spectating</h1>
+        <p id="idle-text"></p>
+        <p id="missing" class="callout" hidden></p>
+        <span id="version" class="foot"></span>
+      </div>
+      <div class="side">
+        <button id="start-btn" class="choice def start" type="button"><svg aria-hidden="true"><use href="#i-play"/></svg><span class="ct"><span class="t">Start</span><span class="d">You pick the match next</span></span></button>
+        <button id="why-btn" class="choice" type="button" hidden><svg aria-hidden="true"><use href="#i-file"/></svg><span class="ct"><span class="t">See what happened</span><span class="d">The activity of the last run</span></span></button>
       </div>
     </section>
 
-    <section id="busy" class="card main-card" hidden>
-      <div class="eyebrow" id="busy-step">Starting</div>
-      <h1 id="busy-title">Starting</h1>
-      <p id="busy-text" class="lede"></p>
-    </section>
-
-    <section id="ask" class="card main-card" hidden>
-      <div class="eyebrow" id="q-step"></div>
-      <h1 id="q-title"></h1>
-      <p id="q-body" class="lede"></p>
-      <div id="q-code" class="codeblock" hidden>
-        <code id="q-code-text"></code>
-        <button id="q-copy" class="btn small" type="button"><svg><use href="#i-copy"/></svg><span>Copy</span></button>
-      </div>
-      <div id="q-warn" class="callout" hidden><svg><use href="#i-alert"/></svg><span id="q-warn-text"></span></div>
-      <div id="choices" class="choices"></div>
-      <form id="answer-form" class="answer" hidden>
-        <input id="answer" autocomplete="off" spellcheck="false" aria-labelledby="q-title">
-        <button class="btn primary" type="submit">Continue</button>
-      </form>
-      <div class="q-foot">
-        <span id="q-hint" class="muted">Click an answer, or press its number.</span>
-        <button id="quit-choice" class="btn link" type="button" hidden><svg><use href="#i-quit"/></svg>Quit</button>
+    <section id="busy" class="hero" data-tone="feed" hidden>
+      <svg aria-hidden="true"><use href="#i-clock"/></svg>
+      <div class="hw">
+        <div class="eyebrow" id="busy-step">Starting</div>
+        <h1 id="busy-title">Starting</h1>
+        <p id="busy-text" class="lead"></p>
       </div>
     </section>
 
-    <section id="activity" class="card activity" data-tab="activity">
-      <div class="act-head">
-        <div class="tabs" role="tablist">
-          <button id="tab-activity" role="tab" type="button" aria-selected="true">Activity</button>
-          <button id="tab-log" role="tab" type="button" aria-selected="false">Full log</button>
+    <section id="ask" class="split" data-tone="warn" hidden>
+      <div class="panel">
+        <div class="eyebrow" id="q-step"></div>
+        <h1 id="q-title"></h1>
+        <p id="q-body"></p>
+        <div id="q-code" class="codeblock" hidden>
+          <code id="q-code-text"></code>
+          <button id="q-copy" class="btn" type="button"><svg aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button>
         </div>
-        <span class="muted small newest">Newest first</span>
-        <div id="filters" class="filters" role="group" aria-label="Show">
-          <button type="button" data-filter="all" aria-pressed="true">All <span class="n" data-count="all">0</span></button>
-          <button type="button" data-filter="camera" aria-pressed="false">Camera <span class="n" data-count="camera">0</span></button>
-          <button type="button" data-filter="feed" aria-pressed="false">Feed <span class="n" data-count="feed">0</span></button>
-          <button type="button" data-filter="problems" aria-pressed="false">Problems <span class="n" data-count="problems">0</span></button>
-        </div>
-        <button id="clear-btn" class="btn small" type="button">Clear</button>
+        <div id="q-warn" class="callout" hidden><svg aria-hidden="true"><use href="#i-alert"/></svg><span id="q-warn-text"></span></div>
       </div>
-      <p id="empty" class="empty">Nothing yet. Press Start.</p>
-      <div id="rows" class="rows" data-filter="all"></div>
-      <div id="log" class="log" role="log"></div>
+      <div class="side">
+        <div id="choices" class="choices"></div>
+        <form id="answer-form" class="answer" hidden>
+          <input id="answer" autocomplete="off" spellcheck="false" aria-labelledby="q-title">
+          <button id="answer-btn" class="btn primary" type="submit">Continue</button>
+        </form>
+        <div class="q-foot">
+          <span id="q-hint">Click an answer, or press its number</span>
+          <button id="quit-choice" class="plain" type="button" hidden>Quit</button>
+        </div>
+      </div>
     </section>
-  </main>
 
-  <form id="command-bar" class="command-bar">
-    <button id="pause-btn" class="btn" type="button" data-cmd=":pause"><svg><use href="#i-pause"/></svg><span>Pause</span></button>
-    <button id="take-btn" class="btn" type="button"><svg><use href="#i-user"/></svg>Follow player…</button>
-    <button id="release-btn" class="btn" type="button" title="Hand the camera back to the director (:release)"><svg><use href="#i-back"/></svg>Back to the director</button>
-    <label class="cmd">
+    <section id="t-camera" class="hero running-only" data-tone="feed" aria-label="Camera">
+      <svg aria-hidden="true"><use href="#i-camera"/></svg>
+      <div class="hw">
+        <h1 class="value">Starting</h1>
+        <p class="lead sub">&nbsp;</p>
+        <div class="meta"><span id="m-match">Match</span><span id="m-picture" hidden>Broadcast</span><span id="m-rec" hidden>Recording</span><span id="m-time">0:00</span><span id="m-dry" class="dry" hidden>Dry run: the camera isn't moved</span></div>
+      </div>
+    </section>
+
+    <ol class="steps" aria-label="Steps">
+        <li class="step" data-step="1" data-state="pending"><span class="num"><span>1</span><svg aria-hidden="true"><use href="#i-check"/></svg></span><div class="sw"><div class="name">live-events</div><div class="sub">Reads the match broadcast</div></div></li>
+        <li class="step" data-step="2" data-state="pending"><span class="num"><span>2</span><svg aria-hidden="true"><use href="#i-check"/></svg></span><div class="sw"><div class="name">Deadlock</div><div class="sub">Console check</div></div></li>
+        <li class="step" data-step="3" data-state="pending"><span class="num"><span>3</span><svg aria-hidden="true"><use href="#i-check"/></svg></span><div class="sw"><div class="name">Match</div><div class="sub">Which one to follow</div></div></li>
+        <li class="step" data-step="4" data-state="pending"><span class="num"><span>4</span><svg aria-hidden="true"><use href="#i-check"/></svg></span><div class="sw"><div class="name">Spectate</div><div class="sub">Camera and control room</div></div></li>
+    </ol>
+
+    <div class="tiles running-only">
+      <div class="tile" id="t-telemetry" data-tone="plain"><div class="label">Telemetry</div><div class="value">–</div><div class="sub">&nbsp;</div></div>
+      <div class="tile" id="t-download" data-tone="plain"><div class="label">Download-ahead</div><div class="value">–</div><div class="sub">&nbsp;</div></div>
+      <div class="tile" id="t-cuts" data-tone="plain"><div class="label">Cuts</div><div class="value">0</div><div class="sub">&nbsp;</div></div>
+    </div>
+
+    <div class="controls running-only">
+      <button id="room-btn" class="act primary" type="button" disabled title="The control room, in its own window"><svg aria-hidden="true"><use href="#i-monitor"/></svg><span>Control room</span></button>
+      <button id="pause-btn" class="act" type="button" data-cmd=":pause"><svg aria-hidden="true"><use href="#i-pause"/></svg><span>Pause</span></button>
+      <button id="take-btn" class="act" type="button" title="Puts :take in the command box: type a slot or a name after it"><svg aria-hidden="true"><use href="#i-user"/></svg><span>Follow player</span></button>
+      <button id="release-btn" class="act" type="button" title="Hand the camera back to the director (:release)"><svg aria-hidden="true"><use href="#i-back"/></svg><span>Director</span></button>
+    </div>
+
+    <form id="command-bar" class="cmd running-only">
       <span class="prompt" aria-hidden="true">›</span>
       <input id="command" autocomplete="off" spellcheck="false" placeholder="Type a command: :take 3, :release, :quit" aria-label="Command for the spectator">
-      <button class="btn small" type="submit">Send</button>
-    </label>
-  </form>
+      <button class="btn" type="submit">Send</button>
+    </form>
+
+    <button id="newest" class="newest" type="button" hidden><time></time><i aria-hidden="true"></i><span class="t"></span><span class="more">See all activity</span></button>
+  </main>
+
+  <section id="view-activity" class="view list" role="tabpanel" aria-labelledby="tab-activity" hidden>
+    <div class="list-head">
+      <div id="filters" class="filters" role="group" aria-label="Show">
+        <button type="button" data-filter="all" aria-pressed="true">All <span class="n" data-count="all">0</span></button>
+        <button type="button" data-filter="camera" aria-pressed="false">Camera <span class="n" data-count="camera">0</span></button>
+        <button type="button" data-filter="feed" aria-pressed="false">Feed <span class="n" data-count="feed">0</span></button>
+        <button type="button" data-filter="problems" aria-pressed="false">Problems <span class="n" data-count="problems">0</span></button>
+      </div>
+      <span class="note">Newest first</span>
+    </div>
+    <p id="empty" class="empty">Nothing yet. Press Start on the Now tab.</p>
+    <div id="rows" class="rows" data-filter="all" tabindex="0" role="region" aria-label="Activity"></div>
+  </section>
+
+  <section id="view-log" class="view list" role="tabpanel" aria-labelledby="tab-log" hidden>
+    <div class="list-head"><span class="note">Every line as the observer printed it</span><button id="clear-btn" class="btn" type="button">Clear</button></div>
+    <div id="log" class="log" role="log" aria-live="off" tabindex="0" aria-label="Full log"></div>
+  </section>
 
   <dialog id="key-dialog" aria-labelledby="key-title">
     <form id="key-form">
       <h2 id="key-title">deadlock-api key</h2>
-      <p class="muted small">Optional. Without one, deadlock-api answers about 6 match lookups an hour from this PC. The key is
+      <p class="muted">Optional. Without one, deadlock-api answers about 6 match lookups an hour from this PC. The key is
         kept in this PC's app data (the data folder), never in the app's own files, and is used from the next start.</p>
       <input id="key" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your key" aria-label="deadlock-api key">
-      <p id="key-msg" class="msg small" role="status"></p>
+      <p id="key-msg" class="msg" role="status"></p>
       <div class="dialog-actions">
         <button id="key-clear" class="btn link" type="button">Remove the saved key</button>
         <button id="key-close" class="btn" type="button">Close</button>
@@ -167,8 +185,8 @@
   <dialog id="report-dialog" aria-labelledby="report-title">
     <h2 id="report-title">Crash report</h2>
     <p>Saves one zip file in your Downloads folder with Deadlock's log, its newest crash files and the observer's logs. Nothing is sent: you choose who gets it.</p>
-    <p class="muted small">Your API key and invite links are taken out of the logs. Crash files can still hold personal details, so share the zip privately.</p>
-    <p id="report-msg" class="msg small" role="status"></p>
+    <p class="muted">Your API key and invite links are taken out of the logs. Crash files can still hold personal details, so share the zip privately.</p>
+    <p id="report-msg" class="msg" role="status"></p>
     <div class="dialog-actions">
       <button id="report-close" class="btn" type="button">Close</button>
       <button id="report-save" class="btn primary" type="button">Save crash report</button>
@@ -177,9 +195,9 @@
   <dialog id="update-dialog" aria-labelledby="update-title">
     <h2 id="update-title">App updates</h2>
     <p id="update-status" role="status">Checking for updates…</p>
-    <p id="update-running" class="muted small" hidden>Stop the observer before installing an update.</p>
+    <p id="update-running" class="muted" hidden>Stop the observer before installing an update.</p>
     <div id="update-notes" class="notes" tabindex="0" role="region" aria-label="What changed"></div>
-    <p class="muted small">The app checks on startup and every six hours. Updates are verified before installation. Updating closes and restarts the app; your settings and recordings are kept.</p>
+    <p class="muted">The app checks on startup and every six hours. Updates are verified before installation. Updating closes and restarts the app; your settings and recordings are kept.</p>
     <div class="dialog-actions">
       <button id="update-check" class="btn" type="button">Check for updates</button>
       <button id="update-close" class="btn" type="button">Close</button>

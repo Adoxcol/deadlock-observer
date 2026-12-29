@@ -16,7 +16,7 @@
         "height": 740,
         "minWidth": 720,
         "minHeight": 480,
-        "backgroundColor": "#0c0a08",
+        "backgroundColor": "#0f0d0a",
         "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-gpu --force-prefers-reduced-motion"
       }
     ],
