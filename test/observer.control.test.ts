@@ -326,7 +326,7 @@ describe('observer control API (control.ts)', () => {
     const bare = await serve();
     expect((await call(bare.port, { path: '/', auth: null })).status).toBe(401);
     // The repository's own page is there to serve.
-    for (const f of ['index.html', 'app.js', 'qr.js', 'style.css']) expect(existsSync(join(CONTROL_ROOM, f))).toBe(true);
+    for (const f of ['index.html', 'app.js', 'qr.js', 'auto.js', 'style.css']) expect(existsSync(join(CONTROL_ROOM, f))).toBe(true);
   });
 
   it('serves hero portraits without the token, for this host only, and nothing else under /hero', async () => {

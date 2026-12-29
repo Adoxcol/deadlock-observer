@@ -110,6 +110,14 @@ export const swapStory = (s: Story | null): Story | null => s && {
 };
 export const other = (s: Side): Side => (s === 'amber' ? 'sapphire' : 'amber');
 
+/** The place of a team's best player by its stats, or -1. The same sum as the control room's suggestion (`bestPlayer` in scenes.js). */
+export function bestPlayer(players: GamePlayer[]): number {
+  const parts = [(p: GamePlayer) => (p.kills ?? 0) + (p.assists ?? 0), (p: GamePlayer) => p.heroDamage ?? 0, (p: GamePlayer) => p.souls ?? 0, (p: GamePlayer) => p.deaths ?? 0];
+  const all = parts.map((of) => players.reduce((a, p) => a + of(p), 0) || 1); let best = -1; let most = -Infinity;
+  players.forEach((p, i) => { const s = parts.map((of, n) => of(p) / all[n]!); const score = s[0]! + s[1]! + s[2]! - s[3]!; if (score > most) { most = score; best = i; } });
+  return best;
+}
+
 /** Who has won the series; null while it goes on, or without one. */
 export function seriesWinner(s: Show): Side | null {
   if (s.bestOf === null) return null;

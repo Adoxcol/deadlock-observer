@@ -82,6 +82,9 @@
     <p class="menu-warn">This page is ahead of the picture. Never show it to anyone playing.</p>
   </div>
 
+  <div id="auto-bar" class="auto-bar" role="region" aria-label="Automatic show" hidden>
+    <svg aria-hidden="true"><use href="#i-play"/></svg><div><b class="au-title"></b><small class="au-text"></small></div><div class="au-buttons"></div>
+  </div>
   <div id="replay-row" class="replay-row" hidden><b>Replay</b><span id="replay-what" class="replay-what"></span><button type="button" id="b-replay-back" class="btn" data-cmd=":replay back" title="Go back to the scene before the replay (:replay back)">Back to live</button></div>
 
   <section id="stream-bar" class="stream" aria-label="Stream" hidden>
@@ -108,11 +111,20 @@
         <button type="button" id="st-back" class="btn" title="Takes the full-screen scene off and shows the game again">Back to live match</button>
         <button type="button" id="st-more" class="btn" title="Adds a minute to the countdown on stream" hidden>Add a minute</button>
       </div>
+      <div id="auto-panel" class="put auto-panel" role="group" aria-label="Automatic show" hidden>
+        <div class="au-say"><span class="au-title"></span><strong class="au-num"></strong><span class="au-text"></span></div><div class="au-buttons"></div>
+      </div>
       <section class="screen-next" aria-labelledby="next-h">
         <h2 id="next-h" role="status">Next: <span id="sd-name"></span></h2>
         <div id="sd-preview" class="screen"><p id="sd-game"></p><div id="sd-stage" aria-hidden="true" inert></div><div id="sd-over" aria-hidden="true" inert></div></div>
       </section>
     </div>
+    <div class="show-head"><h2 id="show-h">Scenes</h2>
+      <button type="button" id="au-view" class="chip-btn" hidden>All scenes</button>
+      <button type="button" id="au-open" class="chip-btn">Automatic show</button>
+      <button type="button" id="au-stop" class="chip-btn btn-danger" title="Scenes stop changing by themselves. What is on stream stays" hidden>Stop show</button>
+    </div>
+    <ol id="au-order" class="au-order" aria-labelledby="show-h" hidden></ol>
     <div class="strip" role="group" aria-label="Choose what comes next">
       <div role="group" aria-labelledby="sg-live" class="of-1"><h2 id="sg-live">Live</h2><div>
         <button type="button" class="tile" data-pick="live" aria-pressed="false"><span class="tile-pic" aria-hidden="true" inert><span class="tile-game"></span></span><span class="tile-name">Live match</span><span class="tile-air" hidden>On stream</span></button>
@@ -368,6 +380,15 @@
       <button type="button" id="ck-again" class="btn btn-primary">Check again</button>
       <button type="button" id="ck-close" class="btn btn-ghost">Close</button>
     </div>
+  </dialog>
+  <dialog id="auto-dialog" aria-labelledby="au-dh">
+    <div class="au-top"><h2 id="au-dh">Automatic show</h2>
+      <button type="button" id="au-ask" class="btn sw" aria-pressed="false">Ask me before each change</button>
+      <button type="button" id="au-start" class="btn btn-go">Start show</button>
+      <button type="button" id="au-close" class="btn">Close</button></div>
+    <p>Scenes follow each other by themselves. A scene you put on always wins, and it asks when it can't tell who won. The game is added to the series score.</p>
+    <p id="au-error" class="obs-error" role="alert"></p>
+    <ol id="au-steps" class="au-steps"></ol>
   </dialog>
   <dialog id="setup-dialog" aria-labelledby="ms-h">
     <form id="setup-form" autocomplete="off">
