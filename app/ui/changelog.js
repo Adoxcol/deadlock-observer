@@ -2,6 +2,20 @@
 // Updates window, what opens after an update, and the notes in the update feed (app/scripts/setup.mjs).
 export const CHANGELOG = [
   {
+    version: '0.1.9', date: '29 December 2026', title: 'A new control room and app window, item screens and fight recaps',
+    changes: [
+      'New control room with larger text and three tabs: Camera, Stream and Clips. All 12 heroes are large portraits with souls, health and ultimate, and the camera buttons have icons and show their keys. Everything else is in the Menu.',
+      'New Stream tab: what viewers see now beside what comes next, with one large "Put on stream" button between them. Every scene is a small picture, and you press a piece of the overlay on the picture to hide or show it.',
+      'The control room fits phones, with the camera buttons and tabs at the bottom.',
+      'New app window: one large panel says what is happening in words and colour, setup questions have large answer buttons, and Activity and Full log are tabs. Crash report and the data folder are in the Menu.',
+      'The overlay shows big item purchases as small pop-ups, and one player\'s items on request.',
+      'Three new full-screen scenes about items: Builds, Build against build, and Build timeline.',
+      'After a fight of three kills or more, the overlay shows a short recap: who won it, the souls lead, kills and damage. The new "Team fight" scene tells one fight in detail. Item pop-ups and the recap each have a switch under Stream.',
+      '"Show now" on coming fights is gone: click a hero instead.',
+      'The item and fight screens were tried in OBS on a recorded match, and the new control room in a browser. None of it has been tried during a live match yet. Try it off stream first.',
+    ],
+  },
+  {
     version: '0.1.8', date: '29 December 2026', title: 'Turning points, top plays and a pre-show check',
     changes: [
       'New full-screen scene "Turning points": up to three fights or objectives that moved the souls lead most, over a graph of the lead for the match.',

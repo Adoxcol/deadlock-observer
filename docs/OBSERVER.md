@@ -1204,8 +1204,8 @@ without its ability and item lists the card shows the ultimate as text and no it
 1. Control room, **Menu**: **Copy OBS link** (this PC only).
 2. OBS on the same PC: add a **Browser** source, paste the link, width 1920, height 1080, above the game capture. Turn on "Refresh browser
    when scene becomes active": a source loaded before the spectator ran stays empty until it's refreshed.
-3. On the **Stream** tab, **Team bar**, **Player card**, **Pop-ups**, **Kill feed**, **Minimap**, **Item pop-ups** and **Fight recap** turn each piece on and off (`:overlay bar|card|popups|feed|map|items|fights on|off`, host only). The choice is kept.
-4. **Hide game display**, beside them (`:gamehud off`; off by default, and kept as `hideGameDisplay`), hides Deadlock's own display during a match so
+3. On the **Stream** tab, press a piece on the **On stream now** picture to hide or show it: **Team bar**, **Player card**, **Pop-ups**, **Kill feed**, **Minimap**, **Item pop-ups** and **Fight recap** each lie where they do on stream (`:overlay bar|card|popups|feed|map|items|fights on|off`, host only). The choice is kept.
+4. **Hide the game's own display**, below it (`:gamehud off`; off by default, and kept as `hideGameDisplay`), hides Deadlock's own display during a match so
    it doesn't show around the overlay. The minimap, the abilities and the items go too. It comes back when you turn it off and at the end of each run.
 
 **Match setup** (in **Menu**; host only) sets each side's team name, logo and games won, and the series length (best of 1, 3, 5 or 7).
@@ -1236,15 +1236,19 @@ suits best. It's all kept in `observer-match.json` beside the settings (not comm
 | **MVP** | One player of the last game: their hero's picture, kills, deaths, assists, souls, hero damage, where those stand in the game, and their part in the team's kills and damage |
 | **Series winner** | The team that won the series, the score and every game's winner and length |
 
-Pick one, type what it asks for (minutes for a countdown, the event, the round), look at the preview, and press **Put on stream**. Only that changes
+The left picture, **On stream now**, shows what viewers see: the scene itself, or over a live match where each piece lies. Press a scene's small
+picture and it shows on the right, under **Next**. Type what it asks for below (minutes for a countdown, the event, the round), and press **Put on
+stream**. For the scene already on stream that button says **Update on stream**, and **Back to live match** takes any scene off. The small pictures
+are drawn from the match at most every 20 s; a lock marks a scene that has nothing to show yet, a plus one that waits for your words (press either
+to read why). Only **Put on stream**, **Update on stream** and **Back to live match** change
 the scene: the observer never does it by itself, not when a match starts, ends or the countdown reaches zero (it then says "Any moment now" or
-"Back any moment"). **+1 min** lengthens a running countdown. While a scene is on, the live pieces are neither shown nor sent to the page.
+"Back any moment"). **Add a minute** lengthens a running countdown. While a scene is on, the live pieces are neither shown nor sent to the page.
 
 **Casters.** Type the names and roles under **Casters**; they are kept for the next match. Each webcam stays in OBS, *below* the overlay in the
-source list (and above the game capture), where it shows through its space. The panel gives the size and position to type in OBS (right-click the
+source list (and above the game capture), where it shows through its space. The tab gives the size and position to type in OBS (right-click the
 webcam, Transform, Edit Transform) for a 1920×1080 canvas; they change with the number of casters. The spaces are 16:9. Untick **Webcam** for
 someone without one and a hero stands in. A space with nothing under it shows the game.
-**Caster names** in the strip shows the names over the live match, beside the player card, for 12 s; press it again to take them off sooner.
+**Caster names**, under **Show for a moment**, shows the names over the live match, beside the player card, for 12 s; press it again to take them off sooner.
 **Souls lead** and **Head to head** show over the live match for 20 s, in the place of the player card and the map; press again to take them off
 sooner. Souls lead is the graph so far, both teams' biggest leads and how often the lead changed. For Head to head you pick a player of each team
 first: souls, hero damage, part in the team's kills, and kills, deaths and assists. The numbers go on with the picture. Only one of these and
@@ -1275,7 +1279,7 @@ assists, then damage. "Two minutes later" appears once those two minutes have be
 same fight: in 2 of 13 recorded fights one came more than 8 s after the one before. A fight whose start or end fell in a hole in the telemetry, or was
 already going when the observer joined, is left out, since its score would be wrong.
 
-**Who won** is yours to confirm, under **Game result**. Once the match has ended *on stream* the panel fills in its length, ticks the players'
+**Who won** is yours to confirm, under **Game result**. Once the match has ended *on stream* the tab fills in its length, ticks the players'
 stats and outlines the likely winner: the team whose attack brought the Patron down. Before that it says only that the match is still running.
 Pressing **<team> won** adds the game to the list and one win to the score; **Put on stream** is a separate press. A game in the list can be given
 to the other team or removed, which corrects the score too. Without a series only the last game is kept, and no score is shown. Games you
@@ -1410,14 +1414,15 @@ files and talk only to this server, and every name on it goes in as text.
   marks the hero **Follow** shows. **Follow** (`:cue <fight>`) takes the fight's hero worth showing most (the planner's values
   where it starts) `plan.leadInSec` (3.5 s) before it reaches the picture, and hands back to the director `plan.aftermathSec`
   (2 s) after the picture last held it. A take, a release, the lock, unlock or pause end a cue, as does `:cue off`.
-- **Stream**: every scene by when it's used, what shows over the match, and OBS's own scenes.
+- **Stream**: what viewers see now beside what comes next, every scene as a small picture by when it's used, what can show for a
+  moment over the match, and OBS's own scenes.
 - **Log and commands** (Menu, or `/` on any screen): the run's lines, and a box for any command above except raw console
   commands (`!`). The hero's face goes before each player a line names the way the spectator names one, `name (Hero, Team,
   slot N)`: on-air lines and `:status`, for example. The text stays as it was. A bare name gets no face, since it could match
   an ordinary word.
 - **Portraits** come from `/hero/…`. The hero's letters show until a portrait loads, and stay when there is none (offline, or
   deadlock-api is down).
-- **Reading and reach**: text is 14 px or more, apart from the letters inside the smallest portraits. Colour never says
+- **Reading and reach**: text is 14 px or more, apart from the letters inside the smallest portraits and the pictures of scenes. Colour never says
   something alone: what is on, dead, next or on air is also in words. The first Tab stop skips to the camera buttons. In a
   window under 760 px wide the heroes go in two columns, with the camera buttons and the tabs at the bottom. A screen reader
   and a real phone haven't been tried.
