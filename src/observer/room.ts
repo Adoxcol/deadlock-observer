@@ -4,7 +4,7 @@ import { CONTROL_ROOM, ControlServer, type ControlHandlers } from './control.js'
 import { gameArt, portraitSource, type GameArt } from './portraits.js';
 import type { MatchScore } from './overlay.js';
 import { ReplayPage } from './replayPage.js';
-import { addGame, emptyShow, liveStage, parseCasters, parseGame, parseShow, parseStage, removeGame, sceneProblem, setMvp, showVersion, stageLeft, swapGame, swapKey, swapSides, swapStory, turnGame, type GameTeam, type Show, type Side, type Stage, type Story } from './show.js';
+import { addGame, emptyShow, liveStage, parseCasters, parseGame, parseShow, parseStage, pickOne, pickVersus, removeGame, sceneProblem, setMvp, showVersion, stageLeft, swapBuilds, swapGame, swapKey, swapSides, swapStory, turnGame, type Builds, type GameTeam, type Show, type Side, type Stage, type Story } from './show.js';
 
 /** What a match's spectator adds to the room while it runs. */
 export type RoomSession = Pick<ControlHandlers, 'state' | 'command'> & Required<Pick<ControlHandlers, 'obs' | 'overlay'>> & {
@@ -36,16 +36,16 @@ export interface RoomOptions {
   idleCheck?: () => Promise<{ facts: CheckFacts; done(): void }>;
 }
 
-const SCENE_NAMES = { live: 'Live match', soon: 'Starting soon', casters: 'Casters', matchup: 'Match-up', key: 'Key players', break: 'Break', result: 'Game result', story: 'Turning points', mvp: 'MVP', winner: 'Series winner' } as const;
+const SCENE_NAMES = { live: 'Live match', soon: 'Starting soon', casters: 'Casters', matchup: 'Match-up', key: 'Key players', break: 'Break', result: 'Game result', story: 'Turning points', builds: 'Builds', versus: 'Build against build', timeline: 'Build timeline', mvp: 'MVP', winner: 'Series winner' } as const;
 const LOOK_MS = 1000;
 /** How long the strip with the casters' names stays over the match. */
 const NAMES_MS = 12_000;
 /** How long the souls lead or the head to head stays over the match. */
 const STRIP_MS = 20_000;
 const mmss = (sec: number) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
-const NOTHING = { bar: null, card: null, popups: [], feed: [], map: null, mapBase: null, strip: null };
-/** Over the live match for a while: the souls lead so far, or two players side by side. */
-type Strip = { kind: 'lead' } | ({ kind: 'duel' } & Record<Side, number>);
+const NOTHING = { bar: null, card: null, popups: [], items: [], feed: [], map: null, mapBase: null, strip: null };
+/** Over the live match for a while: the souls lead so far, two players side by side, or one player's items. */
+type Strip = { kind: 'lead' } | { kind: 'build'; one: unknown } | ({ kind: 'duel' } & Record<Side, number>);
 
 /**
  * The control room and the stream overlay's server, for as long as the launcher runs: match setup and the full-screen
@@ -110,6 +110,7 @@ export class Room {
     if (this.isOpen) return true;
     try {
       const url = await this.server.start();
+      const { builds } = this.show; if (builds) this.art.warm([...builds.amber, ...builds.sapphire].flatMap((p) => p.items.map((i) => i.id)));
       this.isOpen = true; this.replayPage.url = this.server.replayUrl;
       this.o.print(`Control room: ${this.server.roomUrl}  (open it in a browser on this PC; the address carries the token, so keep it to the staff)`);
       this.o.print(`Control API: ${url}/api (this PC only). Scripts send the header "Authorization: Bearer ${this.server.token}".`);
@@ -173,11 +174,18 @@ export class Room {
     return { time: pool!.time, amber, sapphire };
   }
 
+  /** Everyone's items: the match last shown, or after a restart the one last put on stream. */
+  private buildsNow(): Builds | null { this.look(); return this.seen ? this.seen.score.builds ?? null : this.show.builds; }
+
   /** What the strip over the live match shows, as the picture has it; null without one, or while that isn't known. */
   private stripNow(now = Date.now()) {
     const s = this.strip && now < this.stripUntil ? this.score?.(now) : null;
     if (!s) return null;
     if (this.strip!.kind === 'lead') return s.story ? { kind: 'lead', story: s.story } : null;
+    if (this.strip!.kind === 'build') {
+      const one = s.builds ? pickOne(this.strip!.one, s.builds) : null;
+      return one ? { kind: 'build', side: one.side, player: s.builds![one.side][one.player]! } : null;
+    }
     const { amber, sapphire } = this.strip as Record<Side, number>; const a = s.amber.players[amber]; const b = s.sapphire.players[sapphire];
     return a && b ? { kind: 'duel', time: s.time, amber: a, sapphire: b, kills: { amber: s.amber.kills, sapphire: s.sapphire.kills } } : null;
   }
@@ -187,7 +195,7 @@ export class Room {
 
   private games() {
     const lineup = this.lineup();
-    return { show: this.show, lineup, pool: this.pool(), seen: this.seen && { ...this.seen.score, recorded: this.seen.recorded } };
+    return { show: this.show, lineup, pool: this.pool(), builds: this.buildsNow(), seen: this.seen && { ...this.seen.score, builds: undefined, recorded: this.seen.recorded } };
   }
 
   /**
@@ -226,14 +234,15 @@ export class Room {
     // Each form sends its own fields only: the setup's leaves the event and round as they are, and the scenes' the teams.
     // `swapped`: the teams changed sides, so the games they won change with them.
     const { swapped, ...typed } = body as Record<string, unknown>;
-    this.keep({ ...this.show, ...(swapped ? { games: this.show.games.map(swapGame), key: swapKey(this.show.key), story: swapStory(this.show.story) } : {}), ...typed });
+    this.keep({ ...this.show, ...(swapped ? { games: this.show.games.map(swapGame), key: swapKey(this.show.key), story: swapStory(this.show.story), builds: swapBuilds(this.show.builds) } : {}), ...typed });
     // Between matches the last one's score belongs to the teams as they were; during one the setup is put right for it.
     if (swapped && !this.session) { this.look(); this.score = null; }
-    if (swapped && this.seen && (!this.session || this.seen.from !== this.match)) this.seen = { ...this.seen, score: { ...swapSides(this.seen.score), story: swapStory(this.seen.score.story ?? null) } };
+    if (swapped && this.seen && (!this.session || this.seen.from !== this.match)) this.seen = { ...this.seen, score: { ...swapSides(this.seen.score), story: swapStory(this.seen.score.story ?? null), builds: swapBuilds(this.seen.score.builds ?? null) } };
   }
-  private keep(show: unknown) {
+  /** `scene`: the one that will be on stream with it. */
+  private keep(show: unknown, scene = this.stage.scene) {
     const next = parseShow(show);
-    if (sceneProblem(this.stage.scene, next)) throw new Error(`${SCENE_NAMES[this.stage.scene]} is on stream and needs this. Put another scene on first.`);
+    if (sceneProblem(scene, next)) throw new Error(`${SCENE_NAMES[this.stage.scene]} is on stream and needs this. Put another scene on first.`);
     this.o.onShow?.(next);
     this.show = next; this.showIs = showVersion(next);
   }
@@ -252,21 +261,21 @@ export class Room {
     return this.stageNow();
   }
 
-  /** `{"strip": "lead"}`, `{"strip": "duel", "key": {"amber": 0, "sapphire": 2}}` or `{"strip": null}`. */
+  /** `{"strip": "lead"}`, `{"strip": "duel", "key": {"amber": 0, "sapphire": 2}}`, `{"strip": "build", "one": {"side": "amber", "player": 0}}` or `{"strip": null}`. */
   private putStrip(body: Record<string, unknown>) {
     if (body.strip === null) { this.stripUntil = 0; this.say('on stream: the strip is off'); return this.stageNow(); }
-    if (body.strip !== 'lead' && body.strip !== 'duel') throw new Error('strip: "lead", "duel" or null.');
+    if (body.strip !== 'lead' && body.strip !== 'duel' && body.strip !== 'build') throw new Error('strip: "lead", "duel", "build" or null.');
     if (this.stage.scene !== 'live' || !this.session) throw new Error('This shows over the live match. Put Live match on during a match first.');
     const { amber, sapphire } = (body.key ?? {}) as Record<Side, number>;
-    const next: Strip = body.strip === 'lead' ? { kind: 'lead' } : { kind: 'duel', amber, sapphire }; const was = [this.strip, this.stripUntil] as const;
+    const next: Strip = body.strip === 'lead' ? { kind: 'lead' } : body.strip === 'build' ? { kind: 'build', one: body.one } : { kind: 'duel', amber, sapphire }; const was = [this.strip, this.stripUntil] as const;
     this.strip = next; this.stripUntil = Date.now() + STRIP_MS;
     // Never a press that shows nothing.
     if (!this.stripNow()) {
       [this.strip, this.stripUntil] = was;
-      throw new Error(!this.score?.(Date.now()) ? "The moment on screen isn't known right now, so there are no numbers to show." : next.kind === 'lead' ? 'The souls lead has not been known for long enough yet.' : 'Head to head: choose one player from each team.');
+      throw new Error(!this.score?.(Date.now()) ? "The moment on screen isn't known right now, so there are no numbers to show." : next.kind === 'lead' ? 'The souls lead has not been known for long enough yet.' : next.kind === 'build' ? "Player's build: choose a player, once their items are known." : 'Head to head: choose one player from each team.');
     }
     this.namesUntil = 0;
-    this.say(`on stream: ${next.kind === 'lead' ? 'souls lead' : 'head to head'}, ${STRIP_MS / 1000} s`);
+    this.say(`on stream: ${next.kind === 'lead' ? 'souls lead' : next.kind === 'build' ? "a player's build" : 'head to head'}, ${STRIP_MS / 1000} s`);
     return this.stageNow();
   }
 
@@ -279,10 +288,16 @@ export class Room {
     if (next.scene === 'mvp' && mvp !== undefined) show = setMvp(show, mvp);
     if (next.scene === 'key' && key !== undefined) show = { ...show, key: this.keyPlayers(key) };
     if (next.scene === 'casters' && casters !== undefined) show = { ...show, casters: parseCasters(casters) };
+    if (next.scene === 'builds' || next.scene === 'versus' || next.scene === 'timeline') {
+      const now = this.buildsNow();
+      // Nothing chosen: put back on what was shown there last.
+      const again = next.scene === 'versus' ? body.versus === undefined : next.scene === 'timeline' && body.one === undefined;
+      if (!again) show = { ...show, builds: now && { ...now, versus: next.scene === 'versus' ? pickVersus(body.versus, now) : null, one: next.scene === 'timeline' ? pickOne(body.one, now) : null } };
+    }
     if (next.scene === 'story') show = { ...show, story: this.storyNow() };
     const problem = sceneProblem(next.scene, show);
     if (problem) throw new Error(problem);
-    if (event !== undefined || round !== undefined || show !== this.show) this.keep({ ...show, ...(event === undefined ? {} : { event }), ...(round === undefined ? {} : { round }) });
+    if (event !== undefined || round !== undefined || show !== this.show) this.keep({ ...show, ...(event === undefined ? {} : { event }), ...(round === undefined ? {} : { round }) }, next.scene);
     this.o.onStage?.(next);
     this.stage = next; this.namesUntil = 0; this.stripUntil = 0;
     const left = stageLeft(next);

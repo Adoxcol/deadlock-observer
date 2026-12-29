@@ -1190,7 +1190,7 @@ without its ability and item lists the card shows the ultimate as text and no it
 1. Control room, the stream strip at the top: **Copy OBS link** (this PC only).
 2. OBS on the same PC: add a **Browser** source, paste the link, width 1920, height 1080, above the game capture. Turn on "Refresh browser
    when scene becomes active": a source loaded before the spectator ran stays empty until it's refreshed.
-3. On the Clips card, **Team bar**, **Player card**, **Pop-ups**, **Kill feed** and **Minimap** turn each piece on and off (`:overlay bar|card|popups|feed|map on|off`, host only). The choice is kept.
+3. On the Clips card, **Team bar**, **Player card**, **Pop-ups**, **Kill feed**, **Minimap** and **Item pop-ups** turn each piece on and off (`:overlay bar|card|popups|feed|map|items on|off`, host only). The choice is kept.
 4. **Hide game display**, beside them (`:gamehud off`; off by default, and kept as `hideGameDisplay`), hides Deadlock's own display during a match so
    it doesn't show around the overlay. The minimap, the abilities and the items go too. It comes back when you turn it off and at the end of each run.
 
@@ -1215,6 +1215,9 @@ suits best. It's all kept in `observer-match.json` beside the settings (not comm
 | **Break** | A countdown, both teams, their games won, the next game's number (from a best of 3; not once the series is won) and the games so far |
 | **Game result** | The last game's winner, its length and the score, the winners' heroes, and each player's kills, deaths, assists, hero damage and souls |
 | **Turning points** | Up to three fights or objectives that moved the souls lead most: when, who won them, the hero who did most, the souls gained and the lead before and after; below them the lead over the whole match |
+| **Builds** | All twelve players' items, dearest first, with what they cost, how that splits into Gun, Vitality and Spirit, and each team's most bought |
+| **Build against build** | Two players' items side by side, one of each team, with what they cost and how it splits |
+| **Build timeline** | When one player bought each item, and their kills and hero damage since |
 | **MVP** | One player of the last game: their hero's picture, kills, deaths, assists, souls, hero damage, where those stand in the game, and their part in the team's kills and damage |
 | **Series winner** | The team that won the series, the score and every game's winner and length |
 
@@ -1231,6 +1234,16 @@ someone without one and a hero stands in. A space with nothing under it shows th
 sooner. Souls lead is the graph so far, both teams' biggest leads and how often the lead changed. For Head to head you pick a player of each team
 first: souls, hero damage, part in the team's kills, and kills, deaths and assists. The numbers go on with the picture. Only one of these and
 the caster names shows at a time, and a full-screen scene or a new match ends them.
+
+**Player's build** is another strip: one player's items, what they cost and how that splits, for 20 s. For it and the build scenes you pick the players;
+the lists start on the hero on camera, or whoever spent most.
+
+**How purchases are known** (`items.ts`). Telemetry gives the items each hero holds, not when they were bought, so a purchase is an item that wasn't there
+in the update before. What a player had when the observer joined, or after a hole of over 5 s in the telemetry, has no time: the timeline lists it
+under "Before" and the clock. An upgrade shows what it was made from. The cost is an item's full price, with the parts it was made from.
+Like everything else on the overlay it is read at the picture's moment. **Item pop-ups** show purchases of 6,400 souls or more, for 7 s. They wait 4 s, since a
+purchase can be undone at once (one was, after 2 s). Item names, prices and pictures come from deadlock-api; without them there are no builds. The pictures are
+fetched ahead, one at a time, once an overlay asks for a match.
 
 **How turning points are picked** (`story.ts`). It's the observer's own reading, not the game's. A fight is three kills or more, each within 15 s and 3000
 units of the one before, won by the team with more kills. What it brought is the change of the lead in the next 2 minutes (or up to now, from 30 s
@@ -1291,7 +1304,7 @@ can't reach it. It stays the same across starts: the launcher keeps the key (`ov
 uses port 41730 (`overlayPort`) unless `controlPort` is set. If another program has that port, the app takes a free one for that start and says so.
 With `spectate --control` the key is new each run. Crash reports have the key removed.
 
-Tested in `observer.overlay.test.ts` and `observer.objectives.test.ts`, with whole runs on the synthetic match. The team bar, the card, the kill feed and every scene but Casters were seen in a real OBS (browser source) on a made-up match; the pop-ups, the marker, Casters, the caster names, Turning points, Souls lead and Head to head only in a browser. Turning points were worked out from three recorded
+Tested in `observer.overlay.test.ts`, `observer.items.test.ts` and `observer.objectives.test.ts`, with whole runs on the synthetic match. The team bar, the card, the kill feed and every scene but Casters were seen in a real OBS (browser source) on a made-up match; the pop-ups, the marker, Casters, the caster names, Turning points, Souls lead and Head to head only in a browser. Everything with items (Item pop-ups, Player's build and the three build scenes) was seen in a real OBS on a recorded match, not yet during a live one. Turning points were worked out from three recorded
 matches as well, but those recordings hold no objectives, so only fights were seen there.
 **First live match** (162273696, December 2026, `playcast`, the overlay in a browser next to the game's window): on a delay measured from the client's playback
 lines (28 to 30 s), pictures of both taken together showed the same clock, to the second, and the same souls, kills and dead heroes; health was within a few

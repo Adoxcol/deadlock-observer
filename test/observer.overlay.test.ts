@@ -22,9 +22,9 @@ const hero = (controller: number, team: number, o: Partial<HeroFrame> = {}): Her
   health: 1000, maxHealth: 1000, hpRatio: 1, damageTaken: 0, damageDealt: 0, netWorth: 1000, ultReady: null, ultCastAt: null, stats: noStats(), ...o,
 });
 const input = (o: Partial<OverlayInput> = {}): OverlayInput => ({ gated: false, lobby: false, clientTime: 100, source: 'playback', unsure: false, coarse: false, stopped: false, stale: false, onAir: null, ...o });
-const both = { teamBar: true, card: true, popups: true, feed: true, map: true };
+const both = { teamBar: true, card: true, popups: true, items: true, feed: true, map: true };
 const name = (id: number) => `hero ${id}`;
-const none: OverlayCatalog = { kit: () => null, itemKind: () => null, itemCost: () => null, mapRadius: () => null, mapLanes: () => [] };
+const none: OverlayCatalog = { kit: () => null, itemKind: () => null, itemCost: () => null, itemName: () => null, itemParts: () => [], mapRadius: () => null, mapLanes: () => [] };
 
 /** Hero 1's net worth is the game second, so a moment says when it is from. */
 const seconds = (from: number, to: number, h = new OverlayHistory()) => {
@@ -148,7 +148,7 @@ describe('overlay state at the picture (overlay.ts)', () => {
     expect(overlayHidden(input())).toBeNull();
     for (const o of [{ gated: true }, { lobby: true }, { clientTime: null, source: null }, { source: 'assumed' as const }, { stopped: true }, { stale: true }]) {
       expect(overlayHidden(input(o))).toEqual(expect.any(String));
-      expect(overlayView(overlayMoment(h, input(o)), 1, both, name, none)).toEqual({ bar: null, card: null, popups: [], feed: [], map: null, mapBase: null });
+      expect(overlayView(overlayMoment(h, input(o)), 1, both, name, none)).toEqual({ bar: null, card: null, popups: [], items: [], feed: [], map: null, mapBase: null });
     }
   });
 
@@ -201,7 +201,7 @@ describe('the player card\'s stats (frames.ts, overlay.ts)', () => {
       pawn: (t: number, d: object = {}) => send('player_pawn_entity_update', t, { entity_index: 101, controller: 1, health: 500, max_health: 1000, ...d }),
     };
   };
-  const catalog: OverlayCatalog = { kit: (id) => (id === 7 ? [11, 12, 13, 14] : null), itemKind: (id) => (id === 50 ? 'spirit' : null), itemCost: (id) => (id === 50 ? 1600 : null), mapRadius: () => null, mapLanes: () => [] };
+  const catalog: OverlayCatalog = { kit: (id) => (id === 7 ? [11, 12, 13, 14] : null), itemKind: (id) => (id === 50 ? 'spirit' : null), itemCost: (id) => (id === 50 ? 1600 : null), itemName: () => null, itemParts: () => [], mapRadius: () => null, mapLanes: () => [] };
   const cardOf = (w: WorldModel) => { const f = w.frame()!; return overlayView(f, 1, both, name, catalog).card!; };
 
   it('shows abilities in key order, with their upgrades and the ultimate\'s countdown', () => {
@@ -245,7 +245,7 @@ const typed = (o: object = {}) => ({ bestOf: 3, amber: { name: '  Night   Shift 
 
 describe('match setup (show.ts)', () => {
   it('tidies what was typed, and drops the score without a series', () => {
-    expect(parseShow(typed())).toEqual({ event: null, round: null, bestOf: 3, amber: { name: 'Night Shift', logo: LOGO, wins: 1 }, sapphire: { name: null, logo: null, wins: 2 }, games: [], key: null, story: null, casters: [] });
+    expect(parseShow(typed())).toEqual({ event: null, round: null, bestOf: 3, amber: { name: 'Night Shift', logo: LOGO, wins: 1 }, sapphire: { name: null, logo: null, wins: 2 }, games: [], key: null, story: null, builds: null, casters: [] });
     expect(parseShow(typed({ bestOf: null }))).toMatchObject({ bestOf: null, amber: { wins: 0 }, sapphire: { wins: 0 } });
     expect(parseShow(typed({ event: ' Night  Cup ', round: ' ' }))).toMatchObject({ event: 'Night Cup', round: null });
     expect(showVersion(parseShow(typed()))).toBe(showVersion(parseShow(typed())));
@@ -483,7 +483,7 @@ describe('the room between matches (room.ts)', () => {
     const { room, call, url } = await open(); const first = url();
     const idle = { idle: true, gate: null, stage: { scene: 'live', left: null } };
     expect((await call('/api/state')).body).toMatchObject(idle);
-    expect((await call('/api/overlay', undefined, KEY)).body).toMatchObject({ bar: null, card: null, popups: [], feed: [], stage: { scene: 'live' } });
+    expect((await call('/api/overlay', undefined, KEY)).body).toMatchObject({ bar: null, card: null, popups: [], items: [], feed: [], stage: { scene: 'live' } });
     expect((await call('/api/command', { line: ':take 1' })).body.replies).toEqual(['No match is being observed right now.']);
     expect((await call('/api/obs', { address: null })).status).toBe(400);
     expect((await call('/api/show', typed())).status).toBe(200);
@@ -639,6 +639,32 @@ describe('the room between matches (room.ts)', () => {
     await put({ scene: 'live' }); expect(await strip()).toBeNull();
   });
 
+  it('shows builds: a player over the match, everyone, two against each other and one over time', async () => {
+    const item = (id: number, o: object = {}) => ({ id, name: `Item ${id}`, kind: 'weapon', cost: 6400, at: 900, known: true, from: null, kills: 1, damage: 500, ...o });
+    const p = (n: string, items: object[]) => ({ name: n, heroId: 1, hero: 'Infernus', kills: 1, deaths: 0, assists: 0, heroDamage: 9, souls: 9, spent: 6400, items });
+    const builds = (time = 1500): any => ({ time, amber: [p('Ana', [item(1)])], sapphire: [p('Cy', [item(2, { known: false })]), p('Di', [])], versus: null, one: null });
+    const { room, call } = await open(); let s: any = score({ builds: null }); const put = (body: object) => call('/api/scene', body);
+    const strip = async () => (await call('/api/overlay', undefined, KEY)).body.strip; const shown = async () => (await call('/api/overlay/show', undefined, KEY)).body.builds;
+    room.attach(session({ score: () => s }));
+    expect((await put({ scene: 'builds' })).body.error).toMatch(/no items/); expect((await put({ strip: 'build', one: { side: 'amber', player: 0 } })).body.error).toMatch(/choose a player/);
+    s = score({ builds: builds() });
+    expect((await call('/api/game')).body.builds).toMatchObject({ time: 1500, amber: [{ name: 'Ana', items: [{ id: 1 }] }], sapphire: [{ items: [{ id: 2 }] }, { items: [] }] });
+    expect((await put({ strip: 'build', one: { side: 'sapphire', player: 5 } })).status).toBe(400);
+    expect((await put({ strip: 'build', one: { side: 'sapphire', player: 0 } })).body.strip).toBe('build');
+    expect(await strip()).toMatchObject({ kind: 'build', side: 'sapphire', player: { name: 'Cy', items: [{ id: 2 }] } });
+    expect((await put({ scene: 'versus' })).body.error).toMatch(/one player from each/);
+    expect((await put({ scene: 'versus', versus: { amber: 0, sapphire: 1 } })).body.scene).toBe('versus');
+    // What it shows stays as it was, also when it's put on again without a choice.
+    s = score({ builds: builds(1600) }); expect((await put({ scene: 'versus' })).status).toBe(200); expect(await shown()).toMatchObject({ time: 1500, versus: { amber: 0, sapphire: 1 } });
+    expect((await put({ scene: 'timeline', one: { side: 'sapphire', player: 0 } })).body.error).toMatch(/hasn't bought anything/);
+    expect((await put({ scene: 'timeline', one: { side: 'amber', player: 0 } })).status).toBe(200); expect(await shown()).toMatchObject({ time: 1600, one: { side: 'amber', player: 0 }, versus: null });
+    // Through a change of sides and a restart.
+    await room.detach(); await call('/api/show', { ...typed(), swapped: true });
+    const kept = (await call('/api/show')).body; expect(kept.builds).toMatchObject({ one: { side: 'sapphire', player: 0 }, sapphire: [{ name: 'Ana', items: [{ at: 900 }] }] });
+    const again = await open({ show: parseShow(kept) }); expect((await again.call('/api/scene', { scene: 'timeline' })).status).toBe(200); expect((await again.call('/api/game')).body.builds.sapphire[0].name).toBe('Ana');
+    expect(parseShow({ ...kept, builds: { ...kept.builds, amber: [{ items: [{ id: 'x' }] }] } }).builds).toBeNull();
+  });
+
   it('keeps the turning points it was told to show, through a restart and a change of sides', async () => {
     const { room, call } = await open(); let s: any = score({ story: story({ marks: [] }) });
     expect((await call('/api/scene', { scene: 'story' })).body.error).toMatch(/Turning points/);
@@ -717,14 +743,14 @@ describe('the overlay on a whole run (spectate.ts)', () => {
       expect(alive(view)).toBe(true);
       expect(view.bar.time).toBeLessThanOrEqual(state.picture.showing);
       expect(view.card).toMatchObject({ controller: 1, name: 'Ana', alive: true });
-      expect(state.overlay).toEqual({ teamBar: true, card: true, popups: true, feed: true, map: true, hidden: null, estimated: false });
+      expect(state.overlay).toEqual({ teamBar: true, card: true, popups: true, items: true, feed: true, map: true, hidden: null, estimated: false });
       // It dies on the overlay once the picture gets there.
       await vi.waitFor(async () => { const v = await get('/api/overlay', key); expect(alive(v)).toBe(false); expect(v.bar.time).toBeGreaterThanOrEqual(9.3); }, { timeout: 6000, interval: 50 });
 
       expect(await cmd(':overlay bar off')).toMatch(/overlay: team bar off/);
       expect((await get('/api/overlay', key)).bar).toBeNull();
       expect(await cmd(':overlay nope')).toMatch(/usage: :overlay bar on\|off/);
-      expect(kept).toEqual([{ teamBar: false, card: true, popups: true, feed: true, map: true }]);
+      expect(kept).toEqual([{ teamBar: false, card: true, popups: true, items: true, feed: true, map: true }]);
       // With a person on the camera nobody knows whose view it is; a lobby slot's picture is ahead of telemetry.
       await cmd(':pause');
       expect((await get('/api/overlay', key)).card).toBeNull();

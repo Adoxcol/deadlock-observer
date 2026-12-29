@@ -43,7 +43,7 @@ describe('abilities and items (portraits.ts)', () => {
     const fetchImpl = (async (url: string) => {
       calls.push(url);
       if (url.endsWith('/assets/heroes')) return fails-- > 0 ? new Response('busy', { status: 503 }) : Response.json([{ id: 7, items: { signature1: 'ab_1', signature2: 'ab_2', signature3: 'ab_3', signature4: 'ab_4' } }, { id: 8, items: { signature1: 'ab_1' } }, null]);
-      if (url.endsWith('/assets/items')) return Response.json([ability(14, 4), ability(11, 1), ability(13, 3), ability(12, 2), { type: 'upgrade', id: 50, class_name: 'up', cost: 1600, item_slot_type: 'spirit', shop_image_webp: 'https://img.test/shop.webp', image_webp: 'https://img.test/plain.webp' }, { type: 'upgrade', id: 51, image_webp: 'http://img.test/no.webp' }, null]);
+      if (url.endsWith('/assets/items')) return Response.json([ability(14, 4), ability(11, 1), ability(13, 3), ability(12, 2), { type: 'upgrade', id: 50, class_name: 'up', name: 'Big Spirit', component_items: ['small', 'gone'], cost: 1600, item_slot_type: 'spirit', shop_image_webp: 'https://img.test/shop.webp', image_webp: 'https://img.test/plain.webp' }, { type: 'upgrade', id: 52, class_name: 'small', name: 'Small Spirit', cost: 800, item_slot_type: 'spirit' }, { type: 'upgrade', id: 51, image_webp: 'http://img.test/no.webp' }, null]);
       return new Response('RIFF', { headers: { 'content-type': 'image/webp' } });
     }) as typeof fetch;
     return { calls, fetchImpl };
@@ -57,11 +57,26 @@ describe('abilities and items (portraits.ts)', () => {
     expect(art.kit(8)).toBeNull(); // not all four are known
     expect([art.itemKind(50), art.itemKind(51), art.itemKind(11)]).toEqual(['spirit', null, null]);
     expect([art.itemCost(50), art.itemCost(51)]).toEqual([1600, null]);
+    expect([art.itemName(50), art.itemName(51), art.itemName(11)]).toEqual(['Big Spirit', null, null]);
+    expect([art.itemParts(50), art.itemParts(52)]).toEqual([[52], []]);
     expect((await art.icon(50))?.type).toBe('image/webp');
     await art.icon(50); await art.icon(11);
     expect(await art.icon(51)).toBeNull(); // not https: never fetched
     expect(await art.icon(999)).toBeNull();
     expect(a.calls).toEqual(['https://api.test/v1/assets/heroes', 'https://api.test/v1/assets/items', 'https://img.test/shop.webp', 'https://img.test/ab1.webp']);
+  });
+
+  it('fetches icons ahead once each, one at a time, and goes on after a failure', async () => {
+    let open = 0; let most = 0; const got: string[] = [];
+    const art = gameArt('https://api.test', (async (url: string) => {
+      if (url.endsWith('/heroes')) return Response.json([]);
+      if (url.endsWith('/items')) return Response.json([1, 2, 3].map((id) => ({ id, type: 'upgrade', image: `https://img.test/${id}` })));
+      most = Math.max(most, ++open); await new Promise((r) => setTimeout(r, 1)); open--; got.push(url.slice(-1));
+      return url.endsWith('/1') ? new Response('', { status: 500 }) : new Response('PNG', { headers: { 'content-type': 'image/png' } });
+    }) as typeof fetch);
+    art.warm([1, 2]); art.warm([2, 3]);
+    await vi.waitFor(() => expect(got).toEqual(['1', '2', '3'])); expect(most).toBe(1);
+    expect(await art.icon(3)).not.toBeNull(); expect(got).toHaveLength(3);
   });
 
   it("gives the map's size and picture", async () => {

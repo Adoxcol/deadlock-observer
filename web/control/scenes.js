@@ -214,6 +214,25 @@ const lasting = (sec) => (sec % 60 === 0 ? (sec === 60 ? 'minute' : `${sec / 60}
 /** A lead in the colour of the team that has it. */
 const leadNum = (cls, lead) => num(`${cls} ${lead > 0 ? 'sc-of-amber sc-lit' : lead < 0 ? 'sc-of-sapphire sc-lit' : ''}`, souls(Math.abs(lead)));
 
+// ---- items
+
+const KINDS = [['weapon', 'Gun'], ['vitality', 'Vitality'], ['spirit', 'Spirit']];
+const costOf = (items, kind) => items.reduce((a, i) => a + (kind && i.kind !== kind ? 0 : i.cost), 0);
+/** The dearest first, then by kind. */
+const dearest = (items) => { const at = (i) => KINDS.findIndex(([k]) => k === i.kind); return [...items].sort((a, b) => b.cost - a.cost || at(a) - at(b)); };
+/** An item's picture with a foot in its kind's colour; the foot alone until it loads. */
+function tile(i) {
+  const e = el(`sc-item sc-${i.kind}`); const img = new Image(); img.alt = '';
+  img.addEventListener('load', () => e.prepend(img)); img.src = `/icon/${i.id}`;
+  return e;
+}
+/** What was spent on each kind, as one bar in three colours. */
+const kindBar = (items) => el('sc-kindbar', ...KINDS.flatMap(([kind]) => { const n = costOf(items, kind); if (!n) return []; const e = el(`sc-${kind}`); e.style.flexGrow = n; return [e]; }));
+const kindSums = (items) => el('sc-kinds', ...KINDS.map(([kind, label]) => el(`sc-kind sc-${kind}`, el('sc-line', label), num('', souls(costOf(items, kind))))));
+const worth = (p) => el('sc-worth', num('sc-souls', souls(p.spent)), el('sc-line', 'in items'));
+const record = (p) => num('sc-record', [p.kills, p.deaths, p.assists].map(whole).join(' / '));
+const called = (p) => p.name ?? p.hero ?? '–';
+
 /** Each builds its scene and returns [what to fit: node, largest, smallest, height], and what to do with the countdown. */
 const BUILD = {
   soon(root, show) {
@@ -358,6 +377,73 @@ const BUILD = {
         el(`sc-${second}`, name(second), num('', most ? `+${souls(most.lead)}` : '0'), el('sc-line', most ? `their biggest lead, ${mmss(most.t)}` : 'never ahead'))));
     return { fits, tick() { for (const c of crowds) c.tick(); } };
   },
+  builds(root, show) {
+    const b = show.builds; const fits = [];
+    if (!b) return { fits };
+    const most3 = most(SIDES.flatMap(([side]) => KINDS.map(([kind]) => costOf(b[side].flatMap((p) => p.items), kind))));
+    for (const [side, own] of SIDES) {
+      const team = el('sc-name', nameOf(show, side, own)); const all = b[side].flatMap((p) => p.items); const t = show[side];
+      fits.push([team, 54, 26, 88]);
+      const row = (p) => {
+        const name = el('sc-name', called(p)); fits.push([name, 36, 20, 42]);
+        return el('sc-buyer', face(p), el('sc-buyer-id', name, el('sc-buyer-nums', num('sc-souls', souls(p.spent)), record(p)), kindBar(p.items)),
+          el('sc-slots', ...dearest(p.items).map(tile), ...Array.from({ length: Math.max(0, 12 - p.items.length) }, () => el('sc-item sc-free'))));
+      };
+      const count = new Map(); for (const i of all) count.set(i.id, (count.get(i.id) ?? 0) + 1);
+      const top = [...count].filter(([, n]) => n > 1).sort((x, y) => y[1] - x[1]).slice(0, 3).map(([id, n]) => { const e = tile(all.find((i) => i.id === id)); e.append(num('sc-times', `×${n}`)); return e; });
+      const total = b[side].reduce((a, p) => (a === null || p.spent === null ? null : a + p.spent), 0);
+      root.append(el(`sc-buyers sc-of-${side}`, el(`sc-buyers-head sc-${side}`, ...(t.logo ? [logo(t)] : []), el('sc-namebox', team)),
+        ...[...b[side]].sort((x, y) => (y.souls ?? 0) - (x.souls ?? 0)).map(row),
+        el(`sc-buyers-foot sc-${side}`, el('', num('sc-total', souls(total)), el('sc-line', 'souls in items')),
+          el('sc-shares', ...KINDS.map(([kind, label]) => { const n = costOf(all, kind); return el(`sc-share sc-${kind}`, el('sc-line', label), bar(n, most3), num('', souls(n))); })),
+          ...(top.length ? [el('', el('sc-line', 'Most bought'), el('sc-top3', ...top))] : []))));
+    }
+    root.append(el('sc-buyers-title', el('sc-best', 'Builds'), num('', mmss(b.time))));
+    return { fits };
+  },
+  versus(root, show) {
+    const b = show.builds; const fits = [];
+    if (!b?.versus) return { fits };
+    for (const [side, own] of SIDES) {
+      const p = b[side][b.versus[side]]; const name = el('sc-name', called(p)); const line = el('sc-line', detail(p.name && p.hero, nameOf(show, side, own)));
+      fits.push([name, 76, 26, 88], [line, 28, 18, 38]);
+      root.append(el(`sc-rival sc-of-${side}`, poster(p, 'card', true), el(`sc-rival-name sc-${side}`, name, line, record(p)),
+        el('sc-rival-sum', worth(p), kindBar(p.items), kindSums(p.items)),
+        el('sc-rival-items', ...dearest(p.items).map((i) => { const n = el('sc-line', i.name); fits.push([n, 24, 17, 62]); return el('sc-priced', tile(i), el('', n, num('sc-souls', souls(i.cost)))); }))));
+    }
+    root.append(el('sc-rival-title', el('sc-best', 'Build against build'), num('', mmss(b.time))));
+    return { fits };
+  },
+  timeline(root, show) {
+    const b = show.builds; const fits = [];
+    if (!b?.one) return { fits };
+    const { side, player } = b.one; const p = b[side][player]; const [, own] = SIDES.find(([s]) => s === side);
+    const early = p.items.filter((i) => !i.known); const timed = p.items.filter((i) => i.known).sort((x, y) => x.at - y.at); const n = timed.length;
+    const name = el('sc-name', called(p)); const line = el('sc-line', detail(p.name && p.hero, nameOf(show, side, own)));
+    fits.push([name, 98, 34, 108], [line, 32, 20, 42]);
+    // Up to six in a row, more in two. The hero's side of the scene stays, so what is left has to hold twelve.
+    const rows = n > 6 ? 2 : 1; const cols = rows === 2 ? Math.ceil(n / 2) : Math.max(4, n); const wide = 1272; const gap = 24; const w = (wide - gap * (cols - 1)) / cols;
+    const from = early.length ? Math.max(...early.map((i) => i.at)) : 0; const x = (t) => 6 + ((t - from) / Math.max(1, b.time - from)) * (wide - 12);
+    const put = (tag, at) => { const e = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const [k, v] of Object.entries(at)) e.setAttribute(k, v); return e; };
+    const axis = put('svg', { width: wide, height: 134, class: 'sc-axis-line' }); axis.append(put('rect', { class: 'sc-along', x: 0, y: 32, width: wide, height: 12 }));
+    timed.forEach((i, at) => { if (rows === 1) axis.append(put('path', { d: `M${x(i.at)} 38 V84 H${at * (w + gap) + 22} V134` })); });
+    for (const i of timed) axis.append(put('circle', { cx: x(i.at), cy: 38, r: 12 }));
+    const small = cols > 4 || rows === 2;
+    const cards = timed.map((i) => {
+      const item = el('sc-line sc-bought-name', i.name); fits.push(small ? [item, 24, 17, 58] : [item, 32, 22, 76]);
+      const made = el('sc-line sc-made', i.from ? `from ${i.from}` : KINDS.find(([k]) => k === i.kind)[1]); fits.push([made, small ? 20 : 24, 14, 40]);
+      const gain = (value, label) => el('', num('', value === '–' ? value : `+${value}`), el('sc-line', small ? label : `${label} since`));
+      return el('sc-bought', el('sc-bought-top', tile(i), el('', num('', mmss(i.at)), num('sc-souls', souls(i.cost)))), item, made,
+        el('sc-since', gain(whole(i.kills), 'kills'), gain(souls(i.damage), 'damage')));
+    });
+    const grid = el('sc-boughts', ...cards); grid.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
+    const flat = early.length > 7 || rows === 2;
+    root.append(el(`sc-maker sc-of-${side}`, poster(p, 'card', true), el(`sc-maker-name sc-${side}`, name, line, record(p))),
+      el('sc-making', el('sc-making-title', el('sc-best', 'How the build came together'), num('', mmss(b.time))), el('sc-making-sum', worth(p), el('', kindBar(p.items), kindSums(p.items))),
+        ...(early.length ? [el(`sc-early${flat ? ' sc-flat' : ''}`, el('sc-line', `Before ${mmss(from)}`), el('sc-early-items', ...early.map((i) => { const t = el('sc-line', i.name); fits.push(flat ? [t, 21, 15, 78] : [t, 21, 15, 48]); return el('', tile(i), t); })))] : []),
+        el(`sc-course-of${small ? ' sc-small-buys' : ''}${rows === 2 ? ' sc-two-rows' : ''}`, axis, ...(small ? [el('sc-line sc-note', 'Kills and damage since each purchase')] : []), grid)));
+    return { fits };
+  },
   mvp(root, show) {
     const i = show.games.findLastIndex((g) => g.mvp); const g = show.games[i];
     if (!g) return { fits: [] };
@@ -403,6 +489,19 @@ function gap(a, b, percent = false) {
   return d ? `+${percent ? d : souls(d)}` : '';
 }
 const OVER = {
+  build(root, { side, player: p }, show) {
+    // Only an item bought or sold draws it anew; the numbers move on.
+    const is = JSON.stringify([side, p.heroId, p.name, show[side].name, p.items.map((i) => i.id)]);
+    if (root.dataset.is !== is) {
+      const first = !root.querySelector('.sc-own'); root.dataset.is = is; const fits = [];
+      const name = el('sc-name', called(p)); const line = el('sc-line', p.name ? p.hero ?? '' : ''); fits.push([name, 44, 20, 54], [line, 25, 16, 32]);
+      const strip = el(`sc-own sc-of-${side}${first ? '' : ' sc-again'}`, el('sc-own-who', poster(p, 'card', true), el(`sc-own-name sc-${side}`, name, line, record(p))),
+        el('sc-own-build', el('sc-own-sum', worth(p), kindSums(p.items)), el('sc-own-items', ...dearest(p.items).map((i) => { const n = el('sc-line', i.name); fits.push([n, 21, 14, 48]); return el('', tile(i), n); }))));
+      root.replaceChildren(strip);
+      for (const f of fits) fit(...f);
+    }
+    root.querySelector('.sc-record').replaceWith(record(p));
+  },
   lead(root, { story: s }, show) {
     const lead = Math.round((s.souls.amber - s.souls.sapphire) / 100) * 100; const side = lead < 0 ? 'sapphire' : 'amber';
     const name = el('sc-name', lead ? nameOf(show, side, SIDES.find(([x]) => x === side)[1]) : 'Level');
