@@ -2,6 +2,17 @@
 // Updates window, what opens after an update, and the notes in the update feed (app/scripts/setup.mjs).
 export const CHANGELOG = [
   {
+    version: '0.2.1', date: '30 December 2026', title: 'Automatic show',
+    changes: [
+      'New "Automatic show" button on the Stream tab: the scenes follow each other by themselves, from Starting soon and the match-up to the result, the break and the series winner.',
+      'You stay in control: hold it, skip a scene, go to the next one now or stop the show. A scene you put on yourself always wins.',
+      '"Ask me before each change" makes every change wait for your yes.',
+      'You choose which scenes are in it, how long each stays and the order after a game.',
+      'Finished games are added to the series score while the show runs. If it can\'t tell who won, it asks you.',
+      'The show was tried on a recorded match, not yet in OBS or during a live match. Try it off stream first.',
+    ],
+  },
+  {
     version: '0.2.0', date: '29 December 2026', title: 'A new name: Castlock',
     changes: [
       'Deadlock Observer is now called Castlock. It is the same app: your settings, recordings, API key and the overlay links in OBS stay as they are.',
