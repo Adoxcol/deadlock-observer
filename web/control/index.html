@@ -5,247 +5,190 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="referrer" content="no-referrer">
   <meta name="color-scheme" content="dark">
-  <meta name="theme-color" content="#0c0a08">
+  <meta name="theme-color" content="#0f0d0a">
   <title>Control room · Deadlock Observer</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 2 4 8v9c0 6.5 5 11.5 12 13 7-1.5 12-6.5 12-13V8Z' fill='%2315120e' stroke='%23d4a24c' stroke-width='2'/%3E%3Cpath d='M8 16.5s3-4.5 8-4.5 8 4.5 8 4.5-3 4.5-8 4.5-8-4.5-8-4.5Z' fill='none' stroke='%23ece2cc' stroke-width='1.8'/%3E%3Ccircle cx='16' cy='16.5' r='2.4' fill='%23d4a24c'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/scenes.css">
   <script type="module" src="/app.js"></script>
 </head>
-<body>
-  <!-- Icons and crests, all drawn for this project (the team crests come from the Deadlock PUG site). No game artwork. -->
+<body data-view="camera">
+  <!-- Icons, all drawn for this project. No game artwork. -->
   <svg class="sprite" aria-hidden="true" focusable="false">
-    <symbol id="i-camera" viewBox="0 0 24 24"><rect x="2.5" y="6.5" width="13" height="11" rx="1.5"/><path d="m15.5 10.5 6-3.5v10l-6-3.5"/></symbol>
-    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="4.5" y="10.5" width="15" height="10" rx="1.5"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/></symbol>
-    <symbol id="i-unlock" viewBox="0 0 24 24"><rect x="4.5" y="10.5" width="15" height="10" rx="1.5"/><path d="M8 10.5V7.5a4 4 0 0 1 7.6-1.8"/></symbol>
-    <symbol id="i-pause" viewBox="0 0 24 24"><path d="M9 5v14M15 5v14" stroke-width="3"/></symbol>
-    <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15l12-7.5Z" fill="currentColor"/></symbol>
-    <symbol id="i-map" viewBox="0 0 24 24"><path d="m3 6.5 6-2.5 6 2.5 6-2.5v13.5l-6 2.5-6-2.5-6 2.5Z"/><path d="M9 4v13.5M15 6.5V20"/></symbol>
-    <symbol id="i-skull" viewBox="0 0 24 24"><path d="M12 3a7.5 7.5 0 0 0-7.5 7.5c0 2.5 1.2 4.2 2.7 5.3V19h9.6v-3.2c1.5-1.1 2.7-2.8 2.7-5.3A7.5 7.5 0 0 0 12 3Z"/><circle cx="9.3" cy="11" r="1.4" fill="currentColor"/><circle cx="14.7" cy="11" r="1.4" fill="currentColor"/><path d="M10.5 19v2M13.5 19v2"/></symbol>
-    <symbol id="i-follow" viewBox="0 0 24 24"><path d="m5 6 6 6-6 6M13 6l6 6-6 6"/></symbol>
-    <symbol id="i-take" viewBox="0 0 24 24"><circle cx="12" cy="12" r="6.5"/><path d="M12 2.5v5M12 16.5v5M2.5 12h5M16.5 12h5"/></symbol>
-    <symbol id="i-x" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
-    <symbol id="i-swords" viewBox="0 0 24 24"><path d="m4 3.5 11 11M20 3.5 9 14.5"/><path d="m7.5 13 3.5 3.5M16.5 13 13 16.5M5.5 16.5l-2 2 2 2 2-2M18.5 16.5l2 2-2 2-2-2"/></symbol>
-    <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3.5 2.5 20h19Z"/><path d="M12 10v4.5M12 17.3v.2"/></symbol>
-    <symbol id="i-prompt" viewBox="0 0 24 24"><path d="m5 6 6 6-6 6M13 18h7"/></symbol>
-    <symbol id="i-soul" viewBox="0 0 24 24"><path d="m12 3 6.5 9-6.5 9-6.5-9Z" fill="currentColor" fill-opacity=".25"/></symbol>
-    <symbol id="i-flag" viewBox="0 0 24 24"><path d="M5 21V4M5 4.5h12l-2.5 4 2.5 4H5"/></symbol>
-    <symbol id="i-clip" viewBox="0 0 24 24"><path d="M3.5 9.5h17V20h-17ZM3.5 9.5 3 6l16.5-3 .7 3.4ZM8 5.2l2 3M13.5 4.2l2 3"/></symbol>
-    <symbol id="crest-amber" viewBox="0 0 64 64">
-      <path d="M32 3 58 17v30L32 61 6 47V17Z" fill="currentColor" fill-opacity=".12" stroke="currentColor" stroke-width="2"/>
-      <path d="M32 9 52 20v24L32 55 12 44V20Z" fill="none" stroke="currentColor" stroke-opacity=".35" stroke-width="1"/>
-      <path d="M32 18v-4M41 21l3-3M23 21l-3-3M45 30h4M15 30h4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-      <path d="M20 41 18 28l7 6 7-10 7 10 7-6-2 13Z" fill="currentColor"/>
-      <rect x="20" y="43" width="24" height="3" rx="1" fill="currentColor"/>
-    </symbol>
-    <symbol id="crest-sapphire" viewBox="0 0 64 64">
-      <path d="M32 3 58 17v30L32 61 6 47V17Z" fill="currentColor" fill-opacity=".12" stroke="currentColor" stroke-width="2"/>
-      <path d="M32 9 52 20v24L32 55 12 44V20Z" fill="none" stroke="currentColor" stroke-opacity=".35" stroke-width="1"/>
-      <path d="M38 17a15 15 0 1 0 0 30 12 12 0 1 1 0-30Z" fill="currentColor"/>
-      <path d="M33 32c3-4 9-4 12 0-3 4-9 4-12 0Z" fill="none" stroke="currentColor" stroke-width="1.8"/>
-      <circle cx="39" cy="32" r="1.8" fill="currentColor"/>
-    </symbol>
+    <symbol id="i-director" viewBox="0 0 48 48"><path d="M4 14h26v20H4zM32 21l12-7v20l-12-7z"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 48 48"><path d="M12 20v-6a12 12 0 0 1 24 0v6h5v24H7V20zm6 0h12v-6a6 6 0 0 0-12 0z"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 48 48"><path d="M9 6h11v36H9zM28 6h11v36H28z"/></symbol>
+    <symbol id="i-play" viewBox="0 0 48 48"><path d="M11 5v38l31-19z"/></symbol>
+    <symbol id="i-overview" viewBox="0 0 48 48"><path d="M4 4h15v6H10v9H4zM29 4h15v15h-6v-9h-9zM4 29h6v9h9v6H4zM38 29h6v15H29v-6h9zM18 18h12v12H18z"/></symbol>
+    <symbol id="i-kill" viewBox="0 0 48 48"><path fill-rule="evenodd" d="M21 2h6v6.300a16 16 0 0 1 12.700 12.700H46v6h-6.300A16 16 0 0 1 27 39.700V46h-6v-6.300A16 16 0 0 1 8.300 27H2v-6h6.300A16 16 0 0 1 21 8.300zM24 14a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 6a4 4 0 1 1 0 8 4 4 0 0 1 0-8z"/></symbol>
+    <symbol id="i-clip" viewBox="0 0 48 48"><path fill-rule="evenodd" d="M4 8h40v32H4zM8 12v5h5v-5zM8 21v6h5v-6zM8 31v5h5v-5zM35 12v5h5v-5zM35 21v6h5v-6zM35 31v5h5v-5zM19 16v16l13-8z"/></symbol>
   </svg>
 
+  <a class="skip" href="#controls">Skip to the camera buttons</a>
+  <h1 class="sr">Deadlock Observer control room</h1>
   <header class="bar">
-    <div class="brand">
-      <svg class="logo" viewBox="0 0 32 32" aria-hidden="true">
-        <path class="logo-shield" d="M16 2 4 8v9c0 6.5 5 11.5 12 13 7-1.5 12-6.5 12-13V8Z"/>
-        <path class="logo-eye" d="M8 16.5s3-4.5 8-4.5 8 4.5 8 4.5-3 4.5-8 4.5-8-4.5-8-4.5Z"/>
-        <circle class="logo-pupil" cx="16" cy="16.5" r="2.4"/>
-      </svg>
-      <div class="brand-text"><span class="eyebrow">Deadlock Observer</span><span class="brand-title">Control room</span></div>
-    </div>
-    <dl class="facts">
-      <div class="fact big"><dt>On screen</dt><dd id="f-clock">–:––</dd></div>
-      <div class="fact"><dt>Picture delay</dt><dd><span id="f-picture">–</span> <small id="f-picture-from"></small></dd></div>
-      <div class="fact"><dt>Telemetry ahead</dt><dd id="f-ahead">–</dd></div>
-      <div class="fact"><dt>Console</dt><dd id="f-console">–</dd></div>
-      <div class="fact"><dt>Cuts</dt><dd id="f-cuts">–</dd></div>
-    </dl>
-    <button id="phone-open" type="button" class="btn btn-ghost" hidden>Remote room</button>
-    <div id="status" class="status" role="status" data-kind="wait"><span class="lamp" aria-hidden="true"></span><span id="status-text">Connecting…</span></div>
+    <div class="clock"><span class="sr">Game time on screen:</span> <span id="f-clock">–:––</span></div>
+    <nav class="tabs" aria-label="Screens">
+      <button type="button" data-view="camera" aria-current="page">Camera</button>
+      <button type="button" data-view="stream" id="tab-stream">Stream</button>
+      <button type="button" data-view="clips" id="tab-clips">Clips</button>
+    </nav>
+    <div id="status" class="status" role="status" data-kind="wait"><span id="status-text">Connecting…</span></div>
+    <div id="on-stream" class="on-stream" hidden><span class="dot" aria-hidden="true"></span><span class="sr">On stream:</span> <span id="st-name" role="status">Live match</span> <span id="st-left" class="st-left"></span></div>
+    <span id="f-delay" class="delay"></span>
+    <button type="button" id="menu-open" class="menu-open" popovertarget="menu">Menu</button>
   </header>
 
-  <section id="stream-bar" class="stream-bar card" aria-label="Stream" hidden>
-    <div class="st-now" role="status"><span class="eyebrow">On stream</span><b id="st-name">Live match</b><span id="st-left" class="st-left"></span></div>
-    <button type="button" id="st-more" class="chip-btn" title="One more minute on the countdown" hidden>+1 min</button>
-    <div class="st-scenes" role="group" aria-label="Scenes">
-      <button type="button" class="chip-btn" data-scene="live">Live match</button>
-      <button type="button" class="chip-btn" data-scene="soon">Starting soon</button>
-      <button type="button" class="chip-btn" data-scene="casters">Casters</button>
-      <button type="button" class="chip-btn" data-scene="matchup">Match-up</button>
-      <button type="button" class="chip-btn" data-scene="key">Key players</button>
-      <button type="button" class="chip-btn" data-scene="break">Break</button>
-      <button type="button" class="chip-btn" data-scene="result">Game result</button>
-      <button type="button" class="chip-btn" data-scene="story">Turning points</button>
-      <button type="button" class="chip-btn" data-scene="fight">Team fight</button>
-      <button type="button" class="chip-btn" data-scene="builds">Builds</button>
-      <button type="button" class="chip-btn" data-scene="versus">Build against build</button>
-      <button type="button" class="chip-btn" data-scene="timeline">Build timeline</button>
-      <button type="button" class="chip-btn" data-scene="mvp">MVP</button>
-      <button type="button" class="chip-btn" data-scene="winner">Series winner</button>
-    </div>
-    <div class="st-tools">
-      <button type="button" id="check-open" class="chip-btn" title="Checks Deadlock, OBS, the overlay, clips and the picture delay, and says how to fix what isn't ready">Pre-show check</button>
-      <button type="button" id="st-names" class="chip-btn" aria-pressed="false" title="Shows the casters' names over the live match for 12 seconds">Caster names</button>
-      <button type="button" id="st-lead" class="chip-btn" aria-pressed="false" title="Shows the souls lead so far over the live match for 20 seconds, in the place of the player card and the map">Souls lead</button>
-      <button type="button" id="st-duel" class="chip-btn" aria-pressed="false" title="Shows two players side by side over the live match for 20 seconds. You choose them first">Head to head</button>
-      <button type="button" id="st-build" class="chip-btn" aria-pressed="false" title="Shows one player's items over the live match for 20 seconds. You choose the player first">Player's build</button>
-      <button type="button" id="ms-open" class="chip-btn" title="Team names, logos and the series score">Match setup</button>
-      <button type="button" id="ov-copy" class="chip-btn" title="In OBS on this PC: add a Browser source with this address, 1920 wide and 1080 high">Copy OBS link</button>
-    </div>
-  </section>
-
-  <div id="gate" class="gate card ornate" role="status" hidden>
-    <svg class="i i-lg" aria-hidden="true"><use href="#i-alert"/></svg>
-    <div><h2 id="gate-h">Roster check</h2><p id="gate-text"></p><p id="gate-more" class="muted"></p></div>
+  <div id="menu" class="menu" popover aria-label="Menu">
+    <section id="menu-host" aria-labelledby="mn-h">
+      <h2 id="mn-h">Before the show</h2>
+      <div class="menu-list">
+        <button type="button" id="check-open" class="btn">Pre-show check</button>
+        <button type="button" id="ms-open" class="btn">Match setup</button>
+        <button type="button" id="ov-copy" class="btn">Copy OBS link</button>
+        <button type="button" id="phone-open" class="btn" hidden>Remote room</button>
+      </div>
+      <p class="muted">The OBS link goes in a Browser source on this PC, 1920 wide and 1080 high.</p>
+    </section>
+    <section aria-labelledby="mn-cuts">
+      <h2 id="mn-cuts">Cuts reach the screen</h2>
+      <div class="menu-list">
+        <button type="button" class="btn" data-cmd=":cuts late">Too late</button>
+        <button type="button" class="btn" data-cmd=":cuts early">Too early</button>
+        <button type="button" id="b-trim" class="btn wide" data-cmd=":cuts reset" hidden></button>
+      </div>
+      <p class="muted">Each press moves every cut by one second.</p>
+    </section>
+    <section aria-labelledby="mn-now">
+      <h2 id="mn-now">Right now</h2>
+      <button type="button" class="btn wide" data-view="log">Log and commands</button>
+      <dl class="facts">
+        <div><dt>Camera</dt><dd id="f-status">–</dd></div>
+        <div><dt>Picture delay</dt><dd id="f-picture">–</dd></div>
+        <div><dt>Telemetry ahead</dt><dd id="f-ahead">–</dd></div>
+        <div><dt>Console</dt><dd id="f-console">–</dd></div>
+        <div><dt>Cuts</dt><dd id="f-cuts">–</dd></div>
+      </dl>
+      <p id="delay-hint" class="muted" hidden>The delay is a guess. Press Kill on screen when a kill appears to measure it.</p>
+    </section>
+    <p class="menu-warn">This page is ahead of the picture. Never show it to anyone playing.</p>
   </div>
 
-  <section id="remote-banner" class="card remote-banner" data-kind="wait" hidden>
+  <div id="replay-row" class="replay-row" hidden><b>Replay</b><span id="replay-what" class="replay-what"></span><button type="button" id="b-replay-back" class="btn" data-cmd=":replay back" title="Go back to the scene before the replay (:replay back)">Back to live</button></div>
+
+  <section id="stream-bar" class="stream" aria-label="Stream" hidden>
+    <div class="scene-cols">
+      <div role="group" aria-labelledby="sg-live"><h2 id="sg-live">Live</h2>
+        <button type="button" class="pick" data-scene="live">Live match</button>
+        <button type="button" id="st-names" class="pick" aria-pressed="false" title="Shows the casters' names over the live match for 12 seconds">Caster names</button>
+        <button type="button" id="st-lead" class="pick" aria-pressed="false" title="Shows the souls lead so far over the live match for 20 seconds, in the place of the player card and the map">Souls lead</button>
+        <button type="button" id="st-duel" class="pick" aria-pressed="false" title="Shows two players side by side over the live match for 20 seconds. You choose them first">Head to head</button>
+        <button type="button" id="st-build" class="pick" aria-pressed="false" title="Shows one player's items over the live match for 20 seconds. You choose the player first">Player's build</button>
+      </div>
+      <div role="group" aria-labelledby="sg-before"><h2 id="sg-before">Before</h2>
+        <button type="button" class="pick" data-scene="soon">Starting soon</button>
+        <button type="button" class="pick" data-scene="casters">Casters</button>
+        <button type="button" class="pick" data-scene="matchup">Match-up</button>
+        <button type="button" class="pick" data-scene="key">Key players</button>
+      </div>
+      <div role="group" aria-labelledby="sg-break"><h2 id="sg-break">Break</h2>
+        <button type="button" class="pick" data-scene="break">Break</button>
+        <button type="button" class="pick" data-scene="story">Turning points</button>
+        <button type="button" class="pick" data-scene="fight">Team fight</button>
+        <button type="button" class="pick" data-scene="builds">Builds</button>
+        <button type="button" class="pick" data-scene="versus">Build against build</button>
+        <button type="button" class="pick" data-scene="timeline">Build timeline</button>
+      </div>
+      <div role="group" aria-labelledby="sg-after"><h2 id="sg-after">After</h2>
+        <button type="button" class="pick" data-scene="result">Game result</button>
+        <button type="button" class="pick" data-scene="mvp">MVP</button>
+        <button type="button" class="pick" data-scene="winner">Series winner</button>
+      </div>
+    </div>
+    <div class="stream-foot">
+      <p class="muted">A scene opens as a preview first. Nothing changes on stream until you press Put on stream.</p>
+      <button type="button" id="st-more" class="chip-btn" hidden>Add a minute to the countdown</button>
+    </div>
+    <div id="overlay-row" class="opts" role="group" aria-labelledby="ov-h" hidden>
+      <h2 id="ov-h">Shown over the match</h2>
+      <div class="scene-list">
+      <button type="button" id="b-ov-bar" class="chip-btn sw" aria-pressed="false" title="Team names, heroes, souls and the match clock, at the top of the stream">Team bar</button>
+      <button type="button" id="b-ov-card" class="chip-btn sw" aria-pressed="false" title="The hero on camera, at the bottom left of the stream">Player card</button>
+      <button type="button" id="b-ov-popups" class="chip-btn sw" aria-pressed="false" title="Objectives a team wins, under the team bar for a few seconds">Pop-ups</button>
+      <button type="button" id="b-ov-items" class="chip-btn sw" aria-pressed="false" title="Items of 6,400 souls or more as they are bought, at the top left of the stream for a few seconds" hidden>Item pop-ups</button>
+      <button type="button" id="b-ov-fights" class="chip-btn sw" aria-pressed="false" title="After a fight of three kills or more: who won it, kills, damage and souls, at the top left of the stream for 10 seconds" hidden>Fight recap</button>
+      <button type="button" id="b-ov-feed" class="chip-btn sw" aria-pressed="false" title="The last kills, at the top right of the stream">Kill feed</button>
+      <button type="button" id="b-ov-map" class="chip-btn sw" aria-pressed="false" title="The map with every living hero, at the bottom right of the stream" hidden>Minimap</button>
+      <button type="button" id="b-gamehud" class="chip-btn sw" aria-pressed="false" title="Hides Deadlock's own team bar, items, abilities and minimap during the match, so they don't show around the overlay">Hide game display</button>
+      </div>
+      <p id="ov-note" class="clips-note" role="status"></p>
+    </div>
+    <div id="scenes-row" class="opts" role="group" aria-labelledby="os-h" hidden><h2 id="os-h">OBS scene</h2><div id="scenes" class="scene-list"></div></div>
+  </section>
+
+  <div id="gate" class="gate" role="status" hidden>
+    <h2 id="gate-h">Roster check</h2><p id="gate-text"></p><p id="gate-more" class="muted"></p>
+  </div>
+
+  <section id="remote-banner" class="remote-banner" data-kind="wait" hidden>
     <p id="remote-state" role="status">Join the room to connect.</p>
     <button id="remote-request" class="btn btn-go" type="button" hidden>Ask for control</button>
     <details><summary>People</summary><div id="remote-people" class="people"></div></details>
     <button id="remote-leave" class="btn btn-ghost btn-sm" type="button" hidden>Leave</button>
   </section>
   <main id="room">
-    <section class="program card ornate" aria-label="On air">
-      <div class="air">
-        <div id="tally" class="tally" data-state="idle"><span class="lamp" aria-hidden="true"></span><span id="tally-text">Standby</span><span id="tally-time" class="tally-time" title="How long this shot has been on air"></span></div>
-        <span id="air-mono" class="mono mono-card" aria-hidden="true"></span>
-        <div class="air-who">
+    <p id="hold-note" class="hold-note" hidden></p>
+    <div class="camera">
+      <section class="team" data-team="2" aria-labelledby="team-2-h">
+        <header class="team-head"><h2 id="team-2-h">Amber</h2><span id="team-2-stat" class="team-stat"></span><span id="lead-2" class="lead"></span><span id="souls-2" class="souls">–</span></header>
+        <ol id="team-2" class="tiles"></ol>
+      </section>
+      <section class="team" data-team="3" aria-labelledby="team-3-h">
+        <header class="team-head"><h2 id="team-3-h">Sapphire</h2><span id="team-3-stat" class="team-stat"></span><span id="lead-3" class="lead"></span><span id="souls-3" class="souls">–</span></header>
+        <ol id="team-3" class="tiles"></ol>
+      </section>
+      <div class="low">
+        <section id="program" class="program" data-state="idle" aria-label="On air">
+          <span id="air-mono" class="mono" aria-hidden="true"></span>
           <div class="air-text">
-            <div id="air-name" class="air-name">Nothing on air</div>
-            <div id="air-hero" class="air-hero"></div>
+            <span class="air-when"><span id="tally-text">Standby</span> <span id="tally-time"></span></span>
+            <span id="air-name" class="air-name">Nothing on air</span>
+            <span id="drive" class="air-line"></span>
+            <span id="next-name" class="air-line"></span>
+            <button type="button" id="b-stay" class="stay" data-cmd=":stay on" aria-pressed="false" title="Keep the camera on your hero while they are dead, instead of letting the director step in until the respawn (:stay on / :stay off)" hidden>Stay when dead</button>
           </div>
+        </section>
+        <div id="controls" class="controls" role="group" aria-label="Camera controls" tabindex="-1">
+          <button type="button" id="b-director" data-cmd=":release" data-key="d" title="The director drives again: ends a take, a cue or the lock (:release, :unlock)" class="q"><svg aria-hidden="true"><use href="#i-director"/></svg><span class="lbl">Director</span><kbd>D</kbd></button>
+          <button type="button" id="b-lock" data-cmd=":lock" data-key="l" title="Keep the hero on air; the director steps in while they are dead (:lock / :unlock)" class="q"><svg aria-hidden="true"><use href="#i-lock"/></svg><span class="lbl">Lock</span><kbd>L</kbd></button>
+          <button type="button" id="b-pause" data-cmd=":pause" data-key="p" title="Stop sending camera commands (:pause / :resume)" class="q"><svg aria-hidden="true"><use href="#i-pause"/></svg><span class="lbl">Pause</span><kbd>P</kbd></button>
+          <button type="button" data-cmd=":overview" data-key="o" title="A free camera above the director's fight (:overview)" class="q"><svg aria-hidden="true"><use href="#i-overview"/></svg><span class="lbl">Overview</span><kbd>O</kbd></button>
+          <button type="button" data-cmd=":mark" data-key="k" title="A kill just appeared on the observer screen: measures the picture delay (:mark)" class="q kill"><svg aria-hidden="true"><use href="#i-kill"/></svg><span class="lbl">Kill on screen</span><kbd>K</kbd></button>
+          <button type="button" id="b-clip" data-cmd=":clip" data-key="c" title="Save the last seconds from OBS's replay buffer (:clip)" hidden class="q"><svg aria-hidden="true"><use href="#i-clip"/></svg><span class="lbl">Clip that</span><kbd>C</kbd></button>
         </div>
-        <div class="air-drive"><span id="drive" class="chip">–</span><span id="air-why" class="air-why"></span></div>
-        <p id="hold-note" class="hold-note" hidden></p>
+        <section class="coming" aria-labelledby="coming-h">
+          <h2 id="coming-h" class="sr">Coming fights</h2>
+          <ol id="fights" class="fights"></ol>
+          <p id="fights-empty" class="fights-empty">No fight coming yet</p>
+        </section>
       </div>
-      <div class="next">
-        <span class="eyebrow">Director wants</span>
-        <div class="next-who">
-          <span id="next-mono" class="mono" aria-hidden="true"></span>
-          <div class="next-text"><span id="next-name" class="next-name">–</span><span id="next-why" class="next-why"></span></div>
-        </div>
-      </div>
-      <div class="controls" role="group" aria-label="Camera controls">
-        <button type="button" id="b-director" class="tkt" data-cmd=":release" data-key="d" title="The director drives again: ends a take, a cue or the lock (:release, :unlock) · D"><svg class="i" aria-hidden="true"><use href="#i-camera"/></svg><span class="lbl">Director</span><kbd>D</kbd></button>
-        <button type="button" id="b-lock" class="tkt" data-cmd=":lock" data-key="l" title="Keep the hero on air; the director steps in while they are dead (:lock / :unlock) · L"><svg class="i" aria-hidden="true"><use id="b-lock-icon" href="#i-lock"/></svg><span class="lbl">Lock</span><kbd>L</kbd></button>
-        <button type="button" id="b-pause" class="tkt" data-cmd=":pause" data-key="p" title="Stop sending camera commands (:pause / :resume) · P"><svg class="i" aria-hidden="true"><use id="b-pause-icon" href="#i-pause"/></svg><span class="lbl">Pause</span><kbd>P</kbd></button>
-        <button type="button" class="tkt" data-cmd=":overview" data-key="o" title="A free camera above the director's fight (:overview) · O"><svg class="i" aria-hidden="true"><use href="#i-map"/></svg><span class="lbl">Overview</span><kbd>O</kbd></button>
-        <button type="button" class="tkt tkt-danger" data-cmd=":mark" data-key="k" title="A kill just appeared on the observer screen: measures the picture delay (:mark) · K"><svg class="i" aria-hidden="true"><use href="#i-skull"/></svg><span class="lbl">Kill on screen</span><kbd>K</kbd></button>
-        <button type="button" id="b-clip" class="tkt" data-cmd=":clip" data-key="c" title="Save the last seconds from OBS's replay buffer (:clip) · C" hidden><svg class="i" aria-hidden="true"><use href="#i-clip"/></svg><span class="lbl">Clip that</span><kbd>C</kbd></button>
-      </div>
-      <div class="tune">
-        <span class="eyebrow">Cuts land</span>
-        <button type="button" class="chip-btn" data-cmd=":cuts late" title="The camera arrives after the action: moves every cut 1 s earlier (:cuts late)">Too late</button>
-        <button type="button" class="chip-btn" data-cmd=":cuts early" title="The camera arrives long before the action: moves every cut 1 s later (:cuts early)">Too early</button>
-        <button type="button" id="b-trim" class="chip-btn" data-cmd=":cuts reset" title="Back to the clock's own timing (:cuts reset)" hidden></button>
-        <button type="button" id="b-stay" class="chip-btn" data-cmd=":stay on" aria-pressed="false" title="Keep the camera on your hero while they are dead, instead of letting the director step in until the respawn (:stay on / :stay off)" hidden>Stay when dead</button>
-      </div>
-    </section>
-
-    <section class="team card ornate" data-team="2" aria-labelledby="team-2-h">
-      <header class="team-head">
-        <svg class="crest" aria-hidden="true"><use href="#crest-amber"/></svg>
-        <div class="team-title"><h2 id="team-2-h">Amber</h2><span class="faction">The Hidden King</span></div>
-        <span id="team-2-stat" class="team-stat"></span>
-      </header>
-      <ol id="team-2" class="tiles"></ol>
-    </section>
-
-    <div class="center">
-      <section class="score card" aria-label="Teams in the newest telemetry">
-        <div class="sb-side" data-team="2">
-          <svg class="crest crest-sm" aria-hidden="true"><use href="#crest-amber"/></svg>
-          <div class="sb-team"><span class="sb-name">Amber</span><span id="pips-2" class="pips"></span></div>
-          <span id="souls-2" class="sb-souls">–</span>
-        </div>
-        <div class="sb-mid">
-          <span class="vs">VS</span>
-          <div class="tug" aria-hidden="true"><span id="tug-2" class="tug-2"></span><span id="tug-3" class="tug-3"></span></div>
-          <span id="lead" class="lead">Souls</span>
-        </div>
-        <div class="sb-side" data-team="3">
-          <span id="souls-3" class="sb-souls">–</span>
-          <div class="sb-team"><span class="sb-name">Sapphire</span><span id="pips-3" class="pips"></span></div>
-          <svg class="crest crest-sm" aria-hidden="true"><use href="#crest-sapphire"/></svg>
-        </div>
-      </section>
-
-      <section class="coming card ornate" aria-labelledby="coming-h">
-        <header class="sec-head">
-          <h2 id="coming-h"><svg class="i" aria-hidden="true"><use href="#i-swords"/></svg>Coming up</h2>
-          <span class="staff" title="Fights between the picture and the newest telemetry: the picture's future. Never show this to anyone playing."><svg class="i" aria-hidden="true"><use href="#i-alert"/></svg>Staff only</span>
-        </header>
-        <div id="ahead" class="ahead" aria-hidden="true" hidden>
-          <div id="ahead-track" class="ahead-track"></div>
-          <div class="ahead-scale"><span>Picture</span><span id="ahead-end">Newest telemetry</span></div>
-        </div>
-        <ol id="fights" class="fights"></ol>
-        <div id="fights-empty" class="empty"><svg class="i i-lg" aria-hidden="true"><use href="#i-swords"/></svg><p>Nothing ahead of the picture yet.</p><p class="muted">Fights show here as soon as telemetry has them, before the picture gets there. Follow one to cut to it on time.</p></div>
-      </section>
     </div>
 
-    <section class="team card ornate" data-team="3" aria-labelledby="team-3-h">
-      <header class="team-head">
-        <svg class="crest" aria-hidden="true"><use href="#crest-sapphire"/></svg>
-        <div class="team-title"><h2 id="team-3-h">Sapphire</h2><span class="faction">The Archmother</span></div>
-        <span id="team-3-stat" class="team-stat"></span>
-      </header>
-      <ol id="team-3" class="tiles"></ol>
-    </section>
-
-    <section class="log card ornate" aria-labelledby="log-h">
+    <section id="clips-card" class="clips" aria-labelledby="clips-h" hidden>
       <header class="sec-head">
-        <h2 id="log-h"><svg class="i" aria-hidden="true"><use href="#i-prompt"/></svg>Log</h2>
-        <div class="quick" role="group" aria-label="Quick commands">
-          <button type="button" class="chip-btn" data-cmd=":status">:status</button>
-          <button type="button" class="chip-btn" data-cmd=":roster">:roster</button>
-          <button type="button" class="chip-btn" data-cmd=":help">:help</button>
-        </div>
-      </header>
-      <ol id="log" class="lines"></ol>
-      <form id="cmd" class="cmd" autocomplete="off">
-        <label for="cmd-line" class="sr">Command</label>
-        <svg class="i prompt" aria-hidden="true"><use href="#i-prompt"/></svg>
-        <input id="cmd-line" name="line" placeholder=":take 3   :cue 12   :status   :help   ( / to type )" maxlength="200" spellcheck="false">
-        <button type="submit" class="btn btn-primary">Send</button>
-      </form>
-    </section>
-    <section id="clips-card" class="clips card ornate" aria-labelledby="clips-h" hidden>
-      <header class="sec-head">
-        <h2 id="clips-h"><svg class="i" aria-hidden="true"><use href="#i-clip"/></svg>Clips</h2>
+        <h2 id="clips-h">Clips</h2>
         <div class="clips-tools">
           <button type="button" id="b-replay-setup" class="chip-btn" data-cmd=":replay setup" title="Adds one scene to OBS, called Observer Replay, that plays clips on stream. Your own scenes stay as they are (:replay setup)" hidden>Set up replays</button>
           <button type="button" id="b-replay-last" class="chip-btn" data-cmd=":replay last" title="Play the newest clip on stream, without sound, then go back to this scene (:replay last)" hidden>Play last</button>
-          <button type="button" id="b-autoclips" class="chip-btn" data-cmd=":clips auto on" aria-pressed="false" title="Save each fight the camera shows, once it's over on screen (:clips auto on / off)" hidden>Clip fights</button>
+          <button type="button" id="b-autoclips" class="chip-btn sw" data-cmd=":clips auto on" aria-pressed="false" title="Save each fight the camera shows, once it's over on screen (:clips auto on / off)" hidden>Clip fights</button>
           <button type="button" id="obs-open" class="chip-btn" hidden>Connect OBS</button>
         </div>
       </header>
-      <div id="replay-row" class="replay-row" hidden><span class="tag live">Replay</span><span id="replay-what" class="replay-what"></span><button type="button" id="b-replay-back" class="btn btn-danger" data-cmd=":replay back" title="Go back to the scene before the replay (:replay back)">Back to live</button></div>
       <p id="replay-quiet" class="clips-note" hidden></p>
       <p id="clips-note" class="clips-note" role="status"></p>
-      <div class="clips-body">
-      <div id="scenes-row" class="scenes" role="group" aria-label="OBS scenes" hidden><span class="eyebrow">Scene</span><div id="scenes" class="scene-list"></div></div>
-      <div id="overlay-row" class="overlay-row" role="group" aria-label="Stream overlay" hidden>
-        <span class="eyebrow">Overlay</span>
-        <div class="scene-list">
-          <button type="button" id="b-ov-bar" class="chip-btn" aria-pressed="false" title="Team names, heroes, souls and the match clock, at the top of the stream">Team bar</button>
-          <button type="button" id="b-ov-card" class="chip-btn" aria-pressed="false" title="The hero on camera, at the bottom left of the stream">Player card</button>
-          <button type="button" id="b-ov-popups" class="chip-btn" aria-pressed="false" title="Objectives a team wins, under the team bar for a few seconds">Pop-ups</button>
-          <button type="button" id="b-ov-items" class="chip-btn" aria-pressed="false" title="Items of 6,400 souls or more as they are bought, at the top left of the stream for a few seconds" hidden>Item pop-ups</button>
-          <button type="button" id="b-ov-fights" class="chip-btn" aria-pressed="false" title="After a fight of three kills or more: who won it, kills, damage and souls, at the top left of the stream for 10 seconds" hidden>Fight recap</button>
-          <button type="button" id="b-ov-feed" class="chip-btn" aria-pressed="false" title="The last kills, at the top right of the stream">Kill feed</button>
-          <button type="button" id="b-ov-map" class="chip-btn" aria-pressed="false" title="The map with every living hero, at the bottom right of the stream" hidden>Minimap</button>
-          <button type="button" id="b-gamehud" class="chip-btn" aria-pressed="false" title="Hides Deadlock's own team bar, items, abilities and minimap during the match, so they don't show around the overlay">Hide game display</button>
-        </div>
-        <p id="ov-note" class="clips-note" role="status"></p>
-      </div>
       <div id="reel-row" class="reel" role="group" aria-labelledby="reel-h" hidden>
         <div class="reel-head">
-          <span id="reel-h" class="eyebrow">Reel</span><span id="reel-sum" class="clips-note"></span>
+          <span id="reel-h" class="lab">Reel</span><span id="reel-sum" class="clips-note"></span>
           <div class="clips-tools">
             <button type="button" id="b-reel-play" class="chip-btn" data-cmd=":reel play" title="Play these clips on stream in a row, without sound, then go back to the scene before them. Works under Break and result scenes, and after the match (:reel play)">Play reel</button>
             <button type="button" id="b-reel-slow" class="chip-btn" data-cmd=":reel play slow" title="The same at half speed, which takes twice as long (:reel play slow)">Slow</button>
@@ -257,18 +200,35 @@
         <ol id="reel" class="reel-list"></ol>
       </div>
       <ol id="clips" class="clip-list"></ol>
-      </div>
+    </section>
+
+    <section class="log" aria-labelledby="log-h">
+      <header class="sec-head">
+        <h2 id="log-h">Log</h2>
+        <div class="quick" role="group" aria-label="Quick commands">
+          <button type="button" class="chip-btn" data-cmd=":status">:status</button>
+          <button type="button" class="chip-btn" data-cmd=":roster">:roster</button>
+          <button type="button" class="chip-btn" data-cmd=":help">:help</button>
+        </div>
+      </header>
+      <ol id="log" class="lines" tabindex="0" aria-labelledby="log-h"></ol>
+      <form id="cmd" class="cmd" autocomplete="off">
+        <label for="cmd-line">Command</label>
+        <input id="cmd-line" name="line" placeholder=":take 3   :cue 12   :status   :help" maxlength="200" spellcheck="false">
+        <button type="submit" class="btn btn-primary">Send</button>
+      </form>
+      <p class="muted">Press / on any screen to get here.</p>
     </section>
   </main>
+  <p id="said" class="said" role="status" hidden></p>
 
-  <dialog id="token-dialog" class="card ornate">
+  <dialog id="token-dialog">
     <form method="dialog" id="token-form">
       <svg class="logo logo-lg" viewBox="0 0 32 32" aria-hidden="true">
         <path class="logo-shield" d="M16 2 4 8v9c0 6.5 5 11.5 12 13 7-1.5 12-6.5 12-13V8Z"/>
         <path class="logo-eye" d="M8 16.5s3-4.5 8-4.5 8 4.5 8 4.5-3 4.5-8 4.5-8-4.5-8-4.5Z"/>
         <circle class="logo-pupil" cx="16" cy="16.5" r="2.4"/>
       </svg>
-      <span class="eyebrow">Control room</span>
       <h2 id="token-title">Connect to the spectator</h2>
       <p id="token-help">Enter your name and the host's join code, then wait for approval.</p>
       <label id="guest-name-label" for="guest-name" class="label">Your name</label>
@@ -279,7 +239,7 @@
       <button id="token-submit" type="submit" class="btn btn-primary">Connect</button>
     </form>
   </dialog>
-  <dialog id="obs-dialog" class="card ornate">
+  <dialog id="obs-dialog">
     <form method="dialog" id="obs-form" autocomplete="off">
       <h2>Connect OBS</h2>
       <p>In OBS, open <b>Tools &gt; WebSocket Server Settings</b> and turn the server on. <b>Show Connect Info</b> has the password.</p>
@@ -296,7 +256,7 @@
       </div>
     </form>
   </dialog>
-  <dialog id="check-dialog" class="card ornate" aria-labelledby="ck-h">
+  <dialog id="check-dialog" aria-labelledby="ck-h">
     <h2 id="ck-h">Pre-show check</h2>
     <p id="ck-sum" role="status"></p>
     <ul id="ck-list" class="ck-list"></ul>
@@ -305,30 +265,30 @@
       <button type="button" id="ck-close" class="btn btn-ghost">Close</button>
     </div>
   </dialog>
-  <dialog id="scene-dialog" class="card ornate" aria-labelledby="sd-h">
+  <dialog id="scene-dialog" aria-labelledby="sd-h">
     <form id="scene-form" autocomplete="off">
       <h2 id="sd-h">Scenes</h2>
       <p>The preview shows what viewers will see. Nothing changes on stream until you press Put on stream.</p>
+      <div class="st-scenes" role="group" aria-label="Scene">
+        <button type="button" class="chip-btn" data-pick="live">Live match</button>
+        <button type="button" class="chip-btn" data-pick="soon">Starting soon</button>
+        <button type="button" class="chip-btn" data-pick="casters">Casters</button>
+        <button type="button" class="chip-btn" data-pick="matchup">Match-up</button>
+        <button type="button" class="chip-btn" data-pick="key">Key players</button>
+        <button type="button" class="chip-btn" data-pick="break">Break</button>
+        <button type="button" class="chip-btn" data-pick="result">Game result</button>
+        <button type="button" class="chip-btn" data-pick="story">Turning points</button>
+        <button type="button" class="chip-btn" data-pick="fight">Team fight</button>
+        <button type="button" class="chip-btn" data-pick="builds">Builds</button>
+        <button type="button" class="chip-btn" data-pick="versus">Build against build</button>
+        <button type="button" class="chip-btn" data-pick="timeline">Build timeline</button>
+        <button type="button" class="chip-btn" data-pick="mvp">MVP</button>
+        <button type="button" class="chip-btn" data-pick="winner">Series winner</button>
+        <button type="button" class="chip-btn" data-pick="duel">Head to head</button>
+        <button type="button" class="chip-btn" data-pick="build">Player's build</button>
+      </div>
       <div class="scene-grid">
         <div class="scene-fields">
-          <div class="st-scenes" role="group" aria-label="Scene">
-            <button type="button" class="chip-btn" data-pick="live">Live match</button>
-            <button type="button" class="chip-btn" data-pick="soon">Starting soon</button>
-            <button type="button" class="chip-btn" data-pick="casters">Casters</button>
-            <button type="button" class="chip-btn" data-pick="matchup">Match-up</button>
-            <button type="button" class="chip-btn" data-pick="key">Key players</button>
-            <button type="button" class="chip-btn" data-pick="break">Break</button>
-            <button type="button" class="chip-btn" data-pick="result">Game result</button>
-            <button type="button" class="chip-btn" data-pick="story">Turning points</button>
-            <button type="button" class="chip-btn" data-pick="fight">Team fight</button>
-            <button type="button" class="chip-btn" data-pick="builds">Builds</button>
-            <button type="button" class="chip-btn" data-pick="versus">Build against build</button>
-            <button type="button" class="chip-btn" data-pick="timeline">Build timeline</button>
-            <button type="button" class="chip-btn" data-pick="mvp">MVP</button>
-            <button type="button" class="chip-btn" data-pick="winner">Series winner</button>
-            <button type="button" class="chip-btn" data-pick="duel">Head to head</button>
-            <button type="button" class="chip-btn" data-pick="build">Player's build</button>
-          </div>
           <div id="sd-fields" class="scene-fields">
             <div id="sd-timer">
               <label class="label" for="sd-minutes">Countdown, minutes</label>
@@ -388,7 +348,7 @@
       </div>
     </form>
   </dialog>
-  <dialog id="setup-dialog" class="card ornate" aria-labelledby="ms-h">
+  <dialog id="setup-dialog" aria-labelledby="ms-h">
     <form id="setup-form" autocomplete="off">
       <h2 id="ms-h">Match setup</h2>
       <p>Shown on the stream's team bar and scenes. Nothing changes on stream until you press Update stream.</p>
@@ -436,7 +396,7 @@
       </div>
     </form>
   </dialog>
-  <dialog id="phone-dialog" class="card ornate">
+  <dialog id="phone-dialog">
     <header class="rr-head">
       <h2>Remote room</h2>
       <button id="phone-close" type="button" class="btn btn-ghost btn-sm">Close</button>
