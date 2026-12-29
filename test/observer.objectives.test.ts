@@ -65,7 +65,7 @@ describe('objective wins (objectives.ts)', () => {
     const l = new ObjectiveLog(); l.add('rules', rules(100, { sapphire: 3, sapphire_end: 330 })); l.add('urn', { tick: at(100), userid: 0, delta: 95 });
     const hero = (controller: number, team: number): HeroFrame => ({ controller, slot: controller, name: null, team, heroId: null, alive: true, diedAt: null, killedBy: null, position: null, velocity: [0, 0, 0], health: 1, maxHealth: 1, hpRatio: 1, damageTaken: 0, damageDealt: 0, netWorth: 0, ultReady: null, ultCastAt: null, stats: noStats() });
     const m = { time: 100, tick: at(100), kills: [], heroes: [hero(1, 2), hero(7, 3)] }; const none: OverlayCatalog = { kit: () => null, itemKind: () => null, itemCost: () => null, itemName: () => null, itemParts: () => [], mapRadius: () => null, mapLanes: () => [] };
-    const view = (popups: boolean) => overlayView(m, null, { teamBar: true, card: true, popups, items: true, feed: true, map: true }, String, none, l);
+    const view = (popups: boolean) => overlayView(m, null, { teamBar: true, card: true, popups, items: true, fights: true, feed: true, map: true }, String, none, l);
     expect(view(true)).toMatchObject({ bar: { amber: { rejuv: null }, sapphire: { rejuv: { count: 3, left: 180 } } }, popups: [{ kind: 'urn', team: 2 }] });
     expect(view(false)).toMatchObject({ bar: { sapphire: { rejuv: { count: 3 } } }, popups: [] });
   });

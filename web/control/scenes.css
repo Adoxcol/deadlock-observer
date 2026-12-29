@@ -201,6 +201,62 @@
 .sc-spot { fill: #fff; stroke: var(--dark); stroke-width: 6; }
 .sc-spot-no { font-family: var(--num); font-weight: 700; fill: var(--ink); }
 
+/* A team fight */
+.sc-fight-top { height: 130px; display: grid; grid-template-columns: 690px 540px 690px; }
+.sc-fight-team { min-width: 0; padding: 0 44px; display: flex; align-items: center; gap: 24px; }
+.sc-fight-team .sc-logo { width: 100px; height: 100px; }
+.sc-fight-team.sc-sapphire { flex-direction: row-reverse; text-align: right; }
+.sc-fight-score { display: flex; align-items: center; justify-content: center; gap: 44px; background: #fff; color: var(--ink); text-align: center; }
+.sc-fight-score > .sc-num { min-width: 60px; padding-top: 8px; font-size: 118px; }
+.sc-fight-score .sc-name { margin-bottom: 4px; font-size: 32px; white-space: nowrap; }
+.sc-fight-score div .sc-num { font-size: 40px; }
+.sc-lost { opacity: .5; }
+.sc-fight-best { position: absolute; left: 0; top: 134px; bottom: 0; width: 480px; }
+.sc-fight-best .sc-poster { height: 696px; }
+.sc-fight-best .sc-poster .sc-render { left: -34%; width: 168%; top: 7%; height: 126%; object-position: 50% 0; }
+.sc-fight-who { height: 250px; padding: 22px 32px 0; }
+.sc-fight-who .sc-line { font-size: 26px; white-space: nowrap; }
+.sc-fight-did { margin-top: 12px; display: flex; align-items: baseline; gap: 10px; }
+.sc-fight-did .sc-num { font-size: 56px; }
+.sc-fight-did .sc-num + .sc-num { margin-left: 16px; }
+.sc-fight-did .sc-line { font-size: 23px; }
+.sc-fight-graph { position: absolute; left: 484px; top: 134px; width: 1436px; height: 622px; background: #1b1610; }
+.sc-under { fill: var(--side); opacity: .16; }
+.sc-dealt { fill: none; stroke: var(--side); stroke-width: 7; stroke-linejoin: round; }
+.sc-tie { fill: none; stroke: #fff; stroke-width: 2; opacity: .6; }
+.sc-hit { fill: #fff; stroke: #1b1610; stroke-width: 2; }
+.sc-dealt-title { position: absolute; left: 28px; top: 36px; font-size: 26px; }
+.sc-dealt-sum { position: absolute; font-size: 54px; }
+/* Its text size is the size of a face. */
+.sc-kill { position: absolute; display: grid; grid-template-columns: 1em .8em 1em; align-items: center; background: #0e0b07; }
+.sc-kill > div:not(.sc-face) { font-size: .4em; text-align: center; }
+.sc-kill .sc-face { width: 1em; height: 1em; background: var(--side); font-size: inherit; }
+.sc-dead { position: relative; }
+.sc-dead img { filter: grayscale(1); opacity: .55; }
+.sc-dead::after { content: ""; position: absolute; inset: 0; background: linear-gradient(to top right, transparent 46%, #c22a22 46% 54%, transparent 54%); }
+.sc-ults { position: absolute; left: 484px; right: 0; top: 760px; height: 132px; padding: 0 28px; display: flex; align-items: center; justify-content: space-between; background: #0e0b07; }
+.sc-ults > .sc-line { width: 150px; font-size: 28px; }
+.sc-ults > .sc-none { flex: 1; color: #fff; }
+.sc-ult { display: flex; align-items: center; gap: 12px; }
+.sc-ult .sc-face { width: 84px; height: 84px; background: var(--side); }
+.sc-ult .sc-line { max-width: 118px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 22px; color: #fff; }
+.sc-ult .sc-num { margin-top: 4px; font-size: 30px; }
+/* The few there are stand together. */
+.sc-few { justify-content: flex-start; gap: 60px; }
+/* More than six stand with only the time, below. */
+.sc-many .sc-ult { display: grid; justify-items: center; gap: 4px; }
+.sc-many .sc-ult .sc-line { display: none; }
+.sc-many .sc-ult .sc-face { width: 78px; height: 78px; }
+.sc-many .sc-ult .sc-num { margin-top: 0; font-size: 27px; }
+.sc-facts { position: absolute; left: 484px; right: 0; top: 896px; bottom: 0; padding: 0 36px 38px; display: flex; align-items: flex-end; justify-content: space-between; gap: 40px; background: #1b1610; }
+.sc-fact { max-width: 460px; min-width: 0; }
+.sc-fact-is { margin-top: 12px; display: flex; align-items: center; gap: 16px; }
+.sc-fact-is .sc-num { font-size: 70px; }
+.sc-to { font-size: 40px; }
+
+/* Until two minutes have passed. */
+.sc-two { justify-content: flex-start; gap: 130px; }
+
 /* Turning points */
 .sc-turns { position: absolute; left: 0; right: 0; top: 0; height: 660px; display: flex; gap: 8px; background: var(--ink); }
 .sc-turn { position: relative; flex: 1 1 0; min-width: 0; overflow: hidden; }

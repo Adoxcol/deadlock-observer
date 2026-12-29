@@ -73,8 +73,22 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: transparent;
 .popup span { flex: none; padding: 0 16px; background: var(--dark); color: #fff; }
 @keyframes pop { from { opacity: 0; transform: translateY(-14px); } }
 
-/* Dear items just bought, newest on top. Beside the pop-ups in the middle, which reach to 635 px. */
-.bought { position: absolute; left: 40px; top: 128px; display: grid; justify-items: start; gap: 5px; }
+/* The fight that just ended, and dear items just bought below it. Beside the pop-ups in the middle, which reach to 635 px. */
+.corner { position: absolute; left: 40px; top: 128px; display: grid; justify-items: start; gap: 8px; }
+.fight { width: 470px; background: var(--dark); color: #fff; animation: pop .25s ease-out; }
+.fight-won { height: 44px; display: flex; align-items: center; background: var(--team, #fff); color: var(--ink); white-space: nowrap; }
+.fight-won b { flex: 1; min-width: 0; max-height: 44px; margin: 0 14px; overflow: hidden; text-overflow: ellipsis; font: 900 23px/1.15 var(--display); }
+.fight-won b.two { white-space: normal; }
+.fight-won span { flex: none; align-self: stretch; padding: 0 14px; background: var(--dark); color: var(--souls); font: 700 29px/45px var(--num); }
+.fight-won span:is(.amber, .sapphire) { color: var(--team); }
+.fight-side { height: 56px; display: flex; align-items: center; gap: 5px; }
+.fight-side > b { flex: none; width: 56px; margin-right: 5px; background: var(--team); color: var(--ink); font: 700 46px/58px var(--num); text-align: center; }
+.fight-side .badge { width: 40px; height: 40px; background: var(--team); font-size: 21px; }
+.fight-side .badge.dead { background: color-mix(in srgb, var(--team) 60%, var(--dark)); }
+.fight-side > span:last-child { margin-left: auto; padding-right: 14px; font: 700 31px/1 var(--num); }
+
+/* Newest on top. */
+.bought { display: grid; justify-items: start; gap: 5px; }
 .buy { max-width: 580px; height: 48px; display: flex; animation: pop .25s ease-out; white-space: nowrap; }
 .buy .badge { width: 48px; height: 48px; }
 .buy > b { max-width: 180px; align-content: center; padding: 0 12px; overflow: hidden; text-overflow: ellipsis; background: var(--team); font: 900 21px/1.1 var(--display); }
@@ -171,6 +185,6 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: transparent;
 .spend b { font: 700 19px/19px var(--num); }
 .spend i { position: absolute; left: 0; right: 0; bottom: 0; height: 5px; background: var(--kind); transform-origin: left; transition: transform .2s linear; }
 /* After their sizes: a font shorthand sets the width back to normal. */
-:is(.souls, .kills b, .mid, .lead, .rejuv, .level, .worth, .hp span, .ability .left, .kda, .small b, .spend b) { font-stretch: 87%; }
-:is(.souls, .worth, .small b, .spend b) small { margin-left: .06em; font-size: .62em; font-weight: 600; }
+:is(.souls, .kills b, .mid, .lead, .rejuv, .level, .worth, .hp span, .ability .left, .kda, .small b, .spend b, .fight-won span, .fight-side > b, .fight-side > span:last-child) { font-stretch: 87%; }
+:is(.souls, .worth, .small b, .spend b, .fight-won span, .fight-side > span:last-child) small { margin-left: .06em; font-size: .62em; font-weight: 600; }
 .chip { padding: 5px 11px; background: var(--dark); color: #fff; font: 800 22px/1.2 var(--sans); }

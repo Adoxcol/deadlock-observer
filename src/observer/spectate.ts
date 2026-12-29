@@ -16,6 +16,7 @@ import { ReplayDesk, quietFor, replayTakes } from './instantReplay.js';
 import { ObjectiveLog, readObjectives } from './objectives.js';
 import { OverlayHistory, overlayHidden, overlayMoment, overlayTime, overlayView, matchScore, type OverlayInput, type OverlaySwitches } from './overlay.js';
 import type { HeroFrame } from './frames.js';
+import { FightLog } from './fights.js';
 import { ItemLog } from './items.js';
 import { StoryLog } from './story.js';
 import { Room, type RoomKept } from './room.js';
@@ -227,7 +228,7 @@ export const SPECTATE_KEYS = `Keys (type, then Enter):
   :reel top [n]        fill the reel with the match's best clips: most kills first, then fights at an objective
   :reel play [slow]    play the reel on stream, then go back; also under a full-screen scene and after the match (:reel shows it)
   :gamehud on|off      show or hide Deadlock's own display, minimap and abilities included (shown again on exit)
-  :overlay bar|card|popups|items|feed|map on|off   the stream overlay's pieces: team bar, player card, objective pop-ups, item pop-ups, kill feed, minimap
+  :overlay bar|card|popups|items|fights|feed|map on|off   the stream overlay's pieces: team bar, player card, objective pop-ups, item pop-ups, fight recap, kill feed, minimap
   :status   :roster    :playcast    !<console command>     :quit (or Ctrl+C)`;
 
 /** Commands the agent sends, logged from its notes (with what they mean) rather than as they go out. */
@@ -390,7 +391,7 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
   // A cut left from an earlier match would show the wrong player.
   cut?.(null);
   const agentLink: AgentLink = dry ? new DryLink(log, cut) : { get verified() { return link?.verified ?? false; }, send: (c) => sendRaw(c) };
-  const history = new OverlayHistory(); const story = new StoryLog(); const bought = new ItemLog(); let held: readonly HeroFrame[] = [];
+  const history = new OverlayHistory(); const story = new StoryLog(); const bought = new ItemLog(); const fights = new FightLog(story); let held: readonly HeroFrame[] = [];
   const wins = new ObjectiveLog(); let readingWins = false;
   /** Once the broadcast is known and the roster check has passed. */
   const openWins = () => {
@@ -400,7 +401,7 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
   };
   const agent = new SpectatorAgent({
     profile: o.profile, link: agentLink, targeting: o.targeting, anticipationSec: o.anticipationSec, plan: o.plan, onNote,
-    onFrame: (f) => { history.add(f); story.add(f); bought.add(f); held = f.heroes; },
+    onFrame: (f) => { history.add(f); story.add(f); bought.add(f); fights.add(f); held = f.heroes; },
     framing: o.framing, overview: o.overview,
     picture: o.picture ?? (o.playcast ? 'broadcast' : null),
     // A dry run prints each cut as its telemetry arrives; that's an assumption, so the broadcast check still applies.
@@ -631,7 +632,7 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
   };
 
   // The stream overlay (overlay.ts): what the picture has reached, for a browser source in OBS.
-  const pieces: OverlaySwitches = { teamBar: o.overlay?.teamBar ?? true, card: o.overlay?.card ?? true, popups: o.overlay?.popups ?? true, items: o.overlay?.items ?? true, feed: o.overlay?.feed ?? true, map: o.overlay?.map ?? true };
+  const pieces: OverlaySwitches = { teamBar: o.overlay?.teamBar ?? true, card: o.overlay?.card ?? true, popups: o.overlay?.popups ?? true, items: o.overlay?.items ?? true, fights: o.overlay?.fights ?? true, feed: o.overlay?.feed ?? true, map: o.overlay?.map ?? true };
   const overlayInput = (now: number): OverlayInput => {
     const s = agent.status(now);
     // The card needs to know whose view it is: not while a person has the camera, in free cam, or with the console gone.
@@ -645,17 +646,17 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
   };
   const art = o.room?.art ?? gameArt(o.stream.apiUrl);
   // Every item's picture is fetched while an overlay is open, before a screen needs it.
-  const overlayNow = () => { for (const h of held) art.warm(h.stats.items); const i = overlayInput(Date.now()); return overlayView(overlayMoment(history, i), i.onAir, pieces, heroName, art, wins, bought); };
+  const overlayNow = () => { for (const h of held) art.warm(h.stats.items); const i = overlayInput(Date.now()); return overlayView(overlayMoment(history, i), i.onAir, pieces, heroName, art, wins, bought, fights); };
   // The score the picture has reached. Not hidden once telemetry stops: at a match's end the picture is still behind it.
   const scoreInput = (now: number) => ({ ...overlayInput(now), stale: false });
-  const scoreNow = (now: number) => { const t = overlayTime(scoreInput(now)); return t === null ? null : matchScore(history, wins, t, heroName, story, { log: bought, catalog: art }); };
+  const scoreNow = (now: number) => { const t = overlayTime(scoreInput(now)); return t === null ? null : matchScore(history, wins, t, heroName, story, { log: bought, catalog: art }, fights); };
   /** After the match: the score as the picture plays on to the end, timed from here, as its clock is gone by then. */
   const scoreAfter = () => {
     const end = history.end; const i = scoreInput(Date.now()); const from = overlayTime(i); const at = Date.now();
     if (end === null || i.gated) return null;
     return (now: number) => {
       const t = from === null ? end : Math.min(end, from + (now - at) / 1000);
-      const s = matchScore(history, wins, t, heroName, story, { log: bought, catalog: art });
+      const s = matchScore(history, wins, t, heroName, story, { log: bought, catalog: art }, fights);
       // Where the picture is isn't known: the score is there, but no winner is suggested.
       return s && { ...s, ended: s.ended || t >= end, winner: from === null && !i.lobby ? null : s.winner };
     };
@@ -942,9 +943,9 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
           break;
         }
         case 'overlay': {
-          const m = /^(bar|card|popups|items|feed|map) (on|off)$/.exec(arg); const is = (on: boolean) => (on ? 'on' : 'off');
-          if (!m) { out(`usage: :overlay bar on|off, :overlay card on|off, :overlay popups on|off, :overlay items on|off, :overlay feed on|off  or  :overlay map on|off (now: team bar ${is(pieces.teamBar)}, player card ${is(pieces.card)}, pop-ups ${is(pieces.popups)}, item pop-ups ${is(pieces.items)}, kill feed ${is(pieces.feed)}, minimap ${is(pieces.map)})`); break; }
-          const [piece, title] = ({ bar: ['teamBar', 'team bar'], card: ['card', 'player card'], popups: ['popups', 'pop-ups'], items: ['items', 'item pop-ups'], feed: ['feed', 'kill feed'], map: ['map', 'minimap'] } as const)[m[1] as 'bar' | 'card' | 'popups' | 'items' | 'feed' | 'map'];
+          const m = /^(bar|card|popups|items|fights|feed|map) (on|off)$/.exec(arg); const is = (on: boolean) => (on ? 'on' : 'off');
+          if (!m) { out(`usage: :overlay bar on|off, :overlay card on|off, :overlay popups on|off, :overlay items on|off, :overlay fights on|off, :overlay feed on|off  or  :overlay map on|off (now: team bar ${is(pieces.teamBar)}, player card ${is(pieces.card)}, pop-ups ${is(pieces.popups)}, item pop-ups ${is(pieces.items)}, fight recap ${is(pieces.fights)}, kill feed ${is(pieces.feed)}, minimap ${is(pieces.map)})`); break; }
+          const [piece, title] = ({ bar: ['teamBar', 'team bar'], card: ['card', 'player card'], popups: ['popups', 'pop-ups'], items: ['items', 'item pop-ups'], fights: ['fights', 'fight recap'], feed: ['feed', 'kill feed'], map: ['map', 'minimap'] } as const)[m[1] as 'bar' | 'card' | 'popups' | 'items' | 'fights' | 'feed' | 'map'];
           pieces[piece] = m[2] === 'on';
           o.onOverlay?.({ ...pieces });
           out(`${wall()}  overlay: ${title} ${m[2]}`);

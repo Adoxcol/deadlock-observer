@@ -79,6 +79,7 @@
       <button type="button" class="chip-btn" data-scene="break">Break</button>
       <button type="button" class="chip-btn" data-scene="result">Game result</button>
       <button type="button" class="chip-btn" data-scene="story">Turning points</button>
+      <button type="button" class="chip-btn" data-scene="fight">Team fight</button>
       <button type="button" class="chip-btn" data-scene="builds">Builds</button>
       <button type="button" class="chip-btn" data-scene="versus">Build against build</button>
       <button type="button" class="chip-btn" data-scene="timeline">Build timeline</button>
@@ -235,6 +236,7 @@
           <button type="button" id="b-ov-card" class="chip-btn" aria-pressed="false" title="The hero on camera, at the bottom left of the stream">Player card</button>
           <button type="button" id="b-ov-popups" class="chip-btn" aria-pressed="false" title="Objectives a team wins, under the team bar for a few seconds">Pop-ups</button>
           <button type="button" id="b-ov-items" class="chip-btn" aria-pressed="false" title="Items of 6,400 souls or more as they are bought, at the top left of the stream for a few seconds" hidden>Item pop-ups</button>
+          <button type="button" id="b-ov-fights" class="chip-btn" aria-pressed="false" title="After a fight of three kills or more: who won it, kills, damage and souls, at the top left of the stream for 10 seconds" hidden>Fight recap</button>
           <button type="button" id="b-ov-feed" class="chip-btn" aria-pressed="false" title="The last kills, at the top right of the stream">Kill feed</button>
           <button type="button" id="b-ov-map" class="chip-btn" aria-pressed="false" title="The map with every living hero, at the bottom right of the stream" hidden>Minimap</button>
           <button type="button" id="b-gamehud" class="chip-btn" aria-pressed="false" title="Hides Deadlock's own team bar, items, abilities and minimap during the match, so they don't show around the overlay">Hide game display</button>
@@ -318,6 +320,7 @@
             <button type="button" class="chip-btn" data-pick="break">Break</button>
             <button type="button" class="chip-btn" data-pick="result">Game result</button>
             <button type="button" class="chip-btn" data-pick="story">Turning points</button>
+            <button type="button" class="chip-btn" data-pick="fight">Team fight</button>
             <button type="button" class="chip-btn" data-pick="builds">Builds</button>
             <button type="button" class="chip-btn" data-pick="versus">Build against build</button>
             <button type="button" class="chip-btn" data-pick="timeline">Build timeline</button>
@@ -344,6 +347,10 @@
             <div id="sd-one">
               <label class="label" for="sd-one-who">Player</label>
               <select id="sd-one-who" class="input"></select>
+            </div>
+            <div id="sd-fight">
+              <label class="label" for="sd-fight-which">Fight</label>
+              <select id="sd-fight-which" class="input"></select>
             </div>
             <div id="sd-casters" role="group" aria-label="Casters">
               <div class="caster-row"><input class="input" maxlength="40" placeholder="Name" aria-label="Caster 1, name" spellcheck="false"><input class="input" maxlength="40" placeholder="Role" aria-label="Caster 1, role" spellcheck="false"><label class="gr-check"><input type="checkbox" checked aria-label="Caster 1, webcam"> Webcam</label></div>
