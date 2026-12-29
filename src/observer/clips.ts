@@ -186,6 +186,25 @@ export function clipTitle(f: ClipFacts, name: (controller: number) => string): s
   return `${fight}, ${score}${at}`;
 }
 
+/** Whom a clip is about: the hero with the most kills in it, and the team with more. */
+function standOut(f: ClipFacts): Pick<Clip, 'star' | 'team'> {
+  const count = (of: (k: ClipKill) => number | null | undefined) => {
+    const n = new Map<number, number>();
+    for (const k of f.kills) { const x = of(k); if (x !== null && x !== undefined) n.set(x, (n.get(x) ?? 0) + 1); }
+    return [...n].sort((a, b) => b[1] - a[1]);
+  };
+  const teams = count((k) => (k.attacker === null ? null : k.teams[k.attacker]));
+  return { star: count((k) => k.attacker)[0]?.[0] ?? null, team: teams[0] && teams[0][1] !== teams[1]?.[1] ? teams[0][0] : null };
+}
+
+/** How many clips a reel of top plays has. */
+export const TOP_PLAYS = 5;
+/** The best clips with a kill in them: the most kills first, then fights at an objective, then the latest. In the match's order. */
+export function topPlays<T extends Pick<Clip, 'id' | 'kills' | 'objective'>>(clips: readonly T[], n = TOP_PLAYS): T[] {
+  return clips.filter((c) => c.kills > 0).sort((a, b) => b.kills - a.kills || Number(b.objective) - Number(a.objective) || b.id - a.id)
+    .slice(0, n).sort((a, b) => a.id - b.id);
+}
+
 export interface Clip {
   id: number;
   kind: 'auto' | 'manual';
@@ -195,6 +214,11 @@ export interface Clip {
   time: number | null;
   kills: number;
   sides: Record<number, number[]>;
+  /** The fight was at an objective. */
+  objective: boolean;
+  /** Who got the most kills in it, and the team that got more; null when nobody did, or both got the same. */
+  star: number | null;
+  team: number | null;
   /** The picture delay was only estimated, so the clip may start or end a few seconds off. */
   estimated: boolean;
   /** The fight went on after it. */
@@ -281,7 +305,7 @@ export class ClipDesk {
   private save(kind: Clip['kind'], f: ClipFacts, more: boolean, m: Pick<ClipMoment, 'picture' | 'now' | 'bufferSec'>, estimated: boolean, title = '', cleanSec: number | null = null): Clip {
     const fightSec = f.startWall === null ? null : Math.round((m.now - f.startWall) / 1000);
     const clip: Clip = {
-      id: this.nextId++, kind, state: 'saving', title: title || clipTitle(f, this.o.name), time: m.picture, kills: f.kills.length, sides: f.sides,
+      id: this.nextId++, kind, state: 'saving', title: title || clipTitle(f, this.o.name), time: m.picture, kills: f.kills.length, sides: f.sides, objective: f.objective, ...standOut(f),
       estimated, more, fightSec: fightSec !== null && fightSec <= (m.bufferSec ?? DEFAULT_BUFFER_SEC) ? fightSec : null, cleanSec, file: null, note: null,
     };
     this.clips.unshift(clip);

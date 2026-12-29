@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ClipDesk, ClipTracker, clipTitle, type ClipPlan } from '../src/observer/clips.js';
+import { ClipDesk, ClipTracker, clipTitle, topPlays, type ClipPlan } from '../src/observer/clips.js';
 import { Room } from '../src/observer/room.js';
 import { obsAddress, obsAuth, ObsClient } from '../src/observer/obs.js';
 import type { PlanSlot } from '../src/observer/planner.js';
@@ -204,6 +204,26 @@ describe('clip timing (clips.ts)', () => {
     desk.now('My clip', m, false); await desk.finish(m, { auto: false, estimated: false });
     expect(desk.clips).toMatchObject([{ title: 'My clip', state: 'saved', file: 'a.mkv' }, { title: 'Clip', state: 'failed', note: 'OBS is not connected' }]);
     expect(logs.join('\n')).not.toContain('Someone');
+  });
+});
+
+describe('top plays', () => {
+  const c = (id: number, kills: number, objective = false) => ({ id, kills, objective });
+  it("picks the most kills first, then fights at an objective, in the match's order", () => {
+    const all = [c(6, 2), c(5, 4), c(4, 2, true), c(3, 0, true), c(2, 3), c(1, 2)];
+    expect(topPlays(all, 3).map((x) => x.id)).toEqual([2, 4, 5]);
+    expect(topPlays(all, 4).map((x) => x.id)).toEqual([2, 4, 5, 6]); // of two alike, the later one
+    expect(topPlays(all).map((x) => x.id)).toEqual([1, 2, 4, 5, 6]);
+    expect(topPlays([c(1, 0)])).toEqual([]);
+  });
+
+  it('knows whom a clip is about', async () => {
+    const desk = new ClipDesk({ minKills: 2, name: String, log: () => {}, save: async () => 'a.mkv' });
+    const all = slots(60, 10, 20, [[15, 1, 3], [18.2, 2, 3]]);
+    for (let i = 0; i <= 300; i++) desk.tick({ slots: all, picture: i / 10, now: 1e6 + i * 100, onAir: 3, afterSec: 3, bufferSec: 60 }, { auto: true, estimated: false });
+    expect(desk.clips[0]).toMatchObject({ kills: 2, objective: false, star: 3, team: 3 });
+    desk.now('Mine', { picture: 40, now: 9e9, bufferSec: 30 }, false);
+    expect(desk.clips[0]).toMatchObject({ kills: 0, star: null, team: null });
   });
 });
 

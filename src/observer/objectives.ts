@@ -1,5 +1,6 @@
 import { readSse } from '../live/sse.js';
 import { TICKS_PER_SECOND } from './frames.js';
+import type { Side } from './show.js';
 
 /**
  * Who won what, for the stream overlay: the Rejuvenator, the Rift, the Soul Urn and the bosses. live-events doesn't say
@@ -18,6 +19,7 @@ interface Rules { tick: number; amber: number; sapphire: number; amberEnd: numbe
 
 /** `team`: who won it; null for the Mid-Boss, whose Rejuvenator is still to be picked up. `count`: how many at once. */
 export interface Popup { id: string; kind: ObjectiveKind; team: number | null; count: number }
+interface Won extends Popup { tick: number; last: number; controller: number | null }
 /** `left`: seconds until it runs out, when known. */
 export interface Rejuv { count: number; left: number | null }
 
@@ -110,17 +112,38 @@ export class ObjectiveLog {
 
   /** The wins to show at `tick`, newest first. `teamOf`: the team of a player's controller. */
   popups(tick: number, teamOf: (controller: number) => number | null): Popup[] {
-    const groups: Array<Popup & { last: number }> = [];
+    return this.won(tick, teamOf).filter((g) => tick - g.last <= POPUP_SEC * TICKS_PER_SECOND).sort((a, b) => b.last - a.last).slice(0, MAX_POPUPS)
+      .map(({ id, kind, team, count }) => ({ id, kind, team, count }));
+  }
+
+  /** Every win up to `tick`, oldest first, those that belong together as one. `tick`: when it began. */
+  won(tick: number, teamOf: (controller: number) => number | null): Won[] {
+    const groups: Won[] = [];
     for (const e of this.events) {
       if (e.tick > tick) break;
       const team = e.controller === null ? e.team : teamOf(e.controller);
       if (e.controller !== null && team === null) continue;
       const g = groups.filter((x) => x.kind === e.kind && x.team === team).pop();
       if (g && e.tick - g.last <= GROUP_SEC * TICKS_PER_SECOND) { g.last = e.tick; if (e.kind !== 'urn') g.count++; }
-      else groups.push({ id: `${e.kind}-${team}-${e.tick}`, kind: e.kind, team, count: 1, last: e.tick });
+      else groups.push({ id: `${e.kind}-${team}-${e.tick}`, kind: e.kind, team, count: 1, tick: e.tick, last: e.tick, controller: e.controller });
     }
-    return groups.filter((g) => tick - g.last <= POPUP_SEC * TICKS_PER_SECOND).sort((a, b) => b.last - a.last).slice(0, MAX_POPUPS)
-      .map(({ last: _, ...p }) => p);
+    return groups;
+  }
+
+  /** When each team had the Rejuvenator, up to `tick`, in ticks. `until`: the game time it ran out at, when known. */
+  rejuvSpans(tick: number): Array<{ side: Side; from: number; to: number; until: number | null }> {
+    return (['amber', 'sapphire'] as const).flatMap((side) => {
+      const spans: Array<{ side: Side; from: number; to: number; until: number | null }> = []; let open = false;
+      for (const r of this.rules) {
+        if (r.tick > tick) break;
+        const has = r[side] > 0;
+        if (has && !open) spans.push({ side, from: r.tick, to: tick, until: null });
+        const now = spans[spans.length - 1];
+        if (has) now!.until = r[`${side}End`]; else if (open) now!.to = r.tick;
+        open = has;
+      }
+      return spans;
+    });
   }
 }
 

@@ -78,11 +78,15 @@
       <button type="button" class="chip-btn" data-scene="key">Key players</button>
       <button type="button" class="chip-btn" data-scene="break">Break</button>
       <button type="button" class="chip-btn" data-scene="result">Game result</button>
+      <button type="button" class="chip-btn" data-scene="story">Turning points</button>
       <button type="button" class="chip-btn" data-scene="mvp">MVP</button>
       <button type="button" class="chip-btn" data-scene="winner">Series winner</button>
     </div>
     <div class="st-tools">
+      <button type="button" id="check-open" class="chip-btn" title="Checks Deadlock, OBS, the overlay, clips and the picture delay, and says how to fix what isn't ready">Pre-show check</button>
       <button type="button" id="st-names" class="chip-btn" aria-pressed="false" title="Shows the casters' names over the live match for 12 seconds">Caster names</button>
+      <button type="button" id="st-lead" class="chip-btn" aria-pressed="false" title="Shows the souls lead so far over the live match for 20 seconds, in the place of the player card and the map">Souls lead</button>
+      <button type="button" id="st-duel" class="chip-btn" aria-pressed="false" title="Shows two players side by side over the live match for 20 seconds. You choose them first">Head to head</button>
       <button type="button" id="ms-open" class="chip-btn" title="Team names, logos and the series score">Match setup</button>
       <button type="button" id="ov-copy" class="chip-btn" title="In OBS on this PC: add a Browser source with this address, 1920 wide and 1080 high">Copy OBS link</button>
     </div>
@@ -238,6 +242,7 @@
           <div class="clips-tools">
             <button type="button" id="b-reel-play" class="chip-btn" data-cmd=":reel play" title="Play these clips on stream in a row, without sound, then go back to the scene before them. Works under Break and result scenes, and after the match (:reel play)">Play reel</button>
             <button type="button" id="b-reel-slow" class="chip-btn" data-cmd=":reel play slow" title="The same at half speed, which takes twice as long (:reel play slow)">Slow</button>
+            <button type="button" id="b-reel-top" class="chip-btn" data-cmd=":reel top" title="Fill the reel with the match's best clips: the most kills first, then fights at an objective. You can still change it before playing (:reel top)">Top plays</button>
             <button type="button" id="b-reel-all" class="chip-btn" data-cmd=":reel all" title="Put every saved clip in the reel, oldest first (:reel all)">Add all</button>
             <button type="button" id="b-reel-clear" class="chip-btn" data-cmd=":reel clear" title="Take every clip out of the reel. The files stay (:reel clear)">Clear</button>
           </div>
@@ -284,6 +289,15 @@
       </div>
     </form>
   </dialog>
+  <dialog id="check-dialog" class="card ornate" aria-labelledby="ck-h">
+    <h2 id="ck-h">Pre-show check</h2>
+    <p id="ck-sum" role="status"></p>
+    <ul id="ck-list" class="ck-list"></ul>
+    <div class="obs-buttons">
+      <button type="button" id="ck-again" class="btn btn-primary">Check again</button>
+      <button type="button" id="ck-close" class="btn btn-ghost">Close</button>
+    </div>
+  </dialog>
   <dialog id="scene-dialog" class="card ornate" aria-labelledby="sd-h">
     <form id="scene-form" autocomplete="off">
       <h2 id="sd-h">Scenes</h2>
@@ -298,8 +312,10 @@
             <button type="button" class="chip-btn" data-pick="key">Key players</button>
             <button type="button" class="chip-btn" data-pick="break">Break</button>
             <button type="button" class="chip-btn" data-pick="result">Game result</button>
+            <button type="button" class="chip-btn" data-pick="story">Turning points</button>
             <button type="button" class="chip-btn" data-pick="mvp">MVP</button>
             <button type="button" class="chip-btn" data-pick="winner">Series winner</button>
+            <button type="button" class="chip-btn" data-pick="duel">Head to head</button>
           </div>
           <div id="sd-fields" class="scene-fields">
             <div id="sd-timer">
@@ -322,10 +338,12 @@
               <div class="caster-row"><input class="input" maxlength="40" placeholder="Name" aria-label="Caster 3, name" spellcheck="false"><input class="input" maxlength="40" placeholder="Role" aria-label="Caster 3, role" spellcheck="false"><label class="gr-check"><input type="checkbox" checked aria-label="Caster 3, webcam"> Webcam</label></div>
               <div class="caster-row"><input class="input" maxlength="40" placeholder="Name" aria-label="Caster 4, name" spellcheck="false"><input class="input" maxlength="40" placeholder="Role" aria-label="Caster 4, role" spellcheck="false"><label class="gr-check"><input type="checkbox" checked aria-label="Caster 4, webcam"> Webcam</label></div>
             </div>
+            <div id="sd-words" class="scene-fields">
             <label class="label" for="sd-event">Event</label>
             <input id="sd-event" class="input" maxlength="60" spellcheck="false">
             <label class="label" for="sd-round">Round</label>
             <input id="sd-round" class="input" maxlength="40" placeholder="Semifinal" spellcheck="false">
+            </div>
             <p id="sd-hint" class="muted"></p>
           </div>
           <div id="gr" class="scene-fields" hidden>
@@ -340,7 +358,7 @@
             <ol id="gr-list" class="gr-list"></ol>
           </div>
         </div>
-        <div id="sd-preview" class="scene-preview" aria-label="Preview"><p id="sd-game"></p><div id="sd-stage"></div></div>
+        <div id="sd-preview" class="scene-preview" aria-label="Preview"><p id="sd-game"></p><div id="sd-stage"></div><div id="sd-over"></div></div>
       </div>
       <p id="sd-error" class="obs-error" role="alert"></p>
       <div class="setup-row">

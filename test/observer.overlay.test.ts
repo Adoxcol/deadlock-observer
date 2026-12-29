@@ -245,7 +245,7 @@ const typed = (o: object = {}) => ({ bestOf: 3, amber: { name: '  Night   Shift 
 
 describe('match setup (show.ts)', () => {
   it('tidies what was typed, and drops the score without a series', () => {
-    expect(parseShow(typed())).toEqual({ event: null, round: null, bestOf: 3, amber: { name: 'Night Shift', logo: LOGO, wins: 1 }, sapphire: { name: null, logo: null, wins: 2 }, games: [], key: null, casters: [] });
+    expect(parseShow(typed())).toEqual({ event: null, round: null, bestOf: 3, amber: { name: 'Night Shift', logo: LOGO, wins: 1 }, sapphire: { name: null, logo: null, wins: 2 }, games: [], key: null, story: null, casters: [] });
     expect(parseShow(typed({ bestOf: null }))).toMatchObject({ bestOf: null, amber: { wins: 0 }, sapphire: { wins: 0 } });
     expect(parseShow(typed({ event: ' Night  Cup ', round: ' ' }))).toMatchObject({ event: 'Night Cup', round: null });
     expect(showVersion(parseShow(typed()))).toBe(showVersion(parseShow(typed())));
@@ -418,7 +418,7 @@ describe('the overlay\'s link (control.ts)', () => {
       const r = request({ host: '127.0.0.1', port, path, headers: { host: 'observer-remote.local', authorization: `Bearer ${auth}` } }, (res) => { res.resume(); resolve(res.statusCode); });
       r.on('error', reject); r.end();
     });
-    for (const path of ['/overlay', '/overlay.js', '/api/overlay', '/api/overlay/link', '/api/overlay/show', '/api/show', '/api/game', '/api/scene', '/icon/50', '/map']) for (const auth of [KEY, TOKEN]) expect(await status(path, auth)).toBe(403);
+    for (const path of ['/overlay', '/overlay.js', '/api/overlay', '/api/overlay/link', '/api/overlay/show', '/api/show', '/api/game', '/api/scene', '/api/check', '/overlay/replay', '/api/overlay/replay', '/icon/50', '/map']) for (const auth of [KEY, TOKEN]) expect(await status(path, auth)).toBe(403);
   });
 });
 
@@ -609,6 +609,48 @@ describe('the room between matches (room.ts)', () => {
     expect((await call('/api/game', { winner: 'sapphire', time: null })).body.show.sapphire.wins).toBe(2);
     expect((await call('/api/scene', { scene: 'winner' })).body.scene).toBe('winner');
     expect((await call('/api/show', typed({ games: [], sapphire: { name: null, logo: null, wins: 0 } }))).body.error).toMatch(/Series winner is on stream/);
+  });
+
+  const story = (o: object = {}) => ({ time: 1500, winner: null, souls: { amber: 30_000, sapphire: 20_000 }, points: [[0, 0], [1500, 10_000]], changes: 0, best: { amber: { lead: 10_000, t: 1500 }, sapphire: null }, rejuv: [],
+    marks: [{ t: 900, side: 'amber', kind: 'walker', count: 1, kills: null, player: { name: 'Ana', heroId: 1, hero: 'Infernus' }, playerKills: null, sec: 120, before: 2000, after: 5000, gain: 3000, top: true, last: false }], ...o });
+
+  it('puts the souls lead or two players over the live match for 20 s, at the picture', async () => {
+    const cy = { name: 'Cy', heroId: 3, hero: 'Vindicta', kills: 2, deaths: 1, assists: 0, heroDamage: 9, souls: 20 };
+    let s: any = score({ story: null, sapphire: { souls: 20, kills: 2, players: [cy] } }); const { room, call } = await open();
+    const strip = async () => (await call('/api/overlay', undefined, KEY)).body.strip; const put = (body: object) => call('/api/scene', body);
+    expect((await put({ strip: 'lead' })).body.error).toMatch(/during a match/);
+    room.attach(session({ score: () => s }));
+    expect(await strip()).toBeNull();
+    expect((await put({ strip: 'lead' })).body.error).toMatch(/long enough/);
+    expect((await put({ strip: 'duel', key: { amber: 0, sapphire: 3 } })).body.error).toMatch(/one player from each/);
+    expect((await put({ strip: 'nope' })).status).toBe(400);
+    expect(await strip()).toBeNull(); // a refused press changes nothing
+    expect((await put({ strip: 'duel', key: { amber: 0, sapphire: 0 } })).body.strip).toBe('duel');
+    expect(await strip()).toMatchObject({ kind: 'duel', amber: { name: 'Ana' }, sapphire: { name: 'Cy' }, kills: { amber: 1, sapphire: 2 } });
+    s = { ...s, story: story() };
+    expect((await put({ strip: 'lead' })).body.strip).toBe('lead'); expect(await strip()).toMatchObject({ kind: 'lead', story: { changes: 0 } });
+    // The picture's moment is lost: nothing. Caster names take its place, and a scene ends it.
+    const was = s; s = null; expect(await strip()).toBeNull(); expect((await put({ strip: 'lead' })).body.error).toMatch(/isn't known/); s = was;
+    await call('/api/show', typed({ casters: [{ name: 'Mo', role: null, cam: true }] }));
+    expect((await put({ names: true })).body).toMatchObject({ names: true, strip: null }); expect((await put({ strip: 'lead' })).body).toMatchObject({ names: false, strip: 'lead' });
+    const now = Date.now(); const clock = vi.spyOn(Date, 'now').mockReturnValue(now + 20_100); expect(await strip()).toBeNull(); clock.mockRestore();
+    expect((await put({ strip: null })).body.strip).toBeNull(); await put({ strip: 'lead' });
+    expect((await put({ scene: 'break' })).body.strip).toBeNull(); expect((await put({ strip: 'lead' })).status).toBe(400);
+    await put({ scene: 'live' }); expect(await strip()).toBeNull();
+  });
+
+  it('keeps the turning points it was told to show, through a restart and a change of sides', async () => {
+    const { room, call } = await open(); let s: any = score({ story: story({ marks: [] }) });
+    expect((await call('/api/scene', { scene: 'story' })).body.error).toMatch(/Turning points/);
+    room.attach(session({ score: () => s }));
+    expect((await call('/api/scene', { scene: 'story' })).status).toBe(400);
+    s = score({ story: story() }); expect((await call('/api/scene', { scene: 'story' })).body.scene).toBe('story');
+    s = score({ story: story({ time: 1700 }) }); await call('/api/game');
+    expect((await call('/api/overlay/show', undefined, KEY)).body.story).toMatchObject({ time: 1500, marks: [{ side: 'amber' }] });
+    await room.detach(); await call('/api/show', { ...typed(), swapped: true });
+    const kept = (await call('/api/show')).body; expect(kept.story).toMatchObject({ souls: { sapphire: 30_000 }, marks: [{ side: 'sapphire', after: -5000 }] });
+    expect((await call('/api/game')).body.seen.story).toMatchObject({ time: 1700, marks: [{ side: 'sapphire' }] });
+    const again = await open({ show: parseShow(kept) }); expect((await again.call('/api/scene', { scene: 'story' })).status).toBe(200);
   });
 
   it('forgets a match this PC turns out to play in', async () => {

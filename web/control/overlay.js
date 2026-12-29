@@ -1,7 +1,7 @@
 // The stream overlay: a browser source in OBS on the observer PC. It draws what /api/overlay says, which holds only what
 // the picture has already reached. It goes on stream, so it never shows an error: without a fresh answer it shows nothing.
 
-import { breakable, sceneStage } from './scenes.js';
+import { breakable, overStage, sceneStage, unit } from './scenes.js';
 
 const POLL_MS = 250;
 /** Without an answer for this long, everything goes: an old score is worse than none. */
@@ -16,6 +16,8 @@ addEventListener('resize', fit);
 fit();
 
 const text = (node, value) => { if (node.textContent !== value) node.textContent = value; };
+/** A number, its k set smaller. */
+const figure = (node, value) => { if (node.textContent !== value) node.replaceChildren(...unit(value)); };
 const clock = (t) => { const s = Math.floor(Math.abs(t)); return `${t < 0 ? '-' : ''}${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 const souls = (n) => (n === null ? '–' : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(Math.round(n)));
 
@@ -45,7 +47,7 @@ function resize(row, n, create) {
 const make = (tag, cls, ...kids) => { const e = document.createElement(tag); e.className = cls; e.append(...kids); return e; };
 
 function drawTeam(name, t) {
-  text($(`souls-${name}`), souls(t.souls)); text($(`kills-${name}`), whole(t.kills));
+  figure($(`souls-${name}`), souls(t.souls)); text($(`kills-${name}`), whole(t.kills));
   const rejuv = $(`rejuv-${name}`); rejuv.hidden = !t.rejuv;
   if (t.rejuv) text(rejuv, `REJUV ×${t.rejuv.count}${t.rejuv.left === null ? '' : `  ${clock(t.rejuv.left)}`}`);
   const row = $(`heroes-${name}`);
@@ -258,14 +260,14 @@ function drawCard(c) {
   $('card-hp').style.transform = `scaleX(${c.hpRatio ?? 0})`;
   if (shown !== who) {
     shown = who;
-    text($('card-souls'), souls(c.souls));
+    figure($('card-souls'), souls(c.souls));
     fitName($('card-name'), name, 38, 22, 14);
   }
-  text($('card-souls'), souls(c.souls));
+  figure($('card-souls'), souls(c.souls));
   text($('card-level'), c.level === null ? '' : String(c.level));
   text($('card-health'), c.alive ? whole(c.health) : 'DEAD');
   text($('card-kda'), `${whole(c.kills)} / ${whole(c.deaths)} / ${whole(c.assists)}`);
-  text($('card-damage'), souls(c.heroDamage)); text($('card-lh'), whole(c.lastHits));
+  figure($('card-damage'), souls(c.heroDamage)); text($('card-lh'), whole(c.lastHits));
   drawAbilities(c); drawSpent(c.spent); drawItems(c.items);
 }
 
@@ -277,7 +279,7 @@ function drawSpent(spent) {
   if (!spent) return;
   if (!row.children.length) row.append(...KINDS.map(([kind, label]) => make('div', `spend ${kind}`, make('span', '', label), make('b', ''), make('i', ''))));
   const most = Math.max(1, ...KINDS.map(([kind]) => spent[kind]));
-  KINDS.forEach(([kind], i) => { const [, value, fill] = row.children[i].children; text(value, souls(spent[kind])); fill.style.transform = `scaleX(${spent[kind] / most})`; });
+  KINDS.forEach(([kind], i) => { const [, value, fill] = row.children[i].children; figure(value, souls(spent[kind])); fill.style.transform = `scaleX(${spent[kind] / most})`; });
 }
 
 /**
@@ -296,6 +298,9 @@ function showScene() {
   if (!on && Date.now() - offAt > FADE_MS) drawScene('live');
 }
 
+/** The souls lead or two players side by side, for as long as the server says, in the place of the card and the map. */
+const drawStrip = overStage($('strip'));
+
 let freshAt = 0;
 async function get(path) {
   const res = await fetch(path, { headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(1500) });
@@ -308,11 +313,12 @@ async function poll() {
     // Before anything is drawn: the bar must not start with the wrong names.
     if (view.show !== setupIs) { setup = await get('/api/overlay/show'); setupIs = view.show; }
     stage = { scene: view.stage.scene, endsAt: view.stage.left === null ? null : Date.now() + view.stage.left * 1000 };
-    drawBar(view.bar); drawCard(view.card); drawPopups(view.popups ?? []); drawFeed(view.feed ?? []); drawMap(view.map); drawMapBase(view.mapBase); drawNames(!!view.stage.names);
+    const strip = view.strip ?? null;
+    drawBar(view.bar); drawStrip(strip, setup); drawCard(strip ? null : view.card); drawPopups(view.popups ?? []); drawFeed(view.feed ?? []); drawMap(strip ? null : view.map); drawMapBase(view.mapBase); drawNames(!!view.stage.names);
     freshAt = Date.now();
   } catch {
     // The observer is off, and comes back on the same address.
-    if (Date.now() - freshAt > STALE_MS) { drawBar(null); drawCard(null); drawPopups([]); drawFeed([]); drawMap(null); drawNames(false); }
+    if (Date.now() - freshAt > STALE_MS) { drawBar(null); drawStrip(null); drawCard(null); drawPopups([]); drawFeed([]); drawMap(null); drawNames(false); }
   }
   showScene();
   setTimeout(poll, POLL_MS);

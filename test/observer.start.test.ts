@@ -4,10 +4,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { CUT_CFG, cfgDir, cutCfg, keybindsCfg, KEYBINDS_CFG, UNBINDS_CFG, unbindsCfg } from '../src/observer/keybinds.js';
+import { ClientTracker } from '../src/observer/gamelog.js';
 import type { SpectateOptions } from '../src/observer/spectate.js';
 import type { RelayProxyStats } from '../src/observer/relayproxy.js';
 import {
-  DEFAULT_SETTINGS, ensureAheadLiveEvents, ensureConsole, ensureFeed, ensureLiveEvents, loadSettings, probeConsole, runStart, steamRunUrl,
+  DEFAULT_SETTINGS, ensureAheadLiveEvents, ensureConsole, ensureFeed, ensureLiveEvents, loadSettings, maybePlaying, probeConsole, runStart, steamRunUrl,
   type ConsoleProbe, type ExecResult, type StartDeps,
 } from '../src/observer/start.js';
 
@@ -202,6 +203,13 @@ describe('observer start: Deadlock console', () => {
   });
 });
 
+describe('the pre-show check between matches', () => {
+  it("leaves the console alone while this PC may be playing", () => {
+    const t = new ClientTracker(); expect(maybePlaying(t.state)).toBe(false);
+    for (const at of [{ inMatch: true }, { formed: true }, { matchId: '41234567' }]) expect(maybePlaying({ ...t.state, ...at })).toBe(true);
+  });
+});
+
 describe('observer start: the whole launcher', () => {
   const start = async (settingsPath: string, f: ReturnType<typeof fake>) => {
     let got: SpectateOptions | null = null;
@@ -230,6 +238,9 @@ describe('observer start: the whole launcher', () => {
     room(first).onShow!(show);
     const stage = { scene: 'break' as const, endsAt: null, at: Date.now() };
     room(first).onStage!(stage);
+    // The pre-show check between matches: nothing is open afterwards.
+    const idle = await room(first).idleCheck!(); idle.done();
+    expect(idle.facts).toMatchObject({ match: false, obs: null, game: 'ok', autoClips: true, launchOptions: expect.stringContaining('-netconport') });
     const second = await run((p) => p);
     expect(second.o).toMatchObject({ hideDisplay: true, overlay: { teamBar: true, card: false, popups: false, feed: false, map: false } });
     expect(room(second)).toMatchObject({ port: 41730, overlayKey: room(first).overlayKey, show, stage });

@@ -51,6 +51,7 @@ Read in the obs-websocket 5 documentation and OBS's source on 2026-12-28. The sc
 | 1 | Set up replays, Play replay, Play last, Back to live, REPLAY label, sound off, clips kept free of replays | Tests pass against a made-up OBS, then ten replays in a row in your OBS return to the right scene |
 | 2 | "Quiet for" advice, half speed, the phone button | Tried on a live match, off stream |
 | 3 | Several clips in a row, for breaks and after a game | A list you can order and play as one reel |
+| 4 | Top plays, a title on each replay, and a transition into and out of replays | Tests pass against a made-up OBS, then replays in your OBS show the title and both wipes |
 
 Stage 1 needs no new dependency: it extends `obs.ts`, `clips.ts`, the control room's Clips card and its server.
 
@@ -65,6 +66,10 @@ Replays from the phone are off until the host turns on **Phone replays**; then o
 ## Decided for stage 3
 
 The host picks and orders the clips, the reel also plays under a full-screen scene, and the last match's clips stay in the room until the next match starts.
+
+## Decided for stage 4
+
+One browser source over the clip draws both the title and the transition, so your own OBS transitions stay as they are. Replays never wait on it for long: without the page they have the plain label.
 
 ## Decided for stage 1
 

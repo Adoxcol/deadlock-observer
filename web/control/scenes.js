@@ -1,5 +1,5 @@
 // The full-screen scenes, drawn the same on the stream (overlay.js) and in the control room's preview (app.js). They show
-// only what the staff typed, on a 1920×1080 page.
+// only what the staff typed or chose, on a 1920×1080 page. The strips that lie over the live match are here too.
 
 const el = (cls, ...kids) => { const e = document.createElement('div'); e.className = cls; e.append(...kids); return e; };
 const SIDES = [['amber', 'Amber'], ['sapphire', 'Sapphire']];
@@ -28,6 +28,14 @@ const nameOf = (show, side, own) => show[side].name ?? own;
 const other = (side) => (side === 'amber' ? 'sapphire' : 'amber');
 const souls = (n) => (n === null ? '–' : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(Math.round(n)));
 const whole = (n) => (n === null ? '–' : String(n));
+/** A number's parts: its k or % is set smaller. */
+export function unit(value) {
+  const m = /^(.*\d)([k%])$/.exec(value);
+  if (!m) return [value];
+  const small = document.createElement('small'); small.textContent = m[2];
+  return [m[1], small];
+}
+const num = (cls, value) => el(`sc-num ${cls}`, ...unit(value));
 /** A name that may go on at a second line after an underscore, not only at a space. The mark it adds is invisible. */
 export const breakable = (name) => name.replace(/_(?=[^_\u200b])/g, '_\u200b');
 export const mmss = (sec) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
@@ -127,7 +135,7 @@ function ring(label, value) {
     if (cls === 'sc-arc') c.setAttribute('stroke-dasharray', `${value} 100`);
     svg.append(c);
   }
-  return el('sc-ring', el('sc-dial', svg, el('sc-num', value === null ? '–' : `${value}%`)), el('sc-line', label));
+  return el('sc-ring', el('sc-dial', svg, num('', value === null ? '–' : `${value}%`)), el('sc-line', label));
 }
 const nth = (n) => `${n}${n % 100 > 10 && n % 100 < 14 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] ?? 'th'}`;
 /** Where a number stands among everyone's in the game: "Most in the game" or "3rd of 12". */
@@ -152,6 +160,59 @@ export function camSpaces(casters) {
   return casters.flatMap((c, i) => (c.cam ? [{ name: c.name, x: s.x[i], y: s.y, w: s.w, h: s.h }] : []));
 }
 const at = (node, x, y, w, h) => { Object.assign(node.style, { left: `${x}px`, top: `${y}px`, width: `${w}px`, height: `${h}px` }); return node; };
+
+// ---- how the match went
+
+const MINUTE_STEPS = [1, 2, 5, 10, 15, 20, 30]; const SOUL_STEPS = [500, 1000, 2000, 5000, 10_000, 20_000, 50_000, 100_000];
+let graphs = 0;
+/**
+ * The souls lead over the match: Amber's above the middle line, Sapphire's below it. `box`: the room left around the plot. `marks`:
+ * numbers or dots on the moments given. The axis starts where the lead was first known, which is mid-match when the observer joined then.
+ */
+function leadGraph(story, { w, h, box, size, rows, marks, numbered, rejuv }) {
+  const NS = 'http://www.w3.org/2000/svg'; const id = `sc-lead-${++graphs}`;
+  const put = (tag, at, text) => { const n = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(at)) n.setAttribute(k, v); if (text !== undefined) n.textContent = text; return n; };
+  const { points } = story; const from = points[0][0]; const span = Math.max(1, points.at(-1)[0] - from);
+  // Room for a small lead too, so a level match doesn't look like a landslide.
+  const hi = Math.max(1000, story.best.amber?.lead ?? 0) * 1.08; const lo = Math.max(1000, story.best.sapphire?.lead ?? 0) * 1.08;
+  const x = (t) => box.left + ((t - from) / span) * (w - box.left - box.right); const y = (k) => box.top + ((hi - k) / (hi + lo)) * (h - box.top - box.bottom);
+  const zero = y(0); const foot = h - box.bottom; const right = w - box.right;
+  const leadAt = (t) => { const i = points.findIndex((p) => p[0] >= t); if (i <= 0) return points.at(i)[1]; const [a, b] = [points[i - 1], points[i]]; return a[1] + ((b[1] - a[1]) * (t - a[0])) / (b[0] - a[0] || 1); };
+  const line = points.map(([t, k]) => `${x(t).toFixed(1)},${y(k).toFixed(1)}`).join(' L'); const area = `M${x(from)},${zero} L${line} L${right},${zero}Z`;
+  const svg = put('svg', { width: w, height: h, class: 'sc-graph' });
+  const half = (side, top, tall) => { const c = put('clipPath', { id: `${id}-${side}` }); c.append(put('rect', { x: 0, y: top, width: w, height: tall })); return c; };
+  svg.append(half('amber', 0, zero), half('sapphire', zero, h - zero));
+  const step = SOUL_STEPS.find((s) => (hi + lo) / s <= rows) ?? SOUL_STEPS.at(-1);
+  for (let k = Math.floor(hi / step) * step; k >= -lo; k -= step) if (k) svg.append(put('line', { class: 'sc-grid', x1: box.left, x2: right, y1: y(k), y2: y(k) }), put('text', { class: 'sc-axis', x: box.left - 12, y: y(k) + size * 0.36, 'text-anchor': 'end', 'font-size': size }, `${Math.abs(k) / 1000}k`));
+  svg.append(put('path', { class: 'sc-area sc-of-amber', d: area, 'clip-path': `url(#${id}-amber)` }), put('path', { class: 'sc-area sc-of-sapphire', d: area, 'clip-path': `url(#${id}-sapphire)` }));
+  if (rejuv) for (const r of story.rejuv) {
+    const a = x(r.from); const b = x(r.to);
+    svg.append(put('rect', { class: `sc-held sc-of-${r.side}`, x: a, y: box.top - 10, width: b - a, height: foot - box.top + 16 }));
+    if (b - a > 150) svg.append(put('text', { class: 'sc-held-name', x: (a + b) / 2, y: foot - 2, 'text-anchor': 'middle', 'font-size': size * 0.86 }, 'Rejuvenator'));
+  }
+  svg.append(put('path', { class: 'sc-edge', d: `M${line}` }), put('line', { class: 'sc-zero', x1: box.left, x2: right, y1: zero, y2: zero }));
+  marks.forEach((m, i) => {
+    const at = { cx: x(m.t), cy: y(leadAt(m.t)) };
+    if (numbered) svg.append(put('circle', { class: 'sc-spot', ...at, r: 24 }), put('text', { class: 'sc-spot-no', x: at.cx, y: at.cy + 12, 'text-anchor': 'middle', 'font-size': 34 }, String(i + 1)));
+    else svg.append(put('circle', { class: `sc-dot sc-of-${m.side}`, ...at, r: 8 }));
+  });
+  const every = (MINUTE_STEPS.find((m) => span / 60 / m <= 7) ?? 60) * 60;
+  for (let t = Math.ceil(from / every) * every; t <= from + span; t += every) if (t > 0) svg.append(put('text', { class: 'sc-axis', x: x(t), y: h - 12, 'text-anchor': 'middle', 'font-size': size }, mmss(t)));
+  return svg;
+}
+/** What a moment is called: the winner's name, then what they did. */
+const MOMENTS = {
+  rejuv: () => 'take the Rejuvenator', steal: () => 'steal the Rejuvenator', rift: () => 'win the Rift', urn: () => 'deliver the Soul Urn',
+  walker: (n) => (n > 1 ? `destroy ${n} Walkers` : 'destroy a Walker'), base: (n) => (n > 1 ? `destroy ${n} Base Guardians` : 'destroy a Base Guardian'), shrine: (n) => (n > 1 ? `destroy ${n} Shrines` : 'destroy a Shrine'),
+};
+function momentName(m, team) {
+  const score = m.kills && `${m.kills[m.side]}\u2060–\u2060${m.kills[other(m.side)]}`; // kept on one line
+  return m.kind !== 'fight' ? `${team} ${MOMENTS[m.kind](m.count)}` : m.last ? `${team} win the last fight ${score}` : `${team} win a fight ${score}`;
+}
+/** A time between two moments, as people say it: whole minutes, or seconds. */
+const lasting = (sec) => (sec % 60 === 0 ? (sec === 60 ? 'minute' : `${sec / 60} minutes`) : `${sec} seconds`);
+/** A lead in the colour of the team that has it. */
+const leadNum = (cls, lead) => num(`${cls} ${lead > 0 ? 'sc-of-amber sc-lit' : lead < 0 ? 'sc-of-sapphire sc-lit' : ''}`, souls(Math.abs(lead)));
 
 /** Each builds its scene and returns [what to fit: node, largest, smallest, height], and what to do with the countdown. */
 const BUILD = {
@@ -210,7 +271,7 @@ const BUILD = {
         const [, own] = SIDES.find(([s]) => s === g.winner);
         return el(`sc-won sc-${g.winner}`, el('sc-no', String(i + 1)), el('sc-who', nameOf(show, g.winner, own)), el('sc-no', g.time === null ? '' : mmss(g.time)));
       }));
-      rows.append(el('sc-row sc-next', ...(next ? [el('sc-up', el('sc-small', 'Up next'), el('sc-game', `Game ${next}`))] : []), ...(games.length ? [list] : [])));
+      rows.append(el('sc-row sc-next', ...(next ? [el('sc-up', el('sc-small', 'Up next'), el('sc-game', 'Game ', num('', String(next))))] : []), ...(games.length ? [list] : [])));
     }
     const back = el('sc-back'); const event = el('sc-event', show.event ?? '');
     const line = el('sc-line', detail(show.round, inSeries(show) && `Best of ${show.bestOf}`)); const art = crowd('sc-solo', 1);
@@ -247,11 +308,11 @@ const BUILD = {
     const fits = [[line, 36, 24, 50], [name, g.stats ? 130 : 220, 36, name.parentNode]];
     if (g.stats) {
       const all = [...g.stats.amber.players, ...g.stats.sapphire.players]; const top = { heroDamage: most(all.map((p) => p.heroDamage)), souls: most(all.map((p) => p.souls)) };
-      const meter = (p, of) => el('sc-meter', el('sc-n', souls(p[of])), bar(p[of], top[of]));
+      const meter = (p, of) => el('sc-meter', el('sc-n', ...unit(souls(p[of]))), bar(p[of], top[of]));
       for (const [side, mine] of SIDES) {
         const s = g.stats[side]; const team = el('sc-name', nameOf(show, side, mine));
         root.append(el(`sc-table sc-of-${side}`,
-          el('sc-head', el('sc-namebox', team), el('sc-sum', `${whole(s.kills)} kills`), el('sc-sum', `${souls(s.souls)} souls`)),
+          el('sc-head', el('sc-namebox', team), el('sc-sum', `${whole(s.kills)} kills`), el('sc-sum', ...unit(souls(s.souls)), ' souls')),
           el('sc-tr sc-th', el('', ''), el('', 'Player'), ...['K', 'D', 'A', 'Damage', 'Souls'].map((h) => el('sc-n', h))),
           ...s.players.map((p) => el('sc-tr', face(p), el('sc-id', el('sc-who', p.name ?? p.hero ?? '–'), el('sc-line', (p.name && p.hero) ?? '')),
             ...[p.kills, p.deaths, p.assists].map((v) => el('sc-n', whole(v))), meter(p, 'heroDamage'), meter(p, 'souls')))));
@@ -272,10 +333,30 @@ const BUILD = {
     const round = el('sc-line', show.round ?? '');
     root.append(el('sc-duel', el('sc-best', 'Key players'), round, ...rows.map(([label, of, say]) => {
       const a = k.amber[of]; const b = k.sapphire[of]; const lead = a === null || b === null ? 0 : (of === 'deaths' ? b - a : a - b); const top = most([a, b]);
-      return el('sc-vs', el(`sc-num${lead < 0 ? ' sc-less' : ''}`, say(a)), el('sc-line', label), el(`sc-num${lead > 0 ? ' sc-less' : ''}`, say(b)), el('sc-tug', bar(a, top), bar(b, top)));
+      return el('sc-vs', num(lead < 0 ? 'sc-less' : '', say(a)), el('sc-line', label), num(lead > 0 ? 'sc-less' : '', say(b)), el('sc-tug', bar(a, top), bar(b, top)));
     }), el('sc-line sc-when', k.time === null ? '' : `At ${mmss(k.time)}`)));
     fits.push([round, 30, 20, 76]);
     return { fits };
+  },
+  story(root, show) {
+    const s = show.story; const fits = []; const crowds = []; const turns = s?.marks.filter((m) => m.top) ?? [];
+    if (!turns.length) return { fits };
+    const called = (side) => nameOf(show, side, SIDES.find(([x]) => x === side)[1]);
+    root.append(el(`sc-turns${turns.length === 1 ? ' sc-one' : ''}`, ...turns.map((m, i) => {
+      const title = el('sc-name', momentName(m, called(m.side))); fits.push(turns.length === 1 ? [title, 56, 30, 150] : [title, 42, 22, 56]); let art;
+      if (m.player) art = poster(m.player, 'card', true); else { const c = crowd('', 2); crowds.push(c); art = c.node; }
+      const who = m.player && (m.player.name ?? m.player.hero);
+      return el(`sc-turn sc-of-${m.side}`, art, el('sc-when-no', num('', String(i + 1)), num('sc-light', mmss(m.t))),
+        ...(who ? [el(`sc-hero sc-${m.side}`, el('sc-who', who), ...(m.playerKills ? [num('', String(m.playerKills)), el('sc-line', m.playerKills === 1 ? 'kill' : 'kills')] : []))] : []),
+        el('sc-told', title, el('sc-gain', num('sc-souls', m.gain > 0 ? `+${souls(m.gain)}` : '0'),
+          el('', el('sc-line', m.sec ? `souls in the next ${lasting(m.sec)}` : 'souls'), el('sc-shift', el('sc-line', 'Lead'), leadNum('', m.before), num('', '→'), leadNum('', m.after))))));
+    })));
+    const lead = Math.round((s.souls.amber - s.souls.sapphire) / 100) * 100; const first = lead < 0 ? 'sapphire' : 'amber'; const second = other(first); const most = s.best[second];
+    const name = (side) => { const n = el('sc-name', called(side)); fits.push([n, 40, 20, 50]); return n; };
+    root.append(el('sc-course', leadGraph(s, { w: 1500, h: 420, box: { left: 88, right: 34, top: 36, bottom: 58 }, size: 28, rows: 5, marks: turns, numbered: true, rejuv: true })),
+      el('sc-sums', el(`sc-${first}`, name(first), num('', lead ? `+${souls(Math.abs(lead))}` : 'Level'), el('sc-line', `${lead ? 'ahead ' : ''}at ${s.winner ? 'the end, ' : ''}${mmss(s.time)}`)),
+        el(`sc-${second}`, name(second), num('', most ? `+${souls(most.lead)}` : '0'), el('sc-line', most ? `their biggest lead, ${mmss(most.t)}` : 'never ahead'))));
+    return { fits, tick() { for (const c of crowds) c.tick(); } };
   },
   mvp(root, show) {
     const i = show.games.findLastIndex((g) => g.mvp); const g = show.games[i];
@@ -286,7 +367,7 @@ const BUILD = {
     const top = el('sc-line', detail(show.event, inSeries(show) && `Game ${gameNumber(show, i)}`, g.time !== null && mmss(g.time)));
     const tile = (label, value) => el('sc-tile', el('sc-num', whole(value)), el('sc-line', label));
     const meter = (label, of) => { const values = all.map((x) => x[of]);
-      return el('sc-long', el('sc-line', label), el('sc-num', souls(p[of])), el('sc-line sc-place', place(p[of], values)), bar(p[of], most(values))); };
+      return el('sc-long', el('sc-line', label), num('', souls(p[of])), el('sc-line sc-place', place(p[of], values)), bar(p[of], most(values))); };
     root.append(el(`sc-mvp sc-of-${side} sc-${side}`, poster(p, 'gloat', true), el('sc-said', top, el('sc-tag', 'MVP'), el('sc-namebox', name), line,
       el('sc-tiles', tile('Kills', p.kills), tile('Deaths', p.deaths), tile('Assists', p.assists),
         ring('Part in kills', part(p.kills === null || p.assists === null ? null : p.kills + p.assists, team.kills)),
@@ -312,6 +393,59 @@ const BUILD = {
     return { fits, tick: art.tick };
   },
 };
+
+// ---- over the live match
+
+/** The difference between two numbers as they are shown, so the three agree. */
+function gap(a, b, percent = false) {
+  if (a === null || b === null) return '';
+  const tenths = (n) => (n >= 1000 ? Math.round(n / 100) * 100 : Math.round(n)); const d = Math.abs(tenths(a) - tenths(b));
+  return d ? `+${percent ? d : souls(d)}` : '';
+}
+const OVER = {
+  lead(root, { story: s }, show) {
+    const lead = Math.round((s.souls.amber - s.souls.sapphire) / 100) * 100; const side = lead < 0 ? 'sapphire' : 'amber';
+    const name = el('sc-name', lead ? nameOf(show, side, SIDES.find(([x]) => x === side)[1]) : 'Level');
+    root.replaceChildren(el('sc-lead', el('sc-lead-what', el('sc-best', 'Souls lead'), ...(s.best.amber || s.best.sapphire ? [el('sc-line', 'Biggest leads'), el('sc-chips', ...SIDES.flatMap(([x]) => (s.best[x] ? [num(`sc-${x}`, souls(s.best[x].lead))] : [])))] : [])),
+      leadGraph(s, { w: 800, h: 250, box: { left: 72, right: 24, top: 18, bottom: 44 }, size: 25, rows: 4.5, marks: s.marks }),
+      el(`sc-lead-now ${lead ? `sc-${side}` : 'sc-even'}`, name, num('', lead ? `+${souls(Math.abs(lead))}` : '0'),
+        el('sc-line', `${souls(s.souls[side])} to ${souls(s.souls[other(side)])}`), el('sc-line', s.changes === 1 ? '1 lead change' : `${s.changes || 'No'} lead changes`))));
+    fit(name, 34, 18, 44);
+  },
+  duel(root, d, show) {
+    // The heroes stay while their numbers move on.
+    const is = JSON.stringify(SIDES.map(([side]) => [d[side].heroId, d[side].name, nameOf(show, side, side)])); let body = root.querySelector('.sc-both');
+    if (root.dataset.is !== is || !body) {
+      root.dataset.is = is; body = el('sc-both'); const fits = [];
+      root.replaceChildren(...SIDES.map(([side, own]) => {
+        const p = d[side]; const name = el('sc-name', p.name ?? p.hero ?? '–'); const line = el('sc-line', detail(p.name && p.hero, nameOf(show, side, own)));
+        fits.push([name, 36, 18, 42], [line, 23, 15, 30]);
+        return el(`sc-side sc-of-${side}`, poster(p, 'card', true), el(`sc-side-name sc-${side}`, name, line));
+      }), el('sc-both-top', el('sc-best', 'Head to head')), body);
+      for (const f of fits) fit(...f);
+    }
+    const { amber: a, sapphire: b } = d; const share = (p, side) => part(p.kills === null || p.assists === null ? null : p.kills + p.assists, d.kills[side]);
+    const row = (label, x, y, say, cls = '') => {
+      const top = most([x, y]); const ahead = x === null || y === null || x === y ? '' : x > y ? 'amber' : 'sapphire';
+      return el(`sc-versus ${cls}`, num(ahead === 'sapphire' ? 'sc-less' : '', say(x)), bar(x, top), el('sc-what', el('sc-line', label), num(ahead ? `sc-of-${ahead} sc-lit` : '', gap(x, y, cls === 'sc-percent'))), bar(y, top), num(ahead === 'amber' ? 'sc-less' : '', say(y)));
+    };
+    const kda = (p) => el('sc-num sc-kda', ...[p.kills, p.deaths, p.assists].flatMap((v, i) => (i ? [Object.assign(document.createElement('i'), { textContent: '/' }), whole(v)] : [whole(v)])));
+    body.replaceChildren(row('Souls', a.souls, b.souls, souls, 'sc-in-souls'), row('Damage', a.heroDamage, b.heroDamage, souls),
+      row('Part in kills', share(a, 'amber'), share(b, 'sapphire'), (n) => (n === null ? '–' : `${n}%`), 'sc-percent'), el('sc-versus sc-kdas', kda(a), el('sc-line', 'Kills / deaths / assists'), kda(b)));
+  },
+};
+/** Draws a strip over the live match into `root`: `draw(strip, show)`, or `draw(null)` to take it off. It comes in once, then only its numbers move. */
+export function overStage(root) {
+  let is = '';
+  root.classList.add('sc-over');
+  return function draw(strip, show) {
+    const want = strip && show && OVER[strip.kind] ? JSON.stringify([strip, SIDES.map(([side]) => show[side].name)]) : '';
+    if (want === is) return;
+    is = want;
+    if (root.dataset.kind !== (want && strip.kind)) { root.replaceChildren(); delete root.dataset.is; root.dataset.kind = want && strip.kind; }
+    if (want) OVER[strip.kind](root, strip, show);
+  };
+}
 
 /** The countdown's text; measured again only when its length changes, so the digits don't jump. */
 function set(node, value, max, tall) {

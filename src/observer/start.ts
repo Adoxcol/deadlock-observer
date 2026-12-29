@@ -13,6 +13,7 @@ import { ClientTracker, consoleTrouble, describeSituation, LogTail, situation, t
 import { RESTORE_CFG } from './framing.js';
 import { cfgDir, CUT_CFG, CUT_KEY, foreignFiles, installKeybinds, KEYBINDS_CFG, keybindsReady, keybindsStatus, UNBINDS_CFG } from './keybinds.js';
 import { NetconLink } from './netcon.js';
+import { lookAtObs } from './check.js';
 import { obsAddress } from './obs.js';
 import { keepGameLog } from './report.js';
 import { DEFAULT_PROFILE, loadProfile } from './profiles.js';
@@ -644,6 +645,20 @@ async function launch(o: StartOptions, s: ObserverSettings, feed: Feed): Promise
     show, onShow: (next) => saveShow(showPath, next),
     renders: join(dirname(o.settingsPath), 'observer-renders'),
     stage: loadStage(stagePath), onStage: (next) => saveStage(stagePath, next),
+    idleCheck: async () => {
+      // Someone may be playing: then the console is left alone, as the spectator does until the roster check.
+      const at = game ? await game.poll() : null;
+      const probe = async () => (dry ? 'dry' : at && maybePlaying(at) ? 'playing' : await d.probeConsole(s.port));
+      const login = s.obsAddress ? { address: s.obsAddress, password: s.obsPassword } : null;
+      const [answer, obs] = await Promise.all([probe(), login && lookAtObs(login)]);
+      return {
+        facts: {
+          match: false, game: answer === 'verified' ? 'ok' : answer, launchOptions: consoleLaunchOptions(s.port), delay: null, autoClips: s.autoClips,
+          obs: obs && login ? { status: obs.status, address: login.address, ask: obs.ask.bind(obs) } : null,
+        },
+        done: () => obs?.stop(),
+      };
+    },
   });
   const options = (match: { matchId?: string; broadcastUrl?: string }, playcast: boolean, picture: Picture, signal: AbortSignal | undefined): SpectateOptions => ({
     stream: {
@@ -783,6 +798,9 @@ export async function followClient(
   }
   return 0;
 }
+
+/** The client is in a match or joining one, perhaps as a player: only a roster check can tell. */
+export const maybePlaying = (st: ClientState) => st.inMatch || st.formed || st.matchId !== null;
 
 /** Whether Deadlock's console answers an `echo` on this PC's `port`. */
 export function probeConsole(port: number, waitMs = 4000): Promise<ConsoleProbe> {
