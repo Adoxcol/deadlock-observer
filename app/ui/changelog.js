@@ -2,6 +2,18 @@
 // Updates window, what opens after an update, and the notes in the update feed (app/scripts/setup.mjs).
 export const CHANGELOG = [
   {
+    version: '0.1.8', date: '29 December 2026', title: 'Turning points, top plays and a pre-show check',
+    changes: [
+      'New full-screen scene "Turning points": up to three fights or objectives that moved the souls lead most, over a graph of the lead for the match.',
+      '"Souls lead" and "Head to head" (two players you pick) show over the live match for 20 seconds, in the place of the player card and the map.',
+      '"Top plays" fills the reel with the match\'s five best clips.',
+      'Replays show a title on stream, and wipe in and out. A replay scene made by an older version gets this at its next replay.',
+      'New "Pre-show check": looks at Deadlock, the picture delay, OBS, the overlay, clips and replays, and says how to fix what isn\'t ready.',
+      'Numbers on the overlay and the scenes are in a cleaner font.',
+      'The new screens were tried in a browser only, and the new replay titles and the check with a simulated OBS. None of it has been tried during a live match yet. Try it off stream first.',
+    ],
+  },
+  {
     version: '0.1.7', date: '28 December 2026', title: 'Instant replays and a highlight reel',
     changes: [
       'Play a saved clip on stream, then go back to the scene you were on. Press "Set up replays" once: it adds one scene to OBS and changes none of yours. Replays have no sound, and only a person starts one.',
