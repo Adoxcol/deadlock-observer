@@ -167,7 +167,7 @@ export function questionCard(paragraph) {
   const m = /^(.+?[.?!:])(?:\s+|$)(.*)$/.exec(text);
   const title = (m ? m[1] : text).replace(/[.:]$/, '');
   const rest = (m ? m[2] : '').replace(/^\((.*)\)$/, '$1');
-  const sentences = rest.match(/[^.!?]+(?:[.!?]+(?=\s|$)|$)/g)?.map((x) => x.trim()).filter(Boolean) ?? [];
+  const sentences = rest.match(/[^.!?]+(?:[.!?]+[)"']*(?=\s|$)|$)/g)?.map((x) => x.trim()).filter(Boolean) ?? [];
   // From a sentence about VAC on, it's a warning, shown apart.
   const vac = sentences.findIndex((x) => /\bVAC\b/.test(x));
   const cut = vac < 0 ? sentences.length : vac;

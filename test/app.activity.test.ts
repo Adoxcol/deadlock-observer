@@ -126,6 +126,9 @@ describe('desktop app: questions as cards', () => {
     expect(questionCard('Where do you watch it? (cuts wait while telemetry is behind your picture)')).toEqual({
       title: 'Where do you watch it?', body: 'Cuts wait while telemetry is behind your picture', warning: '',
     });
+    // A sentence that ends inside brackets is kept whole.
+    expect(questionCard('Start it. Then start Deadlock. (If it was open, close it first.) Take the option out again.').body)
+      .toBe('Then start Deadlock. (If it was open, close it first.) Take the option out again.');
   });
 
   it('splits a choice into a title and a description, and picks its icon', () => {

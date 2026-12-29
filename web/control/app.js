@@ -290,17 +290,23 @@ function renderPeople(container, session, host) {
   for (const row of existing.values()) row.remove();
 }
 
-function remoteBanner(text, kind) { $('remote-state').textContent = text; $('remote-banner').dataset.kind = kind; $('remote-leave').hidden = !token; }
+function remoteBanner(text, kind) {
+  if (kind === 'bad' || !token) $('remote-banner').append($('remote-leave'));
+  $('remote-state').textContent = text; $('remote-banner').dataset.kind = kind; $('remote-leave').hidden = !token;
+}
 function renderRemoteSession(session) {
   remoteSession = session;
   const self = session.participants.find((p) => p.id === session.self);
   const mine = session.approved && session.controller === session.self;
   if (!session.approved) remoteBanner('Waiting for the host to let you in…', 'wait');
-  else if (mine) remoteBanner('You control the camera. Tap a player to show them.', 'control');
-  else remoteBanner(`You're watching. ${session.participants.find((p) => p.id === session.controller)?.name ?? 'The host'} controls the camera.`, 'watch');
+  else if (mine) remoteBanner('You have the camera. Tap a player to show them.', 'control');
+  else remoteBanner(`Watching. Camera: ${session.participants.find((p) => p.id === session.controller)?.name ?? 'the host'}`, 'watch');
+  // Leave stays in view while waiting; in the room it goes under People, so the banner is one row on a phone.
+  const leave = $('remote-leave'); const place = session.approved ? $('remote-people').parentElement : $('remote-banner');
+  if (leave.parentElement !== place) place.append(leave);
   $('remote-request').hidden = !session.approved || mine;
   $('remote-request').disabled = !!self?.wantsControl;
-  $('remote-request').textContent = self?.wantsControl ? 'Asked. Waiting for the host' : 'Ask for control';
+  $('remote-request').textContent = self?.wantsControl ? 'Asked, waiting' : 'Ask for control';
   renderPeople($('remote-people'), session, false);
   syncRemoteControls();
 }

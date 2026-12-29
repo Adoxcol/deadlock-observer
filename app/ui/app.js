@@ -1,6 +1,6 @@
 // The launcher window: starts the observer (observer.exe start --app, through the Rust side) and shows it as steps, the
-// observer's questions as cards, an activity list of what it did, and while the spectator runs, its state in tiles and
-// commands at the bottom. Everything the observer prints is shown as text (textContent), never as markup.
+// observer's questions, and while the spectator runs, its state in one big panel with tiles and commands under it (the Now
+// tab). What it did is in the Activity tab, every line it printed in the Full log tab. Everything the observer prints is shown as text (textContent), never as markup.
 import { Activity, choiceIcon, choiceParts, questionCard } from './activity.js';
 import { mountUpdater } from './updater.js';
 
@@ -17,8 +17,8 @@ const STEP_BUSY = { 0: 'Starting', 1: 'Starting live-events', 2: 'Checking Deadl
 /** A question whose words are only the step's title. */
 const STEP_ASKS = { 3: 'Which match should it follow?' };
 const CAMERA = {
-  checking: ['Checking', 'feed', 'checking the roster'], driving: ['Driving', 'ok', 'driving the camera'],
-  holding: ['Holding', 'warn', 'holding the camera'], paused: ['Paused', 'warn', 'paused, the camera is yours'],
+  checking: ['Checking the roster', 'feed', 'checking the roster'], driving: ['Driving the camera', 'ok', 'driving the camera'],
+  holding: ['Holding the camera', 'warn', 'holding the camera'], paused: ['Paused', 'warn', 'paused, the camera is yours'],
 };
 const HOLD = {
   roster: 'Checking the roster', late: 'Telemetry is late', telemetry: 'No telemetry yet', link: 'Waiting for the console',
@@ -36,6 +36,9 @@ let runningSince = null;
 let clockTimer = null;
 let camera = null;      // the camera's state in the newest status: driving, holding, paused or checking
 let stopAsked = false; // Stop was pressed: how the run ends is then no problem
+let statusAt = 0;      // when the newest status came
+let following = false;  // it follows this PC's client, so it waits between matches
+let lastError = '';    // the newest line on the observer's error output, for the panel when the run fails
 const lines = [];                // the full log's lines (for the paragraph a question follows)
 const keyed = new Map();         // rows that replace each other, by key
 const counts = { all: 0, camera: 0, feed: 0, problems: 0, other: 0 };
@@ -52,9 +55,22 @@ function icon(name) {
   const u = document.createElementNS(SVG, 'use'); u.setAttribute('href', `#i-${name}`); s.append(u);
   return s;
 }
-function show(card) { for (const id of ['idle', 'busy', 'ask']) $(id).hidden = id !== card; }
+function show(card) {
+  for (const id of ['idle', 'busy', 'ask']) $(id).hidden = id !== card;
+  document.body.toggleAttribute('data-asking', card === 'ask');
+}
 function setPhase(p) { document.body.dataset.phase = p; }
-function setState(kind, text) { $('state').dataset.state = kind; $('state-text').textContent = text; }
+/** A text that comes once a second is written only when it changed, so screen readers don't repeat it. */
+function setText(node, text) { if (node.textContent !== text) node.textContent = text; }
+function setState(kind, text) { $('state').dataset.state = kind; setText($('state-text'), text); }
+/** The start panel: before the first run, or how the last one ended. */
+function startPanel(tone, eyebrow, title, text) {
+  $('idle').dataset.tone = tone;
+  $('idle-eyebrow').textContent = eyebrow;
+  $('idle-title').textContent = title;
+  $('idle-text').textContent = text;
+  $('why-btn').hidden = tone !== 'bad' || !rowsBox.childElementCount;
+}
 
 // ---------- Steps ----------
 
@@ -71,7 +87,7 @@ function toStep(n) {
   setStep(n, 'current');
   step = n;
 }
-const stepLabel = () => (step ? `Step ${step} of 4 · ${STEP_NAME[step]}` : 'Starting');
+const stepLabel = () => (step ? `Step ${step} of 4: ${STEP_NAME[step]}` : 'Starting');
 
 // ---------- The full log ----------
 
@@ -102,7 +118,22 @@ function renderRow(node, r) {
   parts.push(el('time', '', r.time));
   node.replaceChildren(...parts);
 }
-function showCounts() { for (const n of document.querySelectorAll('[data-count]')) n.textContent = String(counts[n.dataset.count]); }
+function showCounts() {
+  for (const n of document.querySelectorAll('[data-count]')) n.textContent = String(counts[n.dataset.count]);
+  const p = counts.problems;
+  $('tab-problems').hidden = !p;
+  $('tab-activity').setAttribute('aria-label', p ? `Activity, ${p} problem${p === 1 ? '' : 's'}` : 'Activity');
+  $('tab-problems').replaceChildren(String(p), el('span', '', ` problem${p === 1 ? '' : 's'}`));
+}
+/** The newest row, in one line under the Now tab. */
+function showNewest(r) {
+  const n = $('newest');
+  n.hidden = !r;
+  if (!r) return;
+  n.dataset.tone = r.tone;
+  n.querySelector('time').textContent = r.time;
+  n.querySelector('.t').textContent = r.detail ? `${r.title}: ${r.detail}` : r.title;
+}
 function addRow(r) {
   $('empty').hidden = true;
   const old = r.key ? keyed.get(r.key) : null;
@@ -122,6 +153,7 @@ function addRow(r) {
     }
   }
   showCounts();
+  showNewest(r);
   if (!$('busy').hidden) busyShows(r);
 }
 function clearRows() {
@@ -129,6 +161,7 @@ function clearRows() {
   keyed.clear();
   for (const k of Object.keys(counts)) counts[k] = 0;
   showCounts();
+  showNewest(null);
   $('empty').hidden = false;
 }
 const you = (title, detail) => addRow({ icon: 'you', tone: 'plain', group: 'other', title, detail, tag: '', key: '', time: hhmmss() });
@@ -185,11 +218,12 @@ function card(title, body, warning) {
   $('q-step').textContent = stepLabel();
   $('q-title').textContent = title;
   // Launch options ("-insecure -netconport 2121 …") get a block of their own, with Copy.
-  const opts = /"(-[^"]*\s-[^"]*)"/.exec(body);
+  const opts = /"(-[^"]*\s-[^"]*)"/.exec(body) ?? /\bAdd: (-\w+(?: -?\w+)* -\w+)/.exec(body);
   $('q-code').hidden = !opts;
   if (opts) {
-    $('q-code-text').textContent = opts[1];
-    body = body.replace(/\s*"-[^"]*\s-[^"]*"\s*\.?/, ':');
+    // Broken between options only, never inside one.
+    $('q-code-text').replaceChildren(...opts[1].split(' ').flatMap((o, i) => (i ? [' ', el('span', '', o)] : [el('span', '', o)])));
+    body = opts[0].startsWith('Add') ? body.replace(opts[0], 'Add the options below.') : body.replace(/\s*"-[^"]*\s-[^"]*"\s*\.?/, ':');
   }
   rich($('q-body'), body);
   $('q-body').hidden = !body;
@@ -221,7 +255,7 @@ function answer(line, label) {
     const id = /^\d{6,}$/.test(line) ? line : was.t === 'ask' && !line ? /\[Enter for (\d+)\]/.exec(was.q)?.[1] : null;
     if (id) setStep(3, null, `Match ${id}`);
     else if (url) setStep(3, null, 'From its broadcast address');
-    else if (/^Follow this PC/.test(label ?? '')) setStep(3, null, "Follows this PC's client");
+    else if (/^Follow this PC/.test(label ?? '')) { following = true; setStep(3, null, "Follows this PC's client"); }
   }
   setState('starting', 'Working');
   busy();
@@ -230,6 +264,7 @@ function answer(line, label) {
 
 function showChoose(m) {
   asking = m;
+  view('now'); // the run waits for this answer
   setPhase('setup');
   show('ask');
   const p = paragraph();
@@ -238,20 +273,19 @@ function showChoose(m) {
   $('answer-form').hidden = true;
   quitAt = m.options.findIndex((o) => /^quit$/i.test(o));
   $('quit-choice').hidden = quitAt < 0;
-  $('q-hint').textContent = 'Click an answer, or press its number.';
+  $('q-hint').textContent = 'Click an answer, or press its number';
   const box = $('choices');
   box.replaceChildren(...m.options.flatMap((text, i) => {
     if (i === quitAt) return [];
     const { title, desc } = choiceParts(text);
     const b = el('button', `choice${i === m.def ? ' def' : ''}`);
     b.type = 'button';
-    const ci = el('span', 'ci'); ci.append(icon(choiceIcon(text)));
     const ct = el('span', 'ct');
     const t = el('span', 't', title);
-    if (i === m.def) t.append(el('span', 'usual', 'Usual'));
+    if (i === m.def) t.append(' ', el('span', 'usual', 'Usual'));
     ct.append(t);
     if (desc) ct.append(el('span', 'd', desc));
-    b.append(ci, ct, el('kbd', '', String(i + 1)));
+    b.append(icon(choiceIcon(text)), ct, el('kbd', '', String(i + 1)));
     b.addEventListener('click', () => answer(String(i + 1), text));
     return [b];
   }));
@@ -261,12 +295,14 @@ function showChoose(m) {
 
 function showAsk(m) {
   asking = m;
+  view('now');
   setPhase('setup');
   show('ask');
   const p = paragraph();
   const q = p.text ? questionCard(p.text) : null;
-  const title = m.q.replace(/\s*\[Enter for [^\]]+\]/, '').replace(/[\s:]+$/, '');
-  card(title, q && q.title !== title ? [q.title, q.body].filter(Boolean).join('. ') : '', q?.warning ?? '');
+  const title = m.q.replace(/\s*\[Enter for [^\]]+\]/, '').replace(/[\s:]+$/, '').trim();
+  const said = p.text.replace(/\s+/g, ' ');
+  card(title, q && q.title !== title ? (q.warning ? said.slice(0, said.indexOf(q.warning)).trim() : said) : '', q?.warning ?? '');
   $('choices').replaceChildren();
   $('quit-choice').hidden = true;
   $('answer-form').hidden = false;
@@ -274,9 +310,11 @@ function showAsk(m) {
   input.value = '';
   const def = /\[Enter for ([^\]]+)\]/.exec(m.q);
   input.placeholder = def ? `Leave it empty for ${def[1]}` : '';
-  $('q-hint').textContent = 'Press Enter to continue.';
+  $('q-hint').textContent = 'Press Enter to continue';
   setState('asking', 'Needs your answer');
-  input.focus();
+  // "Press Enter once …" has nothing to type: only the button.
+  input.hidden = /^Press Enter\b/.test(title);
+  (input.hidden ? $('answer-btn') : input).focus();
 }
 
 $('answer-form').addEventListener('submit', (e) => { e.preventDefault(); const v = $('answer').value.trim(); answer(v, v || undefined); });
@@ -306,6 +344,8 @@ function running() {
   show(null);
   setPhase('running');
   setState('running', 'Live');
+  // Nothing from the run before this one: the first summary is up to a second away.
+  noStatus();
   runningSince = Date.now();
   clearInterval(clockTimer);
   clockTimer = setInterval(tickClock, 1000);
@@ -313,41 +353,58 @@ function running() {
   $('command').focus();
 }
 
+/** No summary for a while (between two matches, say): the panel must not go on saying the camera is driven. */
+function noStatus() {
+  camera = null;
+  if (following) tile('t-camera', 'feed', 'Waiting for a match', "Starts when this PC's client spectates one");
+  else tile('t-camera', 'feed', statusAt ? 'No news from the spectator' : 'Starting', statusAt ? `The last came ${ago(statusAt)} ago` : 'Waiting for the spectator');
+  $('t-camera').querySelector('use').setAttribute('href', '#i-clock');
+  // Old numbers would read as current ones.
+  for (const id of ['t-telemetry', 't-download', 't-cuts']) tile(id, 'plain', '–', '');
+  if (following) setText($('m-match'), "Following this PC's client");
+  setState('starting', following ? 'Waiting for a match' : 'Waiting');
+}
+
 function tickClock() {
   if (runningSince === null) return;
+  if (!stopAsked && Date.now() - Math.max(statusAt, runningSince) > 5000) noStatus();
   const s = Math.floor((Date.now() - runningSince) / 1000);
   const h = Math.floor(s / 3600); const m = Math.floor(s / 60) % 60; const ss = String(s % 60).padStart(2, '0');
-  $('m-time').textContent = `Running for ${h ? `${h}:${String(m).padStart(2, '0')}` : m}:${ss}`;
+  $('m-time').textContent = `Running ${h ? `${h}:${String(m).padStart(2, '0')}` : m}:${ss}`;
 }
 
 function tile(id, tone, value, sub, title = '') {
   const t = $(id);
   t.dataset.tone = tone;
-  t.querySelector('.value').textContent = value;
-  t.querySelector('.sub').textContent = sub || ' ';
+  setText(t.querySelector('.value'), value);
+  setText(t.querySelector('.sub'), sub || '\u00a0');
   t.title = title;
 }
+const cap = (t) => (t ? t[0].toUpperCase() + t.slice(1) : t);
 const ago = (at) => { const s = Math.max(0, Math.round((Date.now() - at) / 1000)); return s < 90 ? `${s} s` : `${Math.round(s / 60)} min`; };
 const sec = (x) => (Math.abs(x) < 10 ? Math.abs(x).toFixed(1) : String(Math.round(Math.abs(x))));
 
-const CAMERA_ICON = { driving: '#i-play', holding: '#i-hold', paused: '#i-pause', checking: '#i-shield' };
+const CAMERA_ICON = { driving: '#i-camera', holding: '#i-hold', paused: '#i-pause', checking: '#i-shield' };
 
 /** The spectator's summary, once a second: the tiles, the strip and the status. */
 function onStatus(s) {
+  if (stopAsked) return; // on its way out: the panel says so
+  statusAt = Date.now();
   const [word, tone, pill] = CAMERA[s.camera] ?? ['–', 'plain', ''];
-  setState(s.camera === 'driving' ? 'running' : 'holding', `Live · ${pill}`);
+  setState(s.camera === 'driving' ? 'running' : 'holding', cap(pill));
   const onAir = s.onAir ? `On air: ${s.onAir.hero}${s.onAir.slot !== null ? `, slot ${s.onAir.slot}` : ''}` : 'Nothing on air yet';
   const held = s.hold ? HOLD[s.hold.reason] ?? s.hold.note : '';
+  // Yellow and red only when something is up; otherwise the big panel carries the colour.
   tile('t-camera', tone, word, s.camera === 'holding' || s.camera === 'checking' ? held : onAir, s.hold?.note ?? '');
   $('t-camera').querySelector('use').setAttribute('href', CAMERA_ICON[s.camera] ?? '#i-camera');
   camera = s.camera;
   if (s.aheadSec === null) tile('t-telemetry', 'plain', '–', 'No broadcast timing yet');
-  else if (s.aheadSec >= 0) tile('t-telemetry', 'feed', `${sec(s.aheadSec)} s ahead`, 'Cuts land on time', 'Telemetry ahead of where the broadcast starts a viewer');
+  else if (s.aheadSec >= 0) tile('t-telemetry', 'plain', `${sec(s.aheadSec)} s ahead`, 'Cuts land on time', 'Telemetry ahead of where the broadcast starts a viewer');
   else tile('t-telemetry', 'warn', `${sec(s.aheadSec)} s behind`, 'Cuts wait for it', 'Telemetry behind where the broadcast starts a viewer');
   if (!s.download) tile('t-download', 'plain', 'Off', 'Not used this run');
-  else if (!s.download.asked) tile('t-download', 'feed', 'Waiting', "live-events hasn't asked yet");
-  else tile('t-download', 'feed', `${s.download.ahead} of ${s.download.asked}`, 'Fetched early, last minute');
-  tile('t-cuts', 'cam', String(s.cuts), s.onAir ? `Last one ${ago(s.onAir.at)} ago` : 'None yet');
+  else if (!s.download.asked) tile('t-download', 'plain', 'Waiting', "live-events hasn't asked yet");
+  else tile('t-download', 'plain', `${s.download.ahead} of ${s.download.asked}`, 'Fetched early, last minute');
+  tile('t-cuts', 'plain', String(s.cuts), s.onAir ? `Last one ${ago(s.onAir.at)} ago` : 'None yet');
   // No match ID: the match was given as its broadcast address (following the client always has one).
   $('m-match').textContent = s.match ? `Match ${s.match}` : 'Match from its broadcast address';
   $('m-picture').hidden = !s.picture;
@@ -400,7 +457,7 @@ function onMessage(m) {
     case 'status': onStatus(m); break;
     case 'control':
       roomUrl = m.url;
-      $('room-btn').hidden = false;
+      $('room-btn').disabled = false;
       // Opened by itself the first time; afterwards the room reconnects by itself (same port and token for the start).
       if (roomOpened !== roomUrl) openRoom();
       break;
@@ -413,14 +470,29 @@ function onMessage(m) {
 
 // ---------- Tabs and filters ----------
 
-function tab(which) {
-  $('activity').dataset.tab = which;
-  $('tab-activity').setAttribute('aria-selected', String(which === 'activity'));
-  $('tab-log').setAttribute('aria-selected', String(which === 'log'));
+const VIEWS = ['now', 'activity', 'log'];
+function view(which) {
+  document.body.dataset.view = which;
+  for (const v of VIEWS) {
+    $(`view-${v}`).hidden = v !== which;
+    $(`tab-${v}`).setAttribute('aria-selected', String(v === which));
+    $(`tab-${v}`).tabIndex = v === which ? 0 : -1;
+  }
   if (which === 'log') logBox.scrollTop = logBox.scrollHeight;
 }
-$('tab-activity').addEventListener('click', () => tab('activity'));
-$('tab-log').addEventListener('click', () => tab('log'));
+VIEWS.forEach((v, i) => {
+  $(`tab-${v}`).addEventListener('click', () => view(v));
+  $(`tab-${v}`).addEventListener('keydown', (e) => {
+    const by = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+    if (!by) return;
+    e.preventDefault();
+    const to = VIEWS[(i + by + VIEWS.length) % VIEWS.length];
+    view(to);
+    $(`tab-${to}`).focus();
+  });
+});
+$('newest').addEventListener('click', () => { view('activity'); $('tab-activity').focus(); });
+$('why-btn').addEventListener('click', () => { view('activity'); $('tab-activity').focus(); });
 $('clear-btn').addEventListener('click', () => { logBox.replaceChildren(); lines.length = 0; });
 for (const b of document.querySelectorAll('[data-filter]')) {
   if (b.id === 'rows') continue;
@@ -436,6 +508,8 @@ function started(id) {
   run = id;
   stopAsked = false;
   roomUrl = null; roomOpened = null;
+  following = false; statusAt = 0;
+  lastError = '';
   activity = new Activity();
   clearRows();
   resetSteps();
@@ -443,8 +517,9 @@ function started(id) {
   $('m-rec').hidden = true;
   $('stop-btn').hidden = false;
   $('stop-btn').disabled = false;
-  $('room-btn').hidden = true;
+  $('room-btn').disabled = true;
   $('start-btn').disabled = true;
+  view('now');
   setPhase('setup');
   setState('starting', 'Starting');
   busy();
@@ -458,13 +533,13 @@ function ended(code) {
   // Stop ends the observer however it can (a question left open ends it with an error): that's still a stop.
   const ok = code === 0 || stopAsked;
   // A run stopped mid-setup leaves its step unfinished, not done.
-  if (step === 4 || !ok) setStep(step, ok ? 'done' : 'failed', step === 4 ? (ok ? 'Stopped' : 'Ended') : undefined);
+  // live-events goes with the run: its step mustn't keep saying it runs.
+  if (step > 1) setStep(1, null, STEP_SUB[1]);
+  if (step === 4 && ok) resetSteps();
+  else if (!ok) setStep(step, 'failed', step === 4 ? 'Ended' : undefined);
   else if (step) setStep(step, 'pending', 'Stopped here');
   $('stop-btn').hidden = true;
-  $('room-btn').hidden = true;
   $('start-btn').disabled = $('missing').hidden === false;
-  $('idle-eyebrow').textContent = ok ? 'Stopped' : 'Stopped with a problem';
-  $('idle-title').textContent = 'Start again';
   show('idle');
   setPhase('ended');
   setState(ok ? 'stopped' : 'failed', ok ? 'Stopped' : `Ended (${code ?? 'killed'})`);
@@ -473,6 +548,8 @@ function ended(code) {
     title: ok ? 'The observer stopped' : 'The observer ended', detail: ok ? '' : `Exit code ${code ?? 'none: it was ended'}. The full log says why.`,
     tag: '', key: '', time: hhmmss(),
   });
+  if (ok) startPanel('plain', 'Ready', 'The observer stopped', 'Press Start to follow another match.');
+  else startPanel('bad', 'Stopped with a problem', 'The observer ended', lastError || `Exit code ${code ?? 'none: it was ended'}. The full log says why.`);
   addLog(ok ? '— the observer stopped —' : `— the observer ended (exit code ${code ?? 'none: it was ended'}) —`, ok ? 'you' : 'err');
 }
 
@@ -497,6 +574,8 @@ $('start-btn').addEventListener('click', async () => {
     addLog(String(e), 'err');
     addRow({ icon: 'x', tone: 'bad', group: 'problems', title: "The observer didn't start", detail: String(e), tag: '', key: '', time: hhmmss() });
     setState('failed', "Didn't start");
+    resetSteps();
+    startPanel('bad', 'Not running', "The observer didn't start", String(e));
     $('start-btn').disabled = false;
   } finally {
     early = null;
@@ -509,17 +588,19 @@ $('stop-btn').addEventListener('click', () => {
   $('stop-btn').disabled = true;
   hideQuestion();
   setState('stopping', 'Stopping');
+  if (document.body.dataset.phase === 'running') tile('t-camera', 'feed', 'Stopping', "The game's settings go back first");
+  else { show('busy'); $('busy-title').textContent = 'Stopping'; $('busy-text').textContent = ''; }
   invoke('stop').catch((e) => addLog(String(e), 'err'));
 });
 
-$('folder-btn').addEventListener('click', () => { invoke('open_data_folder').catch((e) => addLog(String(e), 'err')); });
+$('folder-btn').addEventListener('click', () => { $('menu').hidePopover(); invoke('open_data_folder').catch((e) => addLog(String(e), 'err')); });
 
 // ---------- The crash report ----------
 
-$('report-btn').addEventListener('click', () => { $('report-msg').textContent = ''; $('report-dialog').showModal(); });
+$('report-btn').addEventListener('click', () => { $('menu').hidePopover(); $('report-msg').textContent = ''; $('report-dialog').showModal(); });
 $('report-close').addEventListener('click', () => $('report-dialog').close());
 $('report-save').addEventListener('click', async () => {
-  const msg = (text, cls = '') => { $('report-msg').textContent = text; $('report-msg').className = `msg small ${cls}`; };
+  const msg = (text, cls = '') => { $('report-msg').textContent = text; $('report-msg').className = `msg ${cls}`; };
   $('report-save').disabled = true;
   msg('Collecting the files…');
   try {
@@ -535,7 +616,7 @@ function keyState(set) {
   $('key-state').textContent = set ? 'saved' : 'not set';
   $('key-state').classList.toggle('on', set);
 }
-function keyMsg(text, cls = '') { $('key-msg').textContent = text; $('key-msg').className = `msg small ${cls}`; }
+function keyMsg(text, cls = '') { $('key-msg').textContent = text; $('key-msg').className = `msg ${cls}`; }
 $('key-btn').addEventListener('click', () => { keyMsg(''); $('key').value = ''; $('key-dialog').showModal(); $('key').focus(); });
 $('key-close').addEventListener('click', () => $('key-dialog').close());
 $('key-form').addEventListener('submit', async (e) => {
@@ -568,10 +649,14 @@ function onLine({ text, err }) {
     return;
   }
   if (err && stopAsked) return; // what it says on its way out after Stop is in the full log
+  if (err && text.trim()) lastError = text.trim().replace(/^Error: /, '');
   const r = activity.line(text, err, hhmmss());
   if (r) { addRow(r); learn(r); }
 }
 const onExit = ({ code }) => { ended(code); updates.refresh(); };
+
+view('now');
+startPanel('plain', 'Ready', 'Start spectating', "The observer starts live-events on this PC, checks Deadlock's console, then asks which match to follow. Once it runs, the control room opens in a window of its own.");
 
 listen('observer-line', ({ payload }) => {
   if (early && run === null) { early.push(['line', payload]); return; }
@@ -585,7 +670,8 @@ listen('observer-exit', ({ payload }) => {
 (async () => {
   const info = await invoke('app_info');
   updates.installed(info.version, info.updated);
-  $('version').textContent = `Version ${info.version} · data in ${info.dataDir}`;
+  $('version').textContent = `Version ${info.version}`;
+  $('folder-btn').title = info.dataDir;
   keyState(info.apiKeySet);
   if (info.missing.length) {
     $('missing').hidden = false;
