@@ -26,17 +26,21 @@
 .sc-said { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .sc-who { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.3; }
 
-/* Slanted panels, a hero in each. The row reaches past its box, so the slant leaves no corner empty. */
-.sc-panels { overflow: hidden; background: var(--ink); }
-.sc-lean { height: 100%; margin: var(--out, 0 -36px); display: flex; gap: 8px; transform: skewX(-7deg); }
-.sc-panel { position: relative; flex: 1; min-width: 0; overflow: hidden; background: var(--dots), linear-gradient(var(--deep), var(--low)); }
-.sc-panel:nth-child(even) { background: var(--dots), linear-gradient(var(--side), var(--deep)); }
-.sc-panel img { position: absolute; left: -50px; top: 0; width: calc(100% + 100px); height: 100%; object-fit: cover; object-position: 50% 0; transform: skewX(7deg); }
+/* A team as it played, side by side from the knees up. A wide pose reaches behind its neighbours, as in a team photo. */
+.sc-squad { position: relative; display: flex; overflow: hidden; background: var(--dots), linear-gradient(112deg, transparent 22%, rgb(255 255 255 / .16) 22% 34%, transparent 34% 61%, rgb(255 255 255 / .12) 61% 70%, transparent 70%), linear-gradient(var(--deep), var(--low)); }
+.sc-mate { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.sc-mate-hero { position: relative; flex: 1; min-height: 0; }
+/* The box is the picture's own size, so the fade at its sides hides where some pictures are cut off. */
+.sc-mate img { position: absolute; left: 50%; bottom: 0; height: 94%; max-width: none; transform: translateX(-50%); mask: linear-gradient(90deg, transparent, #000 9% 91%, transparent) intersect, linear-gradient(transparent, #000 5%); animation: sc-in .6s ease-out; }
+.sc-mate .sc-render { bottom: auto; top: 4%; height: 128%; }
+.sc-mate:nth-child(even) .sc-mate-hero { z-index: 1; }
+.sc-mate .sc-tab { position: relative; z-index: 2; margin: 0 5px; background: var(--ink); color: #fff; text-align: center; }
+.sc-mate .sc-tab .sc-line { color: #d8d0c0; font-size: 24px; white-space: nowrap; }
 /* Heroes standing side by side, on their feet, each a little into the next one's place. */
 .sc-crowd { position: relative; display: flex; overflow: hidden; background: var(--dots), linear-gradient(112deg, transparent 22%, rgb(255 255 255 / .16) 22% 34%, transparent 34% 61%, rgb(255 255 255 / .12) 61% 70%, transparent 70%), linear-gradient(var(--deep), var(--low)); }
 .sc-place-for { position: relative; flex: 1; min-width: 0; }
 .sc-place-for img { position: absolute; left: -12%; width: 124%; max-width: none; top: 3%; height: 97%; object-fit: contain; object-position: 50% 100%; animation: sc-in .6s ease-out; }
-.sc-panel img, .sc-poster img { animation: sc-in .6s ease-out; }
+.sc-poster img { animation: sc-in .6s ease-out; }
 .sc-gone { opacity: 0; transition: opacity .6s; }
 /* One hero, large. */
 .sc-poster { position: relative; overflow: hidden; background: var(--dots), linear-gradient(var(--deep), var(--low)); }
@@ -144,22 +148,26 @@
 .sc-best { font-size: 50px; white-space: nowrap; }
 
 /* Game result */
-.sc-band { position: absolute; left: 0; right: 0; top: 0; height: 370px; padding: 34px 800px 34px 80px; display: flex; align-items: center; gap: 40px; }
-.sc-band .sc-panels { --out: 0 -24px 0 10px; position: absolute; right: 0; top: 0; width: 760px; height: 100%; clip-path: polygon(46px 0, 100% 0, 100% 100%, 0 100%); }
+.sc-band { position: absolute; left: 0; right: 0; top: 0; height: 470px; padding: 34px 1130px 34px 60px; display: flex; align-items: center; gap: 30px; }
+.sc-band .sc-squad { position: absolute; right: 0; top: 0; width: 1110px; height: 100%; padding: 0 20px 0 50px; clip-path: polygon(56px 0, 100% 0, 100% 100%, 0 100%); }
+/* Six are too close for one row: every other one stands in front, lower, so all the faces show. */
+.sc-band .sc-mate .sc-render { top: 3%; height: 122%; }
+.sc-band .sc-mate:nth-child(even) .sc-render { top: 38%; height: 104%; }
+.sc-band .sc-mate:nth-child(even) img:not(.sc-render) { height: 70%; }
 .sc-band .sc-said { height: 100%; gap: 10px; }
 .sc-band .sc-logo { width: 190px; height: 190px; }
-.sc-band .sc-score { font-size: 140px; white-space: nowrap; }
+.sc-band .sc-score { font-size: 120px; white-space: nowrap; }
 .sc-band.sc-alone { height: 1080px; padding: 600px 80px 40px; }
 .sc-band.sc-alone .sc-crowd { position: absolute; left: 0; right: 0; top: 0; height: 560px; clip-path: none; }
 .sc-band.sc-alone .sc-logo { width: 340px; height: 340px; }
 .sc-band.sc-alone .sc-score { font-size: 240px; }
-.sc-table { position: absolute; top: 386px; width: 880px; }
+.sc-table { position: absolute; top: 480px; width: 880px; }
 .sc-table.sc-of-amber { left: 60px; }
 .sc-table.sc-of-sapphire { left: 980px; }
 .sc-head { display: flex; align-items: center; gap: 36px; height: 70px; border-bottom: 8px solid var(--side); font-size: 34px; }
 .sc-head .sc-namebox { height: 60px; }
 .sc-sum { flex: none; }
-.sc-tr { display: grid; grid-template-columns: 70px minmax(0, 1fr) 54px 54px 54px 150px 150px; align-items: center; gap: 0 16px; height: 94px; border-bottom: 2px solid rgb(255 255 255 / .14); font-size: 34px; }
+.sc-tr { display: grid; grid-template-columns: 70px minmax(0, 1fr) 54px 54px 54px 150px 150px; align-items: center; gap: 0 16px; height: 80px; border-bottom: 2px solid rgb(255 255 255 / .14); font-size: 34px; }
 .sc-th { height: 40px; font: 700 23px/1 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; color: #d8d0c0; }
 .sc-n { text-align: right; }
 .sc-th .sc-n { font: inherit; }
@@ -509,9 +517,9 @@
 /* Series winner */
 .sc-champ { position: absolute; inset: 0 0 180px; display: flex; flex-direction: column; }
 .sc-champ.sc-alone { bottom: 0; }
-.sc-champ :is(.sc-panels, .sc-crowd) { flex: 1; }
-.sc-crown { flex: none; height: 360px; padding: 36px 80px; display: flex; align-items: center; gap: 50px; }
-.sc-crown .sc-logo { width: 270px; height: 270px; }
+.sc-champ :is(.sc-squad, .sc-crowd) { flex: 1; }
+.sc-crown { flex: none; height: 310px; padding: 26px 80px; display: flex; align-items: center; gap: 50px; }
+.sc-crown .sc-logo { width: 250px; height: 250px; }
 .sc-crown .sc-said { height: 100%; gap: 10px; }
 .sc-wins { flex: none; display: grid; gap: 10px; justify-items: end; }
 .sc-wins .sc-num { font-size: 190px; line-height: 1; }
@@ -530,14 +538,14 @@
 }
 /* On the stream only: a scene arrives in motion. The preview redraws as its setup is typed, so it stays still. */
 @media (prefers-reduced-motion: no-preference) {
-  #scene .sc-panel, #scene .sc-card, #scene .sc-tile, #scene .sc-ring { animation: sc-rise .6s cubic-bezier(.2, .8, .2, 1) backwards; }
+  #scene .sc-mate, #scene .sc-card, #scene .sc-tile, #scene .sc-ring { animation: sc-rise .6s cubic-bezier(.2, .8, .2, 1) backwards; }
   #scene .sc-fill { animation: sc-grow 1s cubic-bezier(.2, .8, .2, 1) .25s backwards; }
   #scene .sc-arc { animation: sc-turn 1s ease-out .25s backwards; }
-  #scene :is(.sc-panel, .sc-card, .sc-tile, .sc-ring):nth-child(2) { animation-delay: .07s; }
-  #scene :is(.sc-panel, .sc-card, .sc-tile, .sc-ring):nth-child(3) { animation-delay: .14s; }
-  #scene :is(.sc-panel, .sc-card, .sc-tile, .sc-ring):nth-child(4) { animation-delay: .21s; }
-  #scene :is(.sc-panel, .sc-card, .sc-tile, .sc-ring):nth-child(5) { animation-delay: .28s; }
-  #scene :is(.sc-panel, .sc-card, .sc-tile, .sc-ring):nth-child(6) { animation-delay: .35s; }
+  #scene :is(.sc-mate, .sc-card, .sc-tile, .sc-ring):nth-child(2) { animation-delay: .07s; }
+  #scene :is(.sc-mate, .sc-card, .sc-tile, .sc-ring):nth-child(3) { animation-delay: .14s; }
+  #scene :is(.sc-mate, .sc-card, .sc-tile, .sc-ring):nth-child(4) { animation-delay: .21s; }
+  #scene :is(.sc-mate, .sc-card, .sc-tile, .sc-ring):nth-child(5) { animation-delay: .28s; }
+  #scene :is(.sc-mate, .sc-card, .sc-tile, .sc-ring):nth-child(6) { animation-delay: .35s; }
 }
 @keyframes sc-rise { from { opacity: 0; transform: translateY(70px); } }
 @keyframes sc-grow { from { width: 0; } }

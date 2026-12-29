@@ -1335,12 +1335,14 @@ assists, hero damage and souls together, less their share of its deaths. It's th
 in the list with its players' stats. Key players come from the match on stream, at the picture's moment, or between matches from the last
 one; their numbers stay as they were when you pressed **Put on stream**.
 
-**Hero art.** Match-up, Key players, Game result, MVP and Series winner show the heroes that were played. Where that
-isn't known, and on Starting soon and Break, the heroes are decoration: a group picked at random, one changing every few seconds.
+**Hero art.** Match-up, Key players, Game result, MVP and Series winner show the heroes that were played. Game result stands the winning team in two
+rows, and Series winner puts each player's name under their hero, from that team's newest game with stats. Between games, Break shows heroes of the
+last winners, and Starting soon and Casters the heroes each team last played; Turning points shows the teams' heroes once that game is in the list.
+These change every few seconds. Where nobody's heroes are known, they are picked at random.
 
-**Hero renders.** The API's largest hero picture is 280×380, soft when it fills a third of the screen. For the decoration, Key players and MVP put larger
+**Hero renders.** The API's largest hero picture is 280×380, soft when it fills a third of the screen. For the teams, the decoration, Key players and MVP put larger
 ones in a folder `observer-renders` beside the settings file: PNG, WebP or JPEG, a clear background, up to 12 MB, named after the hero (`Grey
-Talon.png`, `GreyTalon.webp`) or their ID (`17.png`). They show without a restart; a hero without one keeps the card. The folder is not
+Talon.png`, `GreyTalon.webp`) or their ID (`17.png`). They show without a restart; a hero without one keeps the API's picture. The folder is not
 committed: the art is Valve's, so check that you may use what you put there. About 1500 px tall is plenty for a 1080p stream.
 
 **Stats as graphics.** Bars in Game result and MVP are measured against the most in that game, and in Key players against the higher of the two.

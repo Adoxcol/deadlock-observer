@@ -97,11 +97,6 @@ function poster(p, kind, large = false) {
   if (p.heroId !== null) { if (large) put(e, p.heroId, 'render', () => put(e, p.heroId, kind)); else put(e, p.heroId, kind); }
   return e;
 }
-/** Slanted panels side by side, one hero in each. */
-function panels(cls, heroIds, kind) {
-  const each = heroIds.map((id) => { const e = el('sc-panel'); if (id !== null) put(e, id, kind); return e; });
-  return { node: el(`sc-panels ${cls}`, el('sc-lean', ...each)), each };
-}
 /** Heroes to decorate with, in a random order that goes on from scene to scene, so none stands beside itself. */
 const cast = { order: shuffled(ROSTER), next: 0, none: false };
 /** Puts the next hero that has a render in the place, or anyone's card when none does. */
@@ -110,16 +105,40 @@ function enter(node, missed = 0) {
   const id = cast.order[cast.next++ % cast.order.length];
   if (cast.none) put(node, id, 'card'); else put(node, id, 'render', () => enter(node, missed + 1));
 }
-/** Heroes standing side by side, one of them changing at a time. Decoration: a group, not one for each player. */
-function crowd(cls, count) {
-  const each = Array.from({ length: count }, () => el('sc-place-for')); let at = Date.now(); let turn = 0;
-  each.forEach((e) => enter(e));
-  return { node: el(`sc-crowd ${cls}`, ...each), tick() { if (Date.now() - at >= 2 * TURN_MS) { at = Date.now(); enter(each[turn++ % count]); } } };
+/** A hero as large as there is: the render, or the picture where they celebrate. */
+const large = (node, heroId) => put(node, heroId, 'render', () => put(node, heroId, 'gloat'));
+/**
+ * Heroes standing side by side, one of them changing at a time: these heroes in turn when `own` has more than there are
+ * places, or anyone. Decoration: a group, not one for each player.
+ */
+function crowd(cls, count, own = null) {
+  const each = Array.from({ length: count }, () => el('sc-place-for')); let at = Date.now(); let turn = 0; let next = 0;
+  const come = own && own.length > count ? (e) => large(e, own[next++ % own.length]) : (e) => enter(e);
+  each.forEach(come);
+  return { node: el(`sc-crowd ${cls}`, ...each), tick() { if (Date.now() - at >= 2 * TURN_MS) { at = Date.now(); come(each[turn++ % count]); } } };
 }
-/** The heroes a team last won or played with, from the newest game that has its players; null when none does. */
-function heroesOf(show, side) {
+/** A team as it played, one large hero for each player, with their names under them when `named`. */
+function squad(cls, players, named = false) {
+  const fits = [];
+  const node = el(`sc-squad ${cls}`, ...players.map((p) => {
+    const hero = el('sc-mate-hero', el('sc-letter', (p.hero ?? '?').replace(/^The /, '').slice(0, 1).toUpperCase())); if (p.heroId !== null) large(hero, p.heroId);
+    if (!named) return el('sc-mate', hero);
+    const name = el('sc-name', p.name ?? p.hero ?? '–'); fits.push([name, 34, 20, 44]);
+    return el('sc-mate', hero, el('sc-tab', name, el('sc-line', (p.name && p.hero) ?? '')));
+  }));
+  return { node, fits };
+}
+/** The players a team had in the newest game that has them; null when none does. */
+function playersOf(show, side) {
   const players = show.games.findLast((g) => g.stats)?.stats[side].players ?? [];
-  return players.some((p) => p.heroId !== null) ? players.map((p) => p.heroId) : null;
+  return players.some((p) => p.heroId !== null) ? players : null;
+}
+/** Those players' heroes, for decoration: what a team last played, not anyone. */
+const heroesOf = (players) => players?.map((p) => p.heroId).filter((id) => id !== null) ?? null;
+/** The last game's players, when `story` tells of that game and not of a newer one that isn't in the list yet. */
+function castOf(show, story) {
+  const g = show.games.at(-1);
+  return g?.stats && g.time !== null && g.winner === story.winner && Math.abs(g.time - story.time) < 60 ? g.stats : null;
 }
 /** A bar filled to n of max; empty without a number. */
 function bar(n, max) {
@@ -279,7 +298,7 @@ const called = (p) => p.name ?? p.hero ?? '–';
 /** Each builds its scene and returns [what to fit: node, largest, smallest, height], and what to do with the countdown. */
 const BUILD = {
   soon(root, show) {
-    const fits = []; const art = SIDES.map(([side]) => crowd(`sc-of-${side}`, 2));
+    const fits = []; const art = SIDES.map(([side]) => crowd(`sc-of-${side}`, 2, heroesOf(playersOf(show, side))));
     SIDES.forEach(([side, own], i) => {
       const t = show[side]; const name = el('sc-name', nameOf(show, side, own));
       root.append(el(`sc-half sc-of-${side}`, art[i].node, el(`sc-plate sc-${side}`, ...(t.logo ? [logo(t)] : []), el('sc-namebox', name))));
@@ -297,7 +316,7 @@ const BUILD = {
     } };
   },
   casters(root, show) {
-    const seats = SEATS[show.casters.length]; const fits = []; const crowds = []; const decorate = (cls) => { const c = crowd(cls, 1); crowds.push(c); return c.node; };
+    const seats = SEATS[show.casters.length]; const fits = []; const crowds = []; const decorate = (cls, own) => { const c = crowd(cls, 1, own); crowds.push(c); return c.node; };
     if (!seats) return { fits };
     const back = el('sc-behind'); const few = show.casters.length < 3; const plate = few ? 120 : 150;
     // Holes in everything the scene paints: what is under this source in OBS shows there.
@@ -315,7 +334,7 @@ const BUILD = {
     });
     for (const [side, own] of SIDES) {
       const t = show[side]; const name = el('sc-name', nameOf(show, side, own));
-      back.append(el(`sc-foe sc-of-${side} sc-${side}`, decorate(''), ...(t.logo ? [logo(t)] : []), el('sc-namebox', name), ...(inSeries(show) ? [el('sc-score', String(t.wins))] : [])));
+      back.append(el(`sc-foe sc-of-${side} sc-${side}`, decorate('', heroesOf(playersOf(show, side))), ...(t.logo ? [logo(t)] : []), el('sc-namebox', name), ...(inSeries(show) ? [el('sc-score', String(t.wins))] : [])));
       fits.push([name, 90, 28, name.parentNode]);
     }
     return { fits, tick() { for (const c of crowds) c.tick(); } };
@@ -336,7 +355,7 @@ const BUILD = {
       rows.append(el('sc-row sc-next', ...(next ? [el('sc-up', el('sc-small', 'Up next'), el('sc-game', 'Game ', num('', String(next))))] : []), ...(games.length ? [list] : [])));
     }
     const back = el('sc-back'); const event = el('sc-event', show.event ?? '');
-    const line = el('sc-line', detail(show.round, inSeries(show) && `Best of ${show.bestOf}`)); const art = crowd('sc-solo', 1);
+    const line = el('sc-line', detail(show.round, inSeries(show) && `Best of ${show.bestOf}`)); const art = crowd('sc-solo', 1, heroesOf(show.games.at(-1)?.stats?.[show.games.at(-1).winner].players));
     root.append(art.node, el('sc-left', el('sc-big', 'Break'), el('sc-info', back, event, line)), rows);
     fits.push([event, 60, 28, 140], [line, 40, 24, 110]);
     return { fits, tick: art.tick, time(left) { back.hidden = left === null; if (left !== null) set(back, left > 0 ? `Back in ${countdown(left)}` : 'Back any moment', 84, 110); } };
@@ -364,9 +383,9 @@ const BUILD = {
     const [, own] = SIDES.find(([s]) => s === g.winner); const t = show[g.winner]; const lose = other(g.winner);
     const name = el('sc-name', `${nameOf(show, g.winner, own)} win`);
     const line = el('sc-line', detail(inSeries(show) && `Game ${gameNumber(show, show.games.length - 1)}`, g.time !== null && mmss(g.time), show.round));
-    const art = g.stats ? panels(`sc-of-${g.winner}`, g.stats[g.winner].players.map((p) => p.heroId), 'gloat') : crowd(`sc-of-${g.winner}`, 4);
-    root.append(el(`sc-band sc-${g.winner}${g.stats ? '' : ' sc-alone'}`, art.node, ...(t.logo ? [logo(t)] : []), el('sc-said', line, el('sc-namebox', name)),
-      ...(inSeries(show) ? [el('sc-score', `${t.wins}–${show[lose].wins}`)] : [])));
+    const score = inSeries(show) ? [el('sc-score', `${t.wins}–${show[lose].wins}`)] : [];
+    const art = g.stats ? squad(`sc-of-${g.winner}`, g.stats[g.winner].players) : crowd(`sc-of-${g.winner}`, 4);
+    root.append(el(`sc-band sc-${g.winner}${g.stats ? '' : ' sc-alone'}`, art.node, ...(t.logo ? [logo(t)] : []), el('sc-said', line, el('sc-namebox', name), ...(g.stats ? score : [])), ...(g.stats ? [] : score)));
     const fits = [[line, 36, 24, 50], [name, g.stats ? 130 : 220, 36, name.parentNode]];
     if (g.stats) {
       const all = [...g.stats.amber.players, ...g.stats.sapphire.players]; const top = { heroDamage: most(all.map((p) => p.heroDamage)), souls: most(all.map((p) => p.souls)) };
@@ -406,7 +425,7 @@ const BUILD = {
     const called = (side) => nameOf(show, side, SIDES.find(([x]) => x === side)[1]);
     root.append(el(`sc-turns${turns.length === 1 ? ' sc-one' : ''}`, ...turns.map((m, i) => {
       const title = el('sc-name', momentName(m, called(m.side))); fits.push(turns.length === 1 ? [title, 56, 30, 150] : [title, 42, 22, 56]); let art;
-      if (m.player) art = poster(m.player, 'card', true); else { const c = crowd('', 2); crowds.push(c); art = c.node; }
+      if (m.player) art = poster(m.player, 'card', true); else { const own = heroesOf(castOf(show, s)?.[m.side].players); const c = crowd('', 2, own && [...own.slice(i * 2), ...own.slice(0, i * 2)]); crowds.push(c); art = c.node; }
       const who = m.player && (m.player.name ?? m.player.hero);
       return el(`sc-turn sc-of-${m.side}`, art, el('sc-when-no', num('', String(i + 1)), num('sc-light', mmss(m.t))),
         ...(who ? [el(`sc-hero sc-${m.side}`, el('sc-who', who), ...(m.playerKills ? [num('', String(m.playerKills)), el('sc-line', m.playerKills === 1 ? 'kill' : 'kills')] : []))] : []),
@@ -534,13 +553,13 @@ const BUILD = {
   winner(root, show) {
     const side = seriesWinner(show);
     if (!side) return { fits: [] };
-    const [, own] = SIDES.find(([s]) => s === side); const t = show[side]; const games = allGames(show); const heroes = heroesOf(show, side);
-    const art = heroes ? panels(`sc-of-${side}`, heroes, 'gloat') : crowd(`sc-of-${side}`, 4);
+    const [, own] = SIDES.find(([s]) => s === side); const t = show[side]; const games = allGames(show); const players = playersOf(show, side);
+    const art = players ? squad(`sc-of-${side}`, players, true) : crowd(`sc-of-${side}`, 4);
     const name = el('sc-name', nameOf(show, side, own)); const line = el('sc-line', detail(show.event, show.round));
     root.append(el(`sc-champ sc-of-${side} sc-${side}${games.length ? '' : ' sc-alone'}`, art.node,
       el('sc-crown', ...(t.logo ? [logo(t)] : []), el('sc-said', line, el('sc-namebox', name)),
         el('sc-wins', ...(inSeries(show) ? [el('sc-small', 'win the series'), el('sc-num', `${t.wins}–${show[other(side)].wins}`)] : [el('sc-small', 'win the match')])))));
-    const fits = [[line, 38, 24, 60], [name, 190, 44, name.parentNode]];
+    const fits = [[line, 38, 24, 60], [name, 190, 44, name.parentNode], ...(art.fits ?? [])];
     if (games.length) root.append(el('sc-strip', ...games.map((g, i) => {
       const [, o] = SIDES.find(([s]) => s === g.winner); const who = el('sc-name', nameOf(show, g.winner, o));
       fits.push([who, 58, 20, 86]);
