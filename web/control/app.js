@@ -8,8 +8,6 @@ const TOKEN_KEY = 'observer-control-token';
 const QUIET = /^:(status|roster|help)$/; // answered to the asker only, so their replies are shown here
 const MAX_LOG = 400;
 const TEAMS = [2, 3];
-const TEAM_NAMES = { 2: 'Amber', 3: 'Sapphire' };
-const SVG = 'http://www.w3.org/2000/svg';
 
 /** The director's reasons (director.ts `Why`) in words. */
 const WHY = {
@@ -34,6 +32,29 @@ let remotePollRunning = false;
 let remotePollTimer;
 let remoteCursor = 0;
 const localRoom = ['127.0.0.1', 'localhost'].includes(location.hostname);
+
+// ---------- Screens ----------
+
+const VIEW_KEY = 'observer-control-view';
+/** Camera, Stream or Clips by the tabs; the log from the menu or `/`. Kept through a reload. */
+function setView(view) {
+  document.body.dataset.view = view; sessionStorage.setItem(VIEW_KEY, view);
+  for (const b of document.querySelectorAll('.tabs button')) { if (b.dataset.view === view) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); }
+  if ($('menu').matches(':popover-open')) $('menu').hidePopover();
+  scrollTo(0, 0);
+  if (view === 'log') { $('log').scrollTop = $('log').scrollHeight; $('cmd-line').focus(); }
+}
+for (const b of document.querySelectorAll('button[data-view]')) b.addEventListener('click', () => setView(b.dataset.view));
+$('tab-stream').hidden = !localRoom; $('menu-host').hidden = !localRoom;
+{ const was = sessionStorage.getItem(VIEW_KEY); if (['clips', 'log'].includes(was) || (was === 'stream' && localRoom)) setView(was); }
+
+let saidTimer;
+/** An answer to a press, shown for a few seconds on any screen: the log has its own. */
+function say(text, kind = '') {
+  if (document.body.dataset.view === 'log') return;
+  const p = $('said'); p.hidden = false; p.dataset.kind = kind; p.textContent = String(text).split('\n')[0];
+  clearTimeout(saidTimer); saidTimer = setTimeout(() => { p.hidden = true; p.textContent = ''; }, kind === 'bad' ? 8000 : 4000);
+}
 
 // ---------- Token ----------
 
@@ -156,7 +177,10 @@ function renderHostRoom(body) {
   const waiting = body.participants.filter((p) => p.connected && (!p.approved || p.wantsControl)).length;
   const open = $('phone-open');
   open.textContent = waiting ? `Remote room · ${waiting} waiting` : 'Remote room';
-  open.classList.toggle('btn-alert', waiting > 0); open.classList.toggle('btn-ghost', waiting === 0);
+  open.classList.toggle('btn-alert', waiting > 0);
+  const menu = $('menu-open'); const label = waiting ? `Menu · ${waiting} waiting` : 'Menu';
+  if (menu.textContent !== label) menu.textContent = label;
+  menu.classList.toggle('btn-alert', waiting > 0);
 }
 $('phone-open').addEventListener('click', () => { $('phone-dialog').showModal(); phoneAccess(); });
 for (const id of ['phone-enable', 'phone-add']) $(id).addEventListener('click', () => phoneAccess('POST'));
@@ -315,7 +339,7 @@ async function pollRemote() {
     remoteConnected = true;
     renderRemoteSession(body.session ?? body);
     if (body.state) {
-      $('room').classList.remove('stale'); render(body.state); syncRemoteControls();
+      document.body.classList.remove('stale'); render(body.state); syncRemoteControls();
       for (const item of body.logs) addLog(item.line);
       remoteCursor = body.cursor;
     } else if (!body.approved) { $('room').hidden = true; setStatus('Waiting for approval', 'warn'); }
@@ -339,6 +363,7 @@ async function command(line) {
     if (res.status === 401) { askToken(); return; }
     const body = await res.json();
     if (!res.ok) { addLog(`not sent (${res.status}): ${body.error ?? 'error'}`, 'bad'); return; }
+    if (body.replies[0]) say(body.replies[0]);
     // Other commands' replies come back through the log stream; questions are answered here only.
     if (QUIET.test(line) || (localRoom && !streamOk)) for (const r of body.replies) addLog(r, 'reply');
   } catch (e) { addLog(`not sent: ${e.message}`, 'bad'); }
@@ -356,7 +381,7 @@ async function connect() {
     if (res.status === 401) { setStatus('Wrong token', 'bad'); stale(); askToken(); return; }
     if (!res.ok || !res.body) throw new Error(`events: ${res.status}`);
     streamOk = true;
-    $('room').classList.remove('stale');
+    document.body.classList.remove('stale');
     const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
     let buf = '';
     for (;;) {
@@ -390,18 +415,11 @@ function onEvent(chunk) {
 // ---------- Helpers ----------
 
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
-function icon(name, cls = 'i') {
-  const s = document.createElementNS(SVG, 'svg'); s.setAttribute('class', cls); s.setAttribute('aria-hidden', 'true');
-  const u = document.createElementNS(SVG, 'use'); u.setAttribute('href', `#i-${name}`); s.append(u);
-  return s;
-}
 const clock = (t) => { if (t === null || t === undefined) return '–:––'; const s = Math.max(0, Math.floor(t)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 const secs = (s) => (s === null || s === undefined ? '–' : `${s < 10 ? s.toFixed(1) : Math.round(s)} s`);
 const souls = (n) => (n === null || n === undefined ? '–' : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(Math.round(n)));
 const human = (why) => (why ? WHY[why] ?? why.replace(/[-_]/g, ' ') : '');
 const initials = (name) => (name ?? '?').split(/[\s&'-]+/).filter(Boolean).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
-/** A steady muted hue per hero, behind their portrait or their letters. */
-const hueOf = (name) => [...(name ?? '')].reduce((a, c) => a + c.charCodeAt(0) * 7, 0) % 360;
 
 // ---------- Hero portraits ----------
 // The spectator serves them (`/hero/<id>/icon|card`), fetched from deadlock-api: the repository holds none. Until one
@@ -428,7 +446,6 @@ function portrait(heroId, size, onLoad) {
 /** A hero's badge: their portrait (`icon`, or the taller `card`), with their letters until it loads. */
 function setMono(node, r, dead = false, size = 'icon') {
   if (!r) { node.replaceChildren(); node.classList.remove('dead', 'pic'); delete node.dataset.team; delete node.dataset.key; return; }
-  node.style.setProperty('--hue', String(hueOf(r.hero)));
   node.dataset.team = String(r.team);
   node.classList.toggle('dead', dead);
   node.title = r.hero;
@@ -463,9 +480,12 @@ function sync(list, items, keyOf, make) {
   for (const [k, node] of cache) if (!seen.has(k)) { node.el.remove(); cache.delete(k); }
 }
 
-function setStatus(text, kind) { $('status-text').textContent = text; $('status').dataset.kind = kind; }
+function setStatus(text, kind) {
+  if ($('status-text').textContent !== text) $('status-text').textContent = text;
+  $('status').dataset.kind = kind; $('f-status').textContent = text;
+}
 /** The last state shown is no longer live (the spectator stopped, or this is another run's token): dimmed until it is. */
-function stale() { $('room').classList.add('stale'); }
+function stale() { document.body.classList.add('stale'); }
 
 const rowOf = (s, c) => s.roster.find((x) => x.controller === c) ?? null;
 const nameOf = (s, c) => { const r = rowOf(s, c); return r ? (r.name ?? r.hero) : `#${c}`; };
@@ -477,7 +497,12 @@ const takeLine = (s, c) => { const r = rowOf(s, c); return r && r.slot !== null 
 function render(s) {
   state = s;
   if (s.stage) renderStream(s.stage);
+  if (!s.obs) for (const id of ['replay-row', 'scenes-row', 'overlay-row']) $(id).hidden = true;
   document.body.classList.toggle('idle', !!s.idle);
+  if (s.idle || s.gate || s.error) {
+    $('f-clock').textContent = '–:––'; $('f-delay').textContent = '';
+    for (const id of ['f-picture', 'f-ahead', 'f-console', 'f-cuts']) $(id).textContent = '–';
+  }
   if (s.error) { setStatus(`Spectator error: ${s.error}`, 'bad'); return; }
   if (s.idle) {
     $('gate').hidden = false; $('gate-h').textContent = 'No match right now';
@@ -495,7 +520,7 @@ function render(s) {
     return;
   }
   $('gate').hidden = true; $('room').hidden = false;
-  if (s.paused) setStatus('Paused · the camera is yours', 'warn');
+  if (s.paused) setStatus('Paused', 'warn');
   else if (s.hold) setStatus(`Holding · ${s.hold.reason}`, 'warn');
   else setStatus('Driving the camera', 'ok');
   $('status').title = s.hold ? s.hold.note : '';
@@ -505,68 +530,48 @@ function render(s) {
   renderControls(s);
   for (const team of TEAMS) renderTeam(s, team);
   renderScore(s);
-  renderAhead(s);
   renderFights(s);
   renderClips(s);
 }
 
 function renderFacts(s) {
-  const p = s.picture;
+  const p = s.picture; const guess = p.delayFrom === 'estimated';
   $('f-clock').textContent = clock(p.showing);
-  $('f-picture').textContent = p.delaySec === null ? 'unknown' : secs(p.delaySec);
-  const from = $('f-picture-from');
-  from.textContent = p.delaySec === null ? '' : DELAY_FROM[p.delayFrom] ?? '';
-  from.dataset.from = p.delayFrom ?? '';
-  from.title = p.delayFrom === 'estimated' ? 'A guess: cuts can land a few seconds off. Press Kill on screen when a kill appears to measure it.' : '';
-  $('f-ahead').textContent = p.showing === null || p.telemetry === null ? '–' : `+${secs(p.telemetry - p.showing)}`;
+  $('f-delay').textContent = p.delaySec === null ? 'Delay unknown' : `${guess ? 'About ' : ''}${secs(p.delaySec)} delay`;
+  $('f-delay').dataset.from = p.delayFrom ?? '';
+  $('f-picture').textContent = p.delaySec === null ? 'unknown' : [secs(p.delaySec), DELAY_FROM[p.delayFrom]].filter(Boolean).join(', ');
+  $('delay-hint').hidden = !guess;
+  $('f-ahead').textContent = p.showing === null || p.telemetry === null ? '–' : secs(p.telemetry - p.showing);
   $('f-console').textContent = s.console.state;
   $('f-console').title = s.console.note ?? '';
-  $('f-cuts').textContent = `${s.cuts}${s.overviews ? ` · ${s.overviews} overview${s.overviews === 1 ? '' : 's'}` : ''}`;
+  $('f-cuts').textContent = `${s.cuts}${s.overviews ? `, ${s.overviews} overview${s.overviews === 1 ? '' : 's'}` : ''}`;
 }
 
 /** Who is on air, who drives the camera, and who the director wants next. */
 function renderProgram(s) {
-  const air = s.onAir; const r = air ? rowOf(s, air.controller) : null;
-  const tally = $('tally');
+  const air = s.onAir; const r = air ? rowOf(s, air.controller) : null; const d = s.director;
   const [mode, label] = s.paused ? ['paused', 'Paused'] : s.hold ? ['hold', 'Holding'] : !air ? ['idle', 'Standby'] : air.view === 'overview' ? ['overview', 'Overview'] : ['live', 'On air'];
-  tally.dataset.state = mode; $('tally-text').textContent = label;
+  const card = $('program'); card.dataset.state = mode;
+  if (r) card.dataset.team = String(r.team); else delete card.dataset.team;
+  $('tally-text').textContent = label;
   $('tally-time').textContent = air ? clock((s.at - air.at) / 1000) : '';
-
-  const dead = !!air && s.picture.dead.includes(air.controller);
-  setMono($('air-mono'), r, dead, 'card');
-  const name = $('air-name');
-  if (r) {
-    name.textContent = r.name ?? r.hero; name.dataset.team = String(r.team);
-    const bits = [r.hero, r.slot !== null ? `slot ${r.slot}` : null, air.view === 'overview' ? 'free camera above the fight' : null];
-    $('air-hero').textContent = bits.filter(Boolean).join(' · ');
-  } else {
-    name.textContent = 'Nothing on air'; delete name.dataset.team;
-    $('air-hero').textContent = s.cuts ? '' : 'The first cut comes with the first fight or hero worth showing';
-  }
+  setMono($('air-mono'), r, !!air && s.picture.dead.includes(air.controller));
+  $('air-name').textContent = r ? r.name ?? r.hero : 'Nothing on air'; $('air-name').title = r ? r.hero : '';
 
   // Who drives: the operator's overrides first, then the director.
-  const drive = $('drive');
-  const d = s.director;
-  if (s.paused) { drive.textContent = 'You have the camera'; drive.dataset.drive = 'paused'; }
-  else if (s.cue) { drive.textContent = s.cue.taken === null ? `Cue #${s.cue.fight} · waiting` : `Cue #${s.cue.fight}`; drive.dataset.drive = 'cue'; }
-  else if (s.pin?.away) { drive.textContent = `${nameOf(s, s.pin.target)} dead · director`; drive.dataset.drive = 'director'; }
-  else if (s.manual !== null) { drive.textContent = 'Your take'; drive.dataset.drive = 'you'; }
-  else { drive.textContent = d ? `Director · ${d.mode}` : 'Director'; drive.dataset.drive = 'director'; }
-  if (s.locked) { drive.textContent += ' · locked'; if (drive.dataset.drive === 'director') drive.dataset.drive = 'locked'; }
-  $('air-why').textContent = d && !s.paused ? human(d.why) : '';
+  const why = d ? human(d.why) : '';
+  $('drive').textContent = (s.paused ? 'You have the camera'
+    : s.cue ? `${s.cue.taken === null ? 'Waiting for' : 'Following'} fight #${s.cue.fight}`
+    : s.pin?.away ? `${nameOf(s, s.pin.target)} is dead: director`
+    : s.manual !== null ? 'Your pick'
+    : !air && !s.cuts ? 'Waiting for a hero worth showing'
+    : `Director${why ? `: ${why}` : ''}`) + (s.locked ? ', locked' : '');
   const note = $('hold-note');
   note.hidden = !s.hold; note.textContent = s.hold ? s.hold.note : '';
 
   const wants = d?.wants ?? null; const w = wants === null ? null : rowOf(s, wants);
-  setMono($('next-mono'), w);
-  const nn = $('next-name');
-  if (w) {
-    nn.textContent = wants === air?.controller ? `Stay on ${w.name ?? w.hero}` : (w.name ?? w.hero); nn.dataset.team = String(w.team);
-    $('next-why').textContent = [w.hero, human(d.why)].filter(Boolean).join(' · ');
-  } else {
-    nn.textContent = '–'; delete nn.dataset.team;
-    $('next-why').textContent = d ? human(d.why) : 'No decision yet';
-  }
+  $('next-name').textContent = w ? (wants === air?.controller ? 'Next: stays here' : `Next: ${w.name ?? w.hero}`) : '';
+  $('next-name').title = w ? [w.hero, why].filter(Boolean).join(' · ') : '';
 }
 
 function setButton(id, label, iconName, cmd, pressed) {
@@ -578,10 +583,10 @@ function setButton(id, label, iconName, cmd, pressed) {
 }
 function renderControls(s) {
   setButton('b-director', 'Director', null, null, s.manual === null && !s.cue && !s.locked && !s.paused);
-  setButton('b-lock', s.locked ? 'Unlock' : 'Lock', s.locked ? 'unlock' : 'lock', s.locked ? ':unlock' : ':lock', s.locked);
-  setButton('b-pause', s.paused ? 'Resume' : 'Pause', s.paused ? 'play' : 'pause', s.paused ? ':resume' : ':pause', s.paused);
+  setButton('b-lock', s.locked ? 'Locked' : 'Lock', null, s.locked ? ':unlock' : ':lock', s.locked);
+  setButton('b-pause', s.paused ? 'Paused' : 'Pause', s.paused ? 'play' : 'pause', s.paused ? ':resume' : ':pause', s.paused);
   const trim = s.picture.delayTrim; const t = $('b-trim');
-  t.hidden = !trim; if (trim) t.textContent = `${Math.abs(trim)} s ${trim < 0 ? 'earlier' : 'later'} · reset`;
+  t.hidden = !trim; if (trim) t.textContent = `Now ${Math.abs(trim)} s ${trim < 0 ? 'earlier' : 'later'}: reset`;
   const stay = $('b-stay');
   stay.hidden = !s.pin; stay.setAttribute('aria-pressed', String(!!s.pin?.stay)); stay.dataset.cmd = s.pin?.stay ? ':stay off' : ':stay on';
 }
@@ -591,8 +596,8 @@ function renderControls(s) {
 function deathOf(s, r, h) {
   const showing = s.picture.showing;
   const deadOnScreen = s.picture.dead.includes(r.controller);
-  if (h && !h.alive && h.diedAt !== null && showing !== null && h.diedAt > showing && !deadOnScreen) return { kind: 'dying', text: `Dies on screen in ${secs(h.diedAt - showing)}` };
-  if (deadOnScreen) return { kind: 'dead', text: h?.alive ? 'Dead on screen · back in telemetry' : 'Dead' };
+  if (h && !h.alive && h.diedAt !== null && showing !== null && h.diedAt > showing && !deadOnScreen) return { kind: 'dying', text: `Dies in ${secs(h.diedAt - showing)}` };
+  if (deadOnScreen) return { kind: 'dead', text: h?.alive ? 'Dead, back soon' : 'Dead' };
   if (h && !h.alive) return { kind: 'dead', text: 'Dead' };
   return null;
 }
@@ -600,46 +605,36 @@ function deathOf(s, r, h) {
 function makeTile() {
   const li = el('li', 'tile');
   const b = el('button', 'hero'); b.type = 'button';
-  const mono = el('span', 'mono');
-  const who = el('span', 'who');
-  const r1 = el('span', 'r1'); const pname = el('span', 'pname'); const tags = el('span', 'tags'); r1.append(pname, tags);
-  const hname = el('span', 'hname');
-  const r3 = el('span', 'r3'); const hp = el('span', 'hp'); const fill = el('span', 'fill'); hp.append(fill);
-  const hpv = el('span', 'hpv'); const death = el('span', 'death'); death.append(icon('skull'), el('span'));
-  r3.append(hp, hpv, death);
-  who.append(r1, hname, r3);
-  const side = el('span', 'side'); const nw = el('span', 'nw'); nw.append(icon('soul'), el('span')); const ult = el('span', 'ult', 'ULT');
-  side.append(nw, ult);
-  b.append(mono, who, side); li.append(b);
+  const mono = el('span', 'mono'); mono.setAttribute('aria-hidden', 'true');
+  const slot = el('span', 'slot'); const flag = el('span', 'flag');
+  const pname = el('span', 'pname'); const hname = el('span', 'sr');
+  const row = el('span', 'row'); const nw = el('span', 'nw'); const now = el('span', 'state'); row.append(nw, now);
+  const hp = el('span', 'hp'); const fill = el('span', 'fill'); hp.append(fill); const hpv = el('span', 'sr');
+  const tx = el('span', 'tx'); tx.append(pname, hname, row, hp, hpv);
+  b.append(mono, slot, flag, tx); li.append(b);
   return {
     el: li,
     update({ s, r, h }) {
       const name = r.name ?? r.hero;
-      b.dataset.cmd = takeLine(s, r.controller);
-      b.title = `Show ${name} until you press Director (${b.dataset.cmd})`;
+      const air = s.onAir?.controller === r.controller; const mine = s.manual === r.controller;
       const dd = deathOf(s, r, h);
+      b.dataset.cmd = takeLine(s, r.controller);
+      b.title = `${r.hero}. Show ${name} until you press Director (${b.dataset.cmd})`;
       setMono(mono, r, dd?.kind === 'dead');
-      pname.textContent = name;
-      hname.textContent = r.slot !== null ? `${r.hero} · slot ${r.slot}` : r.hero;
-      const t = [];
-      if (s.onAir?.controller === r.controller) t.push(el('span', `tag ${s.onAir.view === 'overview' ? 'overview' : 'on-air'}`, s.onAir.view === 'overview' ? 'Overview' : 'On air'));
-      else if (s.director?.wants === r.controller) t.push(el('span', 'tag next', 'Next'));
-      if (s.manual === r.controller) t.push(el('span', 'tag yours', s.cue?.taken === r.controller ? 'Cue' : 'Yours'));
-      tags.replaceChildren(...t);
-      li.classList.toggle('on-air', s.onAir?.controller === r.controller);
-      li.classList.toggle('yours', s.manual === r.controller);
-      li.classList.toggle('dead', dd?.kind === 'dead');
-      li.classList.toggle('dying', dd?.kind === 'dying');
+      pname.textContent = name; hname.textContent = `, ${r.hero}, `;
+      slot.textContent = r.slot === null ? '' : String(r.slot);
+      // The most pressing first: one flag has room.
+      const [kind, text] = dd?.kind === 'dying' ? ['dying', dd.text] : air ? ['air', s.onAir.view === 'overview' ? 'Overview' : 'On air']
+        : mine ? ['yours', s.cue ? 'Your fight' : 'Your pick'] : s.director?.wants === r.controller ? ['next', 'Next'] : ['', ''];
+      flag.dataset.kind = kind; flag.textContent = text;
+      for (const [cls, on] of [['on-air', air], ['yours', mine], ['dead', dd?.kind === 'dead']]) li.classList.toggle(cls, on);
 
       const ratio = h && h.health !== null && h.maxHealth ? Math.max(0, Math.min(1, h.health / h.maxHealth)) : null;
-      fill.style.width = `${Math.round((ratio ?? 0) * 100)}%`;
-      fill.dataset.level = ratio === null ? 'none' : ratio < 0.3 ? 'low' : ratio < 0.6 ? 'mid' : 'high';
-      hp.hidden = !!dd; hpv.hidden = !!dd;
-      hpv.textContent = ratio === null ? (h ? '–' : 'no data') : `${Math.round(ratio * 100)}%`;
-      death.hidden = !dd; death.lastChild.textContent = dd?.text ?? '';
-      nw.lastChild.textContent = souls(h?.netWorth);
-      nw.hidden = !h || h.netWorth === null;
-      ult.hidden = !h?.ultReady;
+      const shown = dd?.kind === 'dead' ? 0 : ratio ?? 0;
+      fill.style.width = `${Math.round(shown * 100)}%`; fill.dataset.low = String(shown < 0.3);
+      hpv.textContent = ratio === null || dd?.kind === 'dead' ? '' : `, ${Math.round(ratio * 100)}% health`;
+      nw.textContent = !h || h.netWorth === null ? '' : souls(h.netWorth);
+      now.textContent = !h ? 'No data' : dd?.kind === 'dead' ? dd.text : h.ultReady ? 'Ult' : '';
     },
   };
 }
@@ -649,125 +644,60 @@ function renderTeam(s, team) {
   const rows = s.roster.filter((r) => r.team === team).sort((a, b) => (a.slot ?? 99) - (b.slot ?? 99));
   sync($(`team-${team}`), rows.map((r) => ({ s, r, h: live.get(r.controller) ?? null })), (x) => x.r.controller, makeTile);
   const hs = rows.map((r) => live.get(r.controller)).filter(Boolean);
-  const stat = $(`team-${team}-stat`);
-  if (!hs.length) { stat.textContent = ''; return; }
-  const b = (n) => el('b', '', String(n));
-  stat.replaceChildren(b(hs.filter((h) => h.alive).length), `/${rows.length} alive`, el('br'), b(hs.filter((h) => h.ultReady).length), ' ult ready');
+  $(`team-${team}-stat`).textContent = hs.length ? `${hs.filter((h) => h.alive).length} of ${rows.length} alive, ${hs.filter((h) => h.ultReady).length} ult ready` : '';
 }
 
-/** Souls and who is alive per team, from the newest telemetry: a scorebug between the two teams. */
+/** Each team's souls and who leads, from the newest telemetry. */
 function renderScore(s) {
   const total = {};
   for (const team of TEAMS) {
-    const rows = s.roster.filter((r) => r.team === team).sort((a, b) => (a.slot ?? 99) - (b.slot ?? 99));
-    const hs = rows.map((r) => [r, s.heroes.find((h) => h.controller === r.controller) ?? null]);
-    total[team] = hs.reduce((a, [, h]) => a + (h?.netWorth ?? 0), 0);
-    $(`souls-${team}`).textContent = hs.some(([, h]) => h?.netWorth !== null && h?.netWorth !== undefined) ? souls(total[team]) : '–';
-    // A portrait per hero: drained and slashed when dead, ringed red when about to die on screen.
-    sync($(`pips-${team}`), hs.map(([r, h]) => ({ s, r, h })), (x) => x.r.controller, () => {
-      const pip = el('span', 'mono mono-pip');
-      return {
-        el: pip,
-        update({ s, r, h }) {
-          const d = deathOf(s, r, h);
-          setMono(pip, r, d?.kind === 'dead');
-          pip.classList.toggle('dying', d?.kind === 'dying');
-          pip.title = `${r.name ?? r.hero} · ${r.hero}${d ? `: ${d.text.toLowerCase()}` : ''}`;
-        },
-      };
-    });
+    const worth = s.roster.filter((r) => r.team === team).map((r) => s.heroes.find((h) => h.controller === r.controller)?.netWorth).filter((n) => n !== null && n !== undefined);
+    total[team] = worth.reduce((a, n) => a + n, 0);
+    $(`souls-${team}`).textContent = worth.length ? souls(total[team]) : '–';
   }
-  const sum = total[2] + total[3];
-  $('tug-2').style.flexGrow = String(sum ? total[2] / sum : 1);
-  $('tug-3').style.flexGrow = String(sum ? total[3] / sum : 1);
-  const lead = $('lead'); const diff = total[2] - total[3];
-  if (!sum || Math.abs(diff) < 50) { lead.textContent = sum ? 'Souls even' : 'Souls'; delete lead.dataset.team; }
-  else { const t = diff > 0 ? 2 : 3; lead.textContent = `${TEAM_NAMES[t]} +${souls(Math.abs(diff))}`; lead.dataset.team = String(t); }
-}
-
-/** The stretch between the picture and the newest telemetry, with each coming fight placed in it. */
-function renderAhead(s) {
-  const p = s.picture;
-  const span = p.showing === null || p.telemetry === null ? 0 : p.telemetry - p.showing;
-  $('ahead').hidden = span < 1 || !s.upcoming.length;
-  if (span < 1) return;
-  const track = $('ahead-track');
-  track.style.setProperty('--tick', `${(100 * 5) / span}%`);
-  $('ahead-end').textContent = `+${secs(span)} · newest telemetry`;
-  const lanes = [];
-  track.replaceChildren(...[...s.upcoming].sort((a, b) => a.startsIn - b.startsIn).map((f) => {
-    const from = Math.max(0, f.startsIn) / span; const to = Math.min(1, (f.startsIn + f.runsFor) / span);
-    let lane = lanes.findIndex((end) => end <= from);
-    if (lane < 0) { lane = lanes.length; lanes.push(0); }
-    lanes[lane] = to + 0.02;
-    const b = el('span', 'blk', `#${f.id}`);
-    if (f.kills) b.classList.add('kills'); else if (f.objective) b.classList.add('obj'); else if (f.imminent) b.classList.add('imminent');
-    if (s.cue?.fight === f.id) b.classList.add('cued');
-    b.style.left = `${from * 100}%`; b.style.width = `${Math.max(0.5, (to - from) * 100)}%`; b.style.top = `${4 + Math.min(lane, 1) * 14}px`;
-    return b;
-  }));
+  for (const team of TEAMS) { const ahead = total[team] - total[5 - team]; $(`lead-${team}`).textContent = ahead >= 50 && total[5 - team] ? `+${souls(ahead)}` : ''; }
 }
 
 function makeFight() {
   const li = el('li', 'fight');
-  const head = el('div', 'f-head'); const when = el('span', 'f-when'); const tags = el('div', 'f-tags'); const id = el('span', 'f-id');
-  head.append(when, tags, id);
+  const head = el('div', 'f-head'); const when = el('span', 'f-when'); const what = el('span', 'f-what'); head.append(when, what);
   const sides = el('div', 'f-sides');
-  const left = el('div', 'f-side'); left.dataset.team = '2'; const right = el('div', 'f-side'); right.dataset.team = '3';
-  sides.append(left, el('span', 'vs', 'VS'), right);
-  const actions = el('div', 'f-actions');
-  const follow = el('button', 'btn btn-primary btn-sm'); follow.type = 'button'; follow.append(icon('follow'), el('span'));
-  const now = el('button', 'btn btn-ghost btn-sm'); now.type = 'button'; now.append(icon('take'), el('span'));
-  actions.append(follow, now);
-  li.append(head, sides, actions);
+  const left = el('span', 'f-side'); left.dataset.team = '2'; const right = el('span', 'f-side'); right.dataset.team = '3';
+  sides.append(left, el('span', 'vs', 'v'), right);
+  const follow = el('button', 'f-go'); follow.type = 'button';
+  li.append(head, sides, follow);
   return {
     el: li,
-    update({ s, f }) {
-      const cued = s.cue?.fight === f.id;
-      li.classList.toggle('now', f.onScreen); li.classList.toggle('cued', cued);
-      li.classList.toggle('obj', !!f.objective); li.classList.toggle('imminent', !!f.imminent);
-      when.textContent = f.onScreen ? 'On screen' : `In ${secs(f.startsIn)}`;
-      id.textContent = `#${f.id}`;
-      const sizes = TEAMS.map((t) => f.sides[t]?.length ?? 0).join('v');
-      const t = [el('span', 'tag', sizes)];
-      if (f.imminent) t.push(el('span', 'tag', 'closing in'));
-      if (f.objective) t.push(el('span', 'tag obj', 'objective'));
-      if (f.kills) t.push(el('span', 'tag kill', `${f.kills} kill${f.kills === 1 ? '' : 's'} ahead`));
-      t.push(el('span', 'tag dim', f.ongoing ? `${secs(f.runsFor)}+` : secs(f.runsFor)));
-      tags.replaceChildren(...t);
+    update({ s, f, first }) {
+      const cued = s.cue?.fight === f.id; const n = f.onScreen ? null : secs(f.startsIn).split(' ');
+      li.classList.toggle('now', f.onScreen); li.classList.toggle('lit', cued || (first && !s.cue));
+      when.replaceChildren(...(n ? [n[0], el('small', '', ' s')] : ['Now']));
+      what.textContent = [`#${f.id}`, f.kills ? `${f.kills} kill${f.kills === 1 ? '' : 's'}` : null, f.objective ? 'objective' : null, f.imminent ? 'closing in' : null].filter(Boolean).join(' · ');
+      li.title = `Fight ${f.id}, ${f.ongoing ? 'at least ' : ''}${secs(f.runsFor)} long`;
       for (const [node, team] of [[left, 2], [right, 3]]) {
+        const side = f.sides[team] ?? []; node.classList.toggle('many', side.length > 3);
         // Kept in place (keyed), so the portraits don't reload every second.
-        sync(node, (f.sides[team] ?? []).map((c) => ({ s, f, c })), (x) => x.c, () => {
-          const chip = el('span', 'who-chip'); chip.dataset.team = String(team);
-          const m = el('span', 'mono mono-xs'); const label = el('span');
-          chip.append(m, label);
-          return {
-            el: chip,
-            update({ s, f, c }) {
-              setMono(m, rowOf(s, c), s.picture.dead.includes(c));
-              label.textContent = nameOf(s, c);
-              chip.classList.toggle('focus', c === f.focus);
-              chip.title = c === f.focus ? 'The hero Follow and Show now cut to' : '';
-            },
-          };
+        sync(node, side.map((c) => ({ s, f, c })), (x) => x.c, () => {
+          const m = el('span', 'mono'); m.setAttribute('role', 'img');
+          return { el: m, update({ s, f, c }) {
+            setMono(m, rowOf(s, c), s.picture.dead.includes(c));
+            const who = `${nameOf(s, c)}${c === f.focus ? ', the one Follow shows' : ''}`;
+            m.classList.toggle('focus', c === f.focus); m.title = who; m.setAttribute('aria-label', who);
+          } };
         });
       }
-      follow.lastChild.textContent = cued ? (s.cue.taken === null ? 'Following · waiting' : 'Following') : 'Follow';
+      const go = cued ? (s.cue.taken === null ? 'Waiting for it' : 'Following') : 'Follow';
+      if (follow.textContent !== go) follow.textContent = go;
       follow.dataset.cmd = cued ? ':cue off' : `:cue ${f.id}`;
-      follow.setAttribute('aria-pressed', String(cued));
+      follow.setAttribute('aria-pressed', String(cued)); follow.setAttribute('aria-label', `${go}, fight ${f.id}`);
       follow.title = cued ? 'Stop following (:cue off)' : `Cut to it as it reaches the picture, then back to the director (:cue ${f.id})`;
-      now.hidden = f.focus === null;
-      if (f.focus !== null) {
-        now.lastChild.textContent = `Show ${nameOf(s, f.focus)} now`;
-        now.dataset.cmd = takeLine(s, f.focus); now.title = `${now.dataset.cmd}, until you press Director`;
-      }
     },
   };
 }
 
 function renderFights(s) {
   $('fights-empty').hidden = s.upcoming.length > 0;
-  sync($('fights'), s.upcoming.map((f) => ({ s, f })), (x) => x.f.id, makeFight);
+  sync($('fights'), s.upcoming.map((f, i) => ({ s, f, first: i === 0 })), (x) => x.f.id, makeFight);
 }
 
 // ---------- OBS and clips ----------
@@ -833,7 +763,9 @@ function makeClip() {
 
 function renderClips(s) {
   const o = s.obs;
-  $('clips-card').hidden = !o || (!localRoom && o.state === 'off');
+  const none = !o || (!localRoom && o.state === 'off');
+  $('clips-card').hidden = none; $('tab-clips').hidden = none;
+  if (none && document.body.dataset.view === 'clips') setView('camera');
   $('b-clip').hidden = !o || o.state === 'off';
   if (!o) return;
   const [note, kind] = s.idle && o.state === 'connected' ? ['The clips of the last match. They leave this list when the next one starts; the files stay.', ''] : clipsNote(o);
@@ -841,6 +773,7 @@ function renderClips(s) {
   n.dataset.kind = kind;
   n.hidden = !kind && !s.idle && o.clips.length > 0; // all is well: the room goes to the clips
   $('obs-open').hidden = !localRoom || !!s.idle; $('obs-open').textContent = o.state === 'off' ? 'Connect OBS' : 'OBS settings';
+  $('obs-open').classList.toggle('btn-primary', o.state === 'off');
   const auto = $('b-autoclips');
   auto.hidden = !localRoom || o.state === 'off' || !!s.idle; auto.setAttribute('aria-pressed', String(o.autoClips)); auto.dataset.cmd = `:clips auto ${o.autoClips ? 'off' : 'on'}`;
   const r = o.replay; const on = localRoom && o.state === 'connected';
@@ -1068,13 +1001,13 @@ let onStream = { scene: 'live', endsAt: null };
 const streamLeft = () => (onStream.endsAt === null ? null : Math.max(0, (onStream.endsAt - Date.now()) / 1000));
 function renderStream(stage) {
   onStream = { scene: stage.scene, match: !!stage.match, endsAt: stage.left === null ? null : Date.now() + stage.left * 1000 };
-  $('stream-bar').hidden = !localRoom; $('stream-bar').dataset.scene = stage.scene;
-  $('st-name').textContent = SCENES[stage.scene] ?? stage.scene;
+  $('stream-bar').hidden = !localRoom; $('on-stream').hidden = !localRoom; $('on-stream').dataset.scene = stage.scene;
+  const name = SCENES[stage.scene] ?? stage.scene; if ($('st-name').textContent !== name) $('st-name').textContent = name;
   $('st-left').textContent = stage.left === null ? '' : stage.left > 0 ? countdown(stage.left) : 'Time is up';
   $('st-more').hidden = stage.left === null;
   $('st-names').disabled = stage.scene !== 'live'; $('st-names').dataset.casters = stage.casters; $('st-names').setAttribute('aria-pressed', String(!!stage.names));
   for (const kind of ['lead', 'duel', 'build']) { $(`st-${kind}`).disabled = stage.scene !== 'live' || !stage.match; $(`st-${kind}`).setAttribute('aria-pressed', String(stage.strip === kind)); }
-  for (const b of document.querySelectorAll('[data-scene].chip-btn')) b.setAttribute('aria-pressed', String(b.dataset.scene === stage.scene));
+  for (const b of document.querySelectorAll('button[data-scene]')) b.setAttribute('aria-pressed', String(b.dataset.scene === stage.scene));
   $('sd-now').textContent = `On stream now: ${SCENES[stage.scene]}`;
 }
 const putOn = async (body) => renderStream(await setupCall({ method: 'POST', body: JSON.stringify(body) }, '/api/scene'));
@@ -1240,7 +1173,7 @@ async function openScenes(scene) {
     takeGames(r); $('sd-put').focus();
   } catch (e) { $('sd-error').textContent = e.message; }
 }
-for (const b of document.querySelectorAll('[data-scene].chip-btn')) b.addEventListener('click', () => openScenes(b.dataset.scene));
+for (const b of document.querySelectorAll('button[data-scene]')) b.addEventListener('click', () => openScenes(b.dataset.scene));
 for (const b of document.querySelectorAll('[data-pick]')) b.addEventListener('click', () => pick(b.dataset.pick));
 for (const id of ['sd-minutes', 'sd-event', 'sd-round', 'sd-mvp-who', 'sd-one-who', 'sd-key-amber', 'sd-key-sapphire']) $(id).addEventListener('input', preview);
 $('sd-casters').addEventListener('input', preview);
@@ -1293,6 +1226,7 @@ function withPortraits(text) {
 }
 
 function addLog(line, kind) {
+  if (kind === 'bad') say(line, 'bad');
   const list = $('log');
   const atBottom = list.scrollTop + list.clientHeight >= list.scrollHeight - 8;
   for (const part of String(line).split('\n')) {
@@ -1329,8 +1263,8 @@ $('cmd').addEventListener('submit', (e) => {
 // Keys for the camera controls (shown on the buttons), and / for the command line. Not while typing or in the token dialog.
 document.addEventListener('keydown', (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
-  if (e.target.closest('input, textarea, dialog') || $('room').hidden) return;
-  if (e.key === '/') { e.preventDefault(); $('cmd-line').focus(); return; }
+  if (e.target.closest('input, textarea, select, dialog') || $('room').hidden) return;
+  if (e.key === '/') { e.preventDefault(); setView('log'); return; }
   const b = document.querySelector(`.controls button[data-key="${CSS.escape(e.key.toLowerCase())}"]`);
   if (b && !b.hidden && !b.disabled) { e.preventDefault(); press(b); }
 });

@@ -1071,8 +1071,8 @@ OBS on a made-up match (32.2.1) and during one live match (33.0.3).**
    (OBS's default is 20 s). It starts on a video keyframe, so it can be shorter: a 20 s buffer gave clips of 14 and 15 s.
    A keyframe interval of 1 or 2 s (Settings > Output, Advanced mode) keeps it close to the full length. The spectator starts the buffer when it connects. Stopped in OBS afterwards, it stays stopped.
    A new length counts only once the buffer is stopped and started in OBS. Until then the spectator goes on with the old one, and the
-   Clips card says so. If the length was changed before the spectator connected, it can't tell: restart the buffer to be sure.
-3. In the control room: **Connect OBS** on the Clips card. Or `"obsAddress"` and `"obsPassword"` in the launcher's settings, or
+   Clips tab says so. If the length was changed before the spectator connected, it can't tell: restart the buffer to be sure.
+3. In the control room: **Connect OBS** on the Clips tab. Or `"obsAddress"` and `"obsPassword"` in the launcher's settings, or
    `--obs <host:port>` with the password in `OBS_PASSWORD`. OBS may be on another PC; the connection isn't encrypted, so keep it
    on your own network.
 
@@ -1085,7 +1085,7 @@ saved if at least 2 kills were on camera (`"clipKills"`, `--clip-kills`). When a
 - With only an **estimated** picture delay it waits 3 s longer, and the clip is marked "estimated timing": it can start or end a few
   seconds off. A `:mark` or measured delay fixes that.
 - Nothing is saved by itself while the delay is unknown or assumed (a dry run), on a lobby spectator slot, while the camera is
-  paused, or before the roster check passes. The Clips card says which.
+  paused, or before the roster check passes. The Clips tab says which.
 - When telemetry ends, the clock carries on for 5 s only, so unless the client's own playback lines place the picture, a fight in
   the match's last seconds can be missed. Use **Clip that**.
 - **Clip that** (C, or `:clip [title]`) saves the buffer now, whatever is on screen. A guest with camera control can use it. Its kills
@@ -1101,7 +1101,7 @@ saved if at least 2 kills were on camera (`"clipKills"`, `--clip-kills`). When a
   - **Slow** beside it (`:replay <n> slow`) plays it at half speed. It takes twice as long, and from a 30 fps clip it shows 15 new
     pictures a second.
   - The line above the clips says whether a fight comes meanwhile ("Fight in 9 s. The newest replay takes up to 23 s, or 46 s slow.").
-    It knows the same fights as Coming up, so only as far as telemetry runs ahead of the picture. It only advises, and says nothing
+    It knows the same fights as the coming fights on the Camera tab, so only as far as telemetry runs ahead of the picture. It only advises, and says nothing
     with an unknown delay, a lobby slot, or once telemetry stops.
   - **Phone replays** in the Remote room window lets the guest with camera control use Play last and Back to live, and nothing else of
     replays. It is off at first, and again after sharing stops or the match ends.
@@ -1126,7 +1126,7 @@ saved if at least 2 kills were on camera (`"clipKills"`, `--clip-kills`). When a
   - **After a match**, while the observer follows a client, the room keeps OBS, the clips and the reel until the next match starts. Then a
     reel still playing ends, the stream goes back, and the list is empty; the files stay. A start for one typed match ends with that match,
     so it has no reel afterwards. Nothing is kept when this PC turns out to be playing in the match.
-- **Pre-show check** (`check.ts`), in the bar at the top of the control room, looks at Deadlock's console, the picture delay, OBS, the overlay
+- **Pre-show check** (`check.ts`), in the control room's **Menu**, looks at Deadlock's console, the picture delay, OBS, the overlay
   in OBS, the replay buffer, fight clips and the replay scene, and says how to fix what isn't ready. It changes nothing. Between matches it
   connects to OBS for a moment, and asks Deadlock's console for an `echo` unless the client is in a match or joining one: this PC might be
   playing in it. Host only (`POST /api/check`).
@@ -1190,14 +1190,14 @@ deadlock-api ([evidence](API_FEASIBILITY.md)); without them there is no minimap.
 Icons come from deadlock-api while the spectator runs (`portraits.ts`); none are in the repository. Without them the tiles stay dark, and
 without its ability and item lists the card shows the ultimate as text and no items.
 
-1. Control room, the stream strip at the top: **Copy OBS link** (this PC only).
+1. Control room, **Menu**: **Copy OBS link** (this PC only).
 2. OBS on the same PC: add a **Browser** source, paste the link, width 1920, height 1080, above the game capture. Turn on "Refresh browser
    when scene becomes active": a source loaded before the spectator ran stays empty until it's refreshed.
-3. On the Clips card, **Team bar**, **Player card**, **Pop-ups**, **Kill feed**, **Minimap**, **Item pop-ups** and **Fight recap** turn each piece on and off (`:overlay bar|card|popups|feed|map|items|fights on|off`, host only). The choice is kept.
+3. On the **Stream** tab, **Team bar**, **Player card**, **Pop-ups**, **Kill feed**, **Minimap**, **Item pop-ups** and **Fight recap** turn each piece on and off (`:overlay bar|card|popups|feed|map|items|fights on|off`, host only). The choice is kept.
 4. **Hide game display**, beside them (`:gamehud off`; off by default, and kept as `hideGameDisplay`), hides Deadlock's own display during a match so
    it doesn't show around the overlay. The minimap, the abilities and the items go too. It comes back when you turn it off and at the end of each run.
 
-**Match setup** (the stream strip; host only) sets each side's team name, logo and games won, and the series length (best of 1, 3, 5 or 7).
+**Match setup** (in **Menu**; host only) sets each side's team name, logo and games won, and the series length (best of 1, 3, 5 or 7).
 Nothing changes on stream until **Update stream**. **Swap sides** is for teams that change sides between games. Without a name the side's own
 shows; the score boxes show from a best of 3. The score is yours: type it here, or confirm each winner under **Game result** (below), which
 counts the win too. **Swap sides** moves the games already won along with their teams. **New series** clears the score and the list of games
@@ -1206,7 +1206,7 @@ browser opens; the page makes it a PNG of at most 256 px, and it shows at 46 px 
 suits best. It's all kept in `observer-match.json` beside the settings (not committed), for the next match and start; with `spectate
 --control` it lasts for the run.
 
-**Scenes** (the stream strip; host only). A scene fills the whole page, in the same OBS source, so OBS needs no change:
+**Scenes** (the **Stream** tab; host only). A scene fills the whole page, in the same OBS source, so OBS needs no change:
 
 | Scene | Shows |
 |---|---|
@@ -1338,7 +1338,7 @@ browsers don't send to servers, so guests only enter their name and wait. Their 
 **More options** has the address and eight-digit code to type by hand, a new invite, and adding Wi-Fi or internet access.
 Names are self-reported, not verified identities. Approve only people you expect. Up to 16 guests can join.
 Approved guests see the match, logs and participant list. File paths reach them as names only, since a folder can name the
-Windows user; the host's screen and the terminal keep the full paths. **Give control** lets one guest use **Show now**, **Follow**,
+Windows user; the host's screen and the terminal keep the full paths. **Give control** lets one guest tap a hero to show them and use **Follow**,
 **Director**, **Lock**, **Pause/Resume**, **Overview** and **Kill on screen**. Other guests can request control.
 The host can remove guests or take control back; a host camera command also takes control back automatically.
 Existing roster, telemetry-delay and dead-player guards still apply. Overview is experimental and may clip through buildings.
@@ -1379,32 +1379,45 @@ of the address after `#`, which a browser never sends to a server, keeps it for 
 bar; it asks for the token when it has none or the server refuses it. Its content security policy lets it load only its own
 files and talk only to this server, and every name on it goes in as text.
 
-- **Header**: what the camera is doing (driving, holding and why, paused), the picture delay with where it came from and
-  the game time on screen, how far telemetry runs ahead, the console, the cuts. Buttons: **Director** (the director drives
-  again: ends a take, a cue and the lock), **Lock**/Unlock, **Pause**/Resume, **Overview**, **Kill on screen** (`:mark`);
-  under them **Too late** / **Too early** (`:cuts`) and, with a take or lock, **Stay when dead** (`:stay`).
-- **Heroes** by team, from the newest telemetry: health, net worth, ultimate ready, ON AIR, NEXT (the hero the director
-  wants), YOURS (a take). Telemetry runs ahead of the picture, so a death still to come there reads "dies on screen in
-  N s", and a hero dead in the picture but back in telemetry reads "dead on screen" (from the planner's slot at the
-  picture's moment). Click a hero to take them (`:take`) until Director.
-- **Coming up**: the planner's fights between the picture and the newest telemetry (`upcoming.ts`), on screen first, then
-  by when they reach the picture: the sides, heroes closing in, an objective, kills ahead, how long they run. **Follow**
-  (`:cue <fight>`) takes the fight's hero worth showing most (the planner's values where it starts) `plan.leadInSec`
-  (3.5 s) before it reaches the picture, and hands back to the director `plan.aftermathSec` (2 s) after the picture last
-  held it. A take, a release, the lock, unlock or pause end a cue, as does `:cue off`. **Show … now** takes that hero at once.
-- **Log**: the run's lines, and a box for any command above except raw console commands (`!`). The hero's face goes
-  before each player a line names the way the spectator names one, `name (Hero, Team, slot N)`: on-air lines and
-  `:status`, for example. The text stays as it was. A bare name gets no face, since it could match an ordinary word.
-- **Portraits**: hero portraits from `/hero/…` appear on the hero on air (the tall card), the hero the director wants, the
-  hero lists, the scorebug, the fight cards and the log. The hero's letters show until a portrait loads, and stay when
-  there is none (offline, or deadlock-api is down).
+- **Top bar**: the game time on screen, the tabs (**Camera**, **Stream** for the host, **Clips**), the scene on stream, the
+  picture delay (yellow with "About" while it's only estimated) and **Menu**. When the camera isn't driving, a coloured label
+  says why (paused, holding, disconnected). An answer to a press shows over the bar for a few seconds.
+- **Menu**: **Pre-show check**, **Match setup**, **Copy OBS link** and **Remote room** (host only); **Too late** / **Too early**
+  (`:cuts`); what the camera is doing, where the delay came from, how far telemetry runs ahead, the console, the cuts; and
+  **Log and commands**.
+- **Camera, heroes** by team, from the newest telemetry: portrait, souls, ultimate ready, health. Each team's strip has its
+  souls, its lead, who is alive and how many ultimates are ready. The hero on air fills with the team's colour; a label says
+  On air, Next (the hero the director wants) or Your pick (a take). Telemetry runs ahead of the picture, so a death still to
+  come there reads "Dies in N s", and a hero dead in the picture but back in telemetry reads "Dead, back soon" (from the
+  planner's slot at the picture's moment). Click a hero to take them (`:take`) until Director.
+- **Camera, on air**: who, for how long, who drives and why, who is next, and with a take or lock **Stay when dead** (`:stay`).
+- **Camera, buttons**, each with its key: **Director** (D: the director drives again; ends a take, a cue and the lock),
+  **Lock** (L), **Pause** (P), **Overview** (O), **Kill on screen** (K, `:mark`) and, with OBS, **Clip that** (C). A lit button
+  is on; pressing Lock or Pause again ends it.
+- **Camera, coming fights**: the planner's fights between the picture and the newest telemetry (`upcoming.ts`), on screen
+  first, then by when they reach the picture: the sides, heroes closing in, an objective, kills ahead. The line under a face
+  marks the hero **Follow** shows. **Follow** (`:cue <fight>`) takes the fight's hero worth showing most (the planner's values
+  where it starts) `plan.leadInSec` (3.5 s) before it reaches the picture, and hands back to the director `plan.aftermathSec`
+  (2 s) after the picture last held it. A take, a release, the lock, unlock or pause end a cue, as does `:cue off`.
+- **Stream**: every scene by when it's used, what shows over the match, and OBS's own scenes.
+- **Log and commands** (Menu, or `/` on any screen): the run's lines, and a box for any command above except raw console
+  commands (`!`). The hero's face goes before each player a line names the way the spectator names one, `name (Hero, Team,
+  slot N)`: on-air lines and `:status`, for example. The text stays as it was. A bare name gets no face, since it could match
+  an ordinary word.
+- **Portraits** come from `/hero/…`. The hero's letters show until a portrait loads, and stay when there is none (offline, or
+  deadlock-api is down).
+- **Reading and reach**: text is 14 px or more, apart from the letters inside the smallest portraits. Colour never says
+  something alone: what is on, dead, next or on air is also in words. The first Tab stop skips to the camera buttons. In a
+  window under 760 px wide the heroes go in two columns, with the camera buttons and the tabs at the bottom. A screen reader
+  and a real phone haven't been tried.
 
 It shows the picture's future: a staff screen, off stream and away from the players.
 
 Checked in a browser on a dry run of a recorded match played at game speed, with the picture 20 s behind telemetry: a cue
 took its hero 3.5 s before the fight reached the picture and handed back after it, and takes, the lock, pause, Director,
 the command box, the token prompt and the disconnected state worked. The portraits were checked the same way, with
-deadlock-api's real images, at 1600×900, 1280×800 and phone size. Not yet with a live client. Limits: a cue shows one
+deadlock-api's real images, at 1600×900, 1280×800 and phone size. The tabs and portrait cards were checked in Edge on a recorded
+match with made-up fights and clips, from 1600×900 down to 320 px wide, and as a guest. Not yet with a live client. Limits: a cue shows one
 hero, so the director doesn't choose shots within the fight while it runs; the hero stats are telemetry, ahead of the
 picture; in follow mode the server stays up between matches, and the page says it's waiting for one.
 
