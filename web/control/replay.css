@@ -1,6 +1,7 @@
 /* The replay scene's title and its cover, over the clip: a transparent 1920×1080 stage like the stream overlay's. */
 :root {
   --ink: #0a0805; --dark: #0e0b07;
+  --num: Bahnschrift, "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
   --display: "Archivo Black", "Arial Black", "Segoe UI Black", system-ui, sans-serif;
 }
 * { box-sizing: border-box; }
@@ -14,6 +15,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: transparent;
 .strip.sapphire { --team: #7fb0f5; }
 .tags { display: flex; height: 38px; }
 .tags span { display: grid; place-items: center; padding: 0 14px; background: var(--dark); color: #fff; font-size: 20px; white-space: nowrap; }
+.tags span:not(.tag) { font: 700 25px/1 var(--num); font-stretch: 87%; }
 .tags .tag { background: #d42a20; text-transform: uppercase; font-size: 23px; }
 .tags span:empty { display: none; }
 .plate { display: flex; align-items: stretch; width: max-content; max-width: 100%; min-height: 72px; background: var(--team); }

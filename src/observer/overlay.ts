@@ -1,7 +1,8 @@
 import { TICKS_PER_SECOND, type CampFrame, type HeroStats, type KillEvent, type WorldFrame } from './frames.js';
 import type { ObjectiveLog, Popup, Rejuv } from './objectives.js';
 import type { AbilityKit, ItemKind, LanePath } from './portraits.js';
-import type { GameTeam, Side } from './show.js';
+import type { GameTeam, Side, Story } from './show.js';
+import { matchStory, type StoryLog } from './story.js';
 import type { SyncSource } from './sync.js';
 
 /**
@@ -168,14 +169,14 @@ export function overlayMoment(history: OverlayHistory, i: OverlayInput): Overlay
   return t === null ? null : history.at(t);
 }
 
-/** How the match stands at a moment, for the match-up and the game's result. `ended`: the Patron has fallen, to `winner`. */
-export interface MatchScore extends Record<Side, GameTeam> { time: number; ended: boolean; winner: Side | null }
+/** How the match stands at a moment, for the match-up and the game's result. `ended`: the Patron has fallen, to `winner`. `story`: how it got there. */
+export interface MatchScore extends Record<Side, GameTeam> { time: number; ended: boolean; winner: Side | null; story?: Story | null }
 
 /**
  * The score at game time `t`. Telemetry goes on for about 40 s after the Patron falls, so from then on it's the score at
  * the fall: in two recorded matches its kills, deaths and assists were the official ones for all 24 players.
  */
-export function matchScore(history: OverlayHistory, wins: ObjectiveLog, t: number, heroName: (id: number) => string): MatchScore | null {
+export function matchScore(history: OverlayHistory, wins: ObjectiveLog, t: number, heroName: (id: number) => string, log: StoryLog | null = null): MatchScore | null {
   const now = history.at(t);
   if (!now?.heroes.length) return null;
   const fell = wins.patron(now.tick);
@@ -192,7 +193,10 @@ export function matchScore(history: OverlayHistory, wins: ObjectiveLog, t: numbe
       })),
     };
   };
-  return { time, ended: fell !== null, winner: fell && (fell.team === 2 ? 'amber' : 'sapphire'), amber: team(2), sapphire: team(3) };
+  const score: MatchScore = { time, ended: fell !== null, winner: fell && (fell.team === 2 ? 'amber' : 'sapphire'), amber: team(2), sapphire: team(3) };
+  if (!log) return score;
+  const players = m.heroes.map((h) => ({ controller: h.controller, team: h.team, name: h.name, heroId: h.heroId, hero: h.heroId === null ? null : heroName(h.heroId), souls: h.netWorth }));
+  return { ...score, story: matchStory(log, wins, { time, tick: fell?.tick ?? m.tick, souls: { amber: score.amber.souls, sapphire: score.sapphire.souls }, winner: score.winner, players }) };
 }
 
 /** A team's sum. With a hero missing it would be a wrong number, not an old one: null then. */

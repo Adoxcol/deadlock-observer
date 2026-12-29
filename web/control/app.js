@@ -2,7 +2,7 @@
 // Every name on screen comes from telemetry, so text goes in with textContent, never as HTML.
 
 import { qrMatrix } from './qr.js';
-import { bestPlayer, camSpaces, countdown, gameNumber, mmss, sceneStage, seriesWinner } from './scenes.js';
+import { bestPlayer, camSpaces, countdown, gameNumber, mmss, overStage, sceneStage, seriesWinner } from './scenes.js';
 
 const TOKEN_KEY = 'observer-control-token';
 const QUIET = /^:(status|roster|help)$/; // answered to the asker only, so their replies are shown here
@@ -1050,29 +1050,31 @@ $('setup-form').addEventListener('submit', async (e) => {
 
 // ---------- Scenes ----------
 
-const SCENES = { live: 'Live match', soon: 'Starting soon', casters: 'Casters', matchup: 'Match-up', key: 'Key players', break: 'Break', result: 'Game result', mvp: 'MVP', winner: 'Series winner' };
+const SCENES = { live: 'Live match', soon: 'Starting soon', casters: 'Casters', matchup: 'Match-up', key: 'Key players', break: 'Break', result: 'Game result', story: 'Turning points', mvp: 'MVP', winner: 'Series winner' };
 const TIMED = ['soon', 'break'];
 const HINTS = {
   soon: 'Team names, logos and the score come from Match setup.', break: 'The score comes from Match setup, the games from Game result.',
   matchup: 'The players fill in once a match has loaded on stream.', winner: 'The games come from Game result.',
   mvp: "From the last game under Game result. The first choice is a suggestion from its stats.", key: 'Their numbers stay as they are when you press Put on stream.',
+  story: 'The fights and objectives that moved the souls lead most, up to the moment on stream.', duel: 'Shows over the live match for 20 seconds, with their numbers as they are on stream.',
 };
 /** What is on stream, with the countdown's end by this browser's clock. */
 let onStream = { scene: 'live', endsAt: null };
 const streamLeft = () => (onStream.endsAt === null ? null : Math.max(0, (onStream.endsAt - Date.now()) / 1000));
 function renderStream(stage) {
-  onStream = { scene: stage.scene, endsAt: stage.left === null ? null : Date.now() + stage.left * 1000 };
+  onStream = { scene: stage.scene, match: !!stage.match, endsAt: stage.left === null ? null : Date.now() + stage.left * 1000 };
   $('stream-bar').hidden = !localRoom; $('stream-bar').dataset.scene = stage.scene;
   $('st-name').textContent = SCENES[stage.scene] ?? stage.scene;
   $('st-left').textContent = stage.left === null ? '' : stage.left > 0 ? countdown(stage.left) : 'Time is up';
   $('st-more').hidden = stage.left === null;
   $('st-names').disabled = stage.scene !== 'live'; $('st-names').dataset.casters = stage.casters; $('st-names').setAttribute('aria-pressed', String(!!stage.names));
+  for (const kind of ['lead', 'duel']) { $(`st-${kind}`).disabled = stage.scene !== 'live' || !stage.match; $(`st-${kind}`).setAttribute('aria-pressed', String(stage.strip === kind)); }
   for (const b of document.querySelectorAll('[data-scene].chip-btn')) b.setAttribute('aria-pressed', String(b.dataset.scene === stage.scene));
   $('sd-now').textContent = `On stream now: ${SCENES[stage.scene]}`;
 }
 const putOn = async (body) => renderStream(await setupCall({ method: 'POST', body: JSON.stringify(body) }, '/api/scene'));
 
-let picked = 'live'; let sceneShow = null; let lineup = null; let seen = null; let pool = null; const drawPreview = sceneStage($('sd-stage'));
+let picked = 'live'; let sceneShow = null; let lineup = null; let seen = null; let pool = null; const drawPreview = sceneStage($('sd-stage')); const drawOver = overStage($('sd-over'));
 const typedMinutes = () => ($('sd-minutes').value === '' ? null : Number($('sd-minutes').value));
 function preview() {
   for (const b of document.querySelectorAll('[data-pick]')) b.setAttribute('aria-pressed', String(b.dataset.pick === picked));
@@ -1081,23 +1083,28 @@ function preview() {
   $('sd-casters').hidden = picked !== 'casters'; document.querySelector('.scene-grid').classList.toggle('wide', picked === 'casters');
   const casters = readCasters().filter((c) => c.name);
   if (picked === 'casters') $('sd-hint').textContent = camHint(casters);
-  $('sd-mvp').hidden = picked !== 'mvp'; $('sd-key').hidden = picked !== 'key';
+  $('sd-mvp').hidden = picked !== 'mvp'; $('sd-key').hidden = picked !== 'key' && picked !== 'duel'; $('sd-words').hidden = picked === 'duel';
+  const story = seen ? seen.story : sceneShow?.story;
   const missing = !sceneShow ? '' : picked === 'live' ? 'The game, with the overlay'
     : picked === 'casters' && !casters.length ? 'Type the casters\' names, and they show here.'
     : picked === 'result' && !sceneShow.games.length ? 'Confirm who won, and the result shows here.'
       : picked === 'winner' && sceneShow.bestOf === null ? 'Choose the series length in Match setup first.'
         : picked === 'winner' && !seriesWinner(sceneShow) ? 'Nobody has won the series yet.'
           : picked === 'mvp' && !mvpGame() ? "Confirm a game with its players' stats under Game result first."
-            : picked === 'key' && !(pool?.amber.players.length && pool.sapphire.players.length) ? 'Choose the players once a match has been shown.' : '';
+            : picked === 'story' && !story?.marks.some((m) => m.top) ? 'Nothing has moved the souls lead yet.'
+              : picked === 'duel' && !(onStream.scene === 'live' && onStream.match) ? 'This shows over the live match. Put Live match on during a match first.'
+                : (picked === 'key' || picked === 'duel') && !(pool?.amber.players.length && pool.sapphire.players.length) ? 'Choose the players once a match has been shown.' : '';
   $('sd-game').hidden = !missing; $('sd-game').textContent = missing;
   $('sd-put').disabled = !sceneShow || (!!missing && picked !== 'live');
   if (!sceneShow) return;
-  $('sd-stage').style.transform = `scale(${$('sd-preview').clientWidth / 1920})`;
-  const show = { ...sceneShow, lineup, casters, event: $('sd-event').value.trim() || null, round: $('sd-round').value.trim() || null };
+  for (const id of ['sd-stage', 'sd-over']) $(id).style.transform = `scale(${$('sd-preview').clientWidth / 1920})`;
+  const show = { ...sceneShow, lineup, casters, story, event: $('sd-event').value.trim() || null, round: $('sd-round').value.trim() || null };
   if (!missing && picked === 'mvp') show.games = [...show.games.slice(0, -1), { ...mvpGame(), mvp: mvpPick() }];
   if (!missing && picked === 'key') { const k = keyPick(); show.key = { time: pool.time, amber: pool.amber.players[k.amber], sapphire: pool.sapphire.players[k.sapphire] }; }
+  const duel = !missing && picked === 'duel' ? keyPick() : null;
+  drawOver(duel && { kind: 'duel', time: pool.time, amber: pool.amber.players[duel.amber], sapphire: pool.sapphire.players[duel.sapphire], kills: { amber: pool.amber.kills, sapphire: pool.sapphire.kills } }, show);
   const min = typedMinutes();
-  drawPreview(missing ? 'live' : picked, show, min > 0 ? min * 60 : null, JSON.stringify([show.event, show.round, picked === 'matchup' && lineup, picked === 'key' && show.key, picked === 'casters' && casters, show.games]) + sceneShow.opened);
+  drawPreview(missing || duel ? 'live' : picked, show, min > 0 ? min * 60 : null, JSON.stringify([show.event, show.round, picked === 'matchup' && lineup, picked === 'key' && show.key, picked === 'casters' && casters, picked === 'story' && story, show.games]) + sceneShow.opened);
 }
 
 /** The four rows of the form, empty ones too. */
@@ -1190,13 +1197,13 @@ $('gr-stats').addEventListener('change', () => { typedStats = true; });
 // Enter in the length would put a scene on stream.
 $('gr-time').addEventListener('keydown', (e) => { if (e.key === 'Enter') e.preventDefault(); });
 setInterval(() => {
-  if (!$('scene-dialog').open || !sceneShow || !['result', 'matchup', 'key'].includes(picked)) return;
+  if (!$('scene-dialog').open || !sceneShow || !['result', 'matchup', 'key', 'story', 'duel'].includes(picked)) return;
   const was = sceneShow;
   // Not over a change made while this was on its way.
   setupCall({}, '/api/game').then((r) => { if (sceneShow === was) takeGames(r); }, () => {});
 }, 2000);
 /** Minutes to start from, for each scene; the last typed ones after that. */
-const minutes = { live: '', soon: '10', casters: '', matchup: '', key: '', break: '5', result: '', mvp: '', winner: '' };
+const minutes = { live: '', soon: '10', casters: '', matchup: '', key: '', break: '5', result: '', story: '', mvp: '', winner: '', duel: '' };
 function pick(scene) { minutes[picked] = $('sd-minutes').value; picked = scene; $('sd-minutes').value = minutes[scene]; preview(); }
 async function openScenes(scene) {
   $('sd-error').textContent = ''; sceneShow = null; typedTime = typedStats = false;
@@ -1215,6 +1222,10 @@ $('st-names').addEventListener('click', (e) => {
   if (e.currentTarget.dataset.casters === '0') { openScenes('casters'); return; }
   putOn({ names: e.currentTarget.getAttribute('aria-pressed') !== 'true' }).catch((err) => addLog(`not changed: ${err.message}`, 'bad'));
 });
+/** Pressed again, it goes. */
+const strip = (body) => putOn(body).catch((err) => addLog(`not changed: ${err.message}`, 'bad'));
+$('st-lead').addEventListener('click', (e) => strip({ strip: e.currentTarget.getAttribute('aria-pressed') === 'true' ? null : 'lead' }));
+$('st-duel').addEventListener('click', (e) => { if (e.currentTarget.getAttribute('aria-pressed') === 'true') strip({ strip: null }); else openScenes('duel'); });
 new ResizeObserver(preview).observe($('sd-preview'));
 $('sd-close').addEventListener('click', () => $('scene-dialog').close());
 $('scene-form').addEventListener('submit', async (e) => {
@@ -1222,7 +1233,7 @@ $('scene-form').addEventListener('submit', async (e) => {
   $('sd-error').textContent = ''; $('sd-put').disabled = true;
   const min = typedMinutes();
   try {
-    await putOn(picked === 'live' ? { scene: 'live' } : { scene: picked, seconds: min === null || !TIMED.includes(picked) ? null : min * 60, event: $('sd-event').value, round: $('sd-round').value,
+    await putOn(picked === 'duel' ? { strip: 'duel', key: keyPick() } : picked === 'live' ? { scene: 'live' } : { scene: picked, seconds: min === null || !TIMED.includes(picked) ? null : min * 60, event: $('sd-event').value, round: $('sd-round').value,
       ...(picked === 'mvp' ? { mvp: mvpPick() } : picked === 'key' ? { key: keyPick() } : picked === 'casters' ? { casters: readCasters() } : {}) });
     $('scene-dialog').close();
   } catch (err) { $('sd-error').textContent = err.message; } finally { $('sd-put').disabled = false; }

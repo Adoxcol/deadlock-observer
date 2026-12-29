@@ -1028,10 +1028,11 @@ setup and the scenes go on working. Remote access and the log lines still end wi
 - `GET /api/game`: the setup, the match-up's players (`lineup`) and the match last shown (`seen`: its score at the picture, whether it has
   ended there, and who won when that's known). `POST` with `{"winner": "amber"|"sapphire", "time", "stats"}` adds a finished game (`time` in
   seconds; `stats` true: with the players' numbers), `{"remove": 0}` takes one off the list and `{"turn": 0}` gives it to the other team. This PC only.
-- `POST /api/scene` with `{"scene": "live"|"soon"|"casters"|"matchup"|"key"|"break"|"result"|"mvp"|"winner", "seconds", "event", "round"}`: puts a scene on stream (below), this PC only. All
+- `POST /api/scene` with `{"scene": "live"|"soon"|"casters"|"matchup"|"key"|"break"|"result"|"story"|"mvp"|"winner", "seconds", "event", "round"}`: puts a scene on stream (below), this PC only. All
   but `scene` can be left out. `key` takes `"key": {"amber": 0, "sapphire": 0}` (places in `pool` of `GET /api/game`) and `mvp` takes
   `"mvp": {"side": "amber", "player": 0}` (a place in the last game's stats). `casters` takes up to four `"casters": [{"name", "role", "cam"}]`. `{"names": true}` alone shows the
-  casters' names over the live match for 12 s, and `false` takes them off.
+  casters' names over the live match for 12 s, and `false` takes them off. `{"strip": "lead"}` alone shows the souls lead over the live match for 20 s,
+  `{"strip": "duel", "key": {"amber": 0, "sapphire": 2}}` two players side by side (places in `pool`), and `{"strip": null}` takes either off.
 - `GET /`, `/app.js`, `/style.css`, `/scenes.js`, `/scenes.css`: the control room page (below), without the token. It holds no data. Nothing else in its
   folder is served.
 - `GET /hero/<hero id>/icon`, `/card`, `/gloat` and `/render`: a hero's portrait for the page, also without the token. An
@@ -1213,6 +1214,7 @@ suits best. It's all kept in `observer-match.json` beside the settings (not comm
 | **Key players** | One player of each team side by side: heroes, kills, deaths, assists, hero damage and souls, the better number brighter |
 | **Break** | A countdown, both teams, their games won, the next game's number (from a best of 3; not once the series is won) and the games so far |
 | **Game result** | The last game's winner, its length and the score, the winners' heroes, and each player's kills, deaths, assists, hero damage and souls |
+| **Turning points** | Up to three fights or objectives that moved the souls lead most: when, who won them, the hero who did most, the souls gained and the lead before and after; below them the lead over the whole match |
 | **MVP** | One player of the last game: their hero's picture, kills, deaths, assists, souls, hero damage, where those stand in the game, and their part in the team's kills and damage |
 | **Series winner** | The team that won the series, the score and every game's winner and length |
 
@@ -1225,6 +1227,17 @@ source list (and above the game capture), where it shows through its space. The 
 webcam, Transform, Edit Transform) for a 1920×1080 canvas; they change with the number of casters. The spaces are 16:9. Untick **Webcam** for
 someone without one and a hero stands in. A space with nothing under it shows the game.
 **Caster names** in the strip shows the names over the live match, beside the player card, for 12 s; press it again to take them off sooner.
+**Souls lead** and **Head to head** show over the live match for 20 s, in the place of the player card and the map; press again to take them off
+sooner. Souls lead is the graph so far, both teams' biggest leads and how often the lead changed. For Head to head you pick a player of each team
+first: souls, hero damage, part in the team's kills, and kills, deaths and assists. The numbers go on with the picture. Only one of these and
+the caster names shows at a time, and a full-screen scene or a new match ends them.
+
+**How turning points are picked** (`story.ts`). It's the observer's own reading, not the game's. A fight is three kills or more, each within 15 s and 3000
+units of the one before, won by the team with more kills. What it brought is the change of the lead in the next 2 minutes (or up to now, from 30 s
+on), so the farm in that time counts too, and two events within 2 minutes are told once, by the larger change. Under 1.5k souls is a mark on the graph
+but not a turning point, except for the fight that ended the match. The observer knows only what it has seen: joined mid-match, the graph starts there.
+The first 2 s after joining, or after a hole of over 5 s in the telemetry, are left out, since an old snapshot comes first and up to 29k souls and 10
+kills follow it at once (four recordings).
 
 **Who won** is yours to confirm, under **Game result**. Once the match has ended *on stream* the panel fills in its length, ticks the players'
 stats and outlines the likely winner: the team whose attack brought the Patron down. Before that it says only that the match is still running.
@@ -1257,6 +1270,8 @@ match, and the control room with it. The page then keeps the scene and its count
 take it off with the app closed, hide the source in OBS. A scene put on in the last 6 hours is still there at the next start
 (`observer-scene.json` beside the settings, not committed); after that it's Live match. Music and webcams stay in OBS.
 
+**Numbers** are in Bahnschrift, which comes with Windows; another system shows its own font. Nothing is downloaded.
+
 **Nothing runs ahead of the picture** (`overlay.ts`). Telemetry does, so the spectator keeps the heroes' last 5 minutes and the objective wins, and the overlay gets the
 state at the game time the picture has reached, or up to 0.25 s before it. It never gets a later one.
 
@@ -1276,7 +1291,8 @@ can't reach it. It stays the same across starts: the launcher keeps the key (`ov
 uses port 41730 (`overlayPort`) unless `controlPort` is set. If another program has that port, the app takes a free one for that start and says so.
 With `spectate --control` the key is new each run. Crash reports have the key removed.
 
-Tested in `observer.overlay.test.ts` and `observer.objectives.test.ts`, with whole runs on the synthetic match. The team bar, the card, the kill feed and every scene but Casters were seen in a real OBS (browser source) on a made-up match; the pop-ups, the marker, Casters and the caster names only in a browser.
+Tested in `observer.overlay.test.ts` and `observer.objectives.test.ts`, with whole runs on the synthetic match. The team bar, the card, the kill feed and every scene but Casters were seen in a real OBS (browser source) on a made-up match; the pop-ups, the marker, Casters, the caster names, Turning points, Souls lead and Head to head only in a browser. Turning points were worked out from three recorded
+matches as well, but those recordings hold no objectives, so only fights were seen there.
 **First live match** (162273696, December 2026, `playcast`, the overlay in a browser next to the game's window): on a delay measured from the client's playback
 lines (28 to 30 s), pictures of both taken together showed the same clock, to the second, and the same souls, kills and dead heroes; health was within a few
 points except in a fight. A Guardian pop-up came up as well. The telemetry's level is one above the game's own badge, so the card takes one off.
@@ -1544,7 +1560,7 @@ Settled: an `-insecure` client can't use a lobby's spectator slot (the fourth ru
 
 `src/observer/` — `frames.ts`, `engagements.ts`, `scoring.ts`, `director.ts`, `planner.ts`, `camera.ts`, `profiles.ts`, `metrics.ts`,
 `run.ts`, `replay.ts`, `service.ts`, `access.ts`, the spectator agent's `netcon.ts`, `sync.ts`, `agent.ts`, `framing.ts`, `spectate.ts`, its control
-API `control.ts` with `upcoming.ts` for the coming fights and the cue (the control room page is `web/control`), `obs.ts` and `clips.ts` for OBS, `overlay.ts` for the stream overlay (its page is there too, and the scenes' drawing, `scenes.js`), `room.ts` for what stays up between matches, `show.ts` for its match setup, and its
+API `control.ts` with `upcoming.ts` for the coming fights and the cue (the control room page is `web/control`), `obs.ts` and `clips.ts` for OBS, `overlay.ts` for the stream overlay (its page is there too, and the scenes' drawing, `scenes.js`), `room.ts` for what stays up between matches, `story.ts` for the turning points, `show.ts` for its match setup, and its
 launcher `start.ts` (with `gamelog.ts` for the game's log, `steam.ts` for Steam's folders and accounts, and `keybinds.ts` for the
 numpad fallback), `fetchtest.ts` for the broadcast download test, `relayproxy.ts` for download-ahead, and the `replay`,
 `spectate`, `start`, `keybinds`, `fetchtest` and `ahead` commands in `cli.ts`. `observer.cmd` at the repo root runs `start`, and `observer-fetchtest.cmd` runs `fetchtest`. The listener hook is in

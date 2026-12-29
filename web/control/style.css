@@ -574,7 +574,7 @@ body.idle #room { display: grid; grid-template: "clips" auto "log" auto / minmax
 .scene-preview { position: relative; aspect-ratio: 16 / 9; overflow: hidden; border: 1px solid var(--line); background: var(--bg); }
 .scene-preview > p { position: absolute; inset: 0; margin: 0; display: grid; place-content: center; color: var(--muted); }
 .scene-preview > p { padding: 20px; text-align: center; }
-#sd-stage { transform-origin: 0 0; }
+:is(#sd-stage, #sd-over) { transform-origin: 0 0; }
 .gr-check { display: flex; align-items: center; gap: 8px; }
 .gr-check:has(:disabled) { color: var(--muted); }
 #scene-dialog .gr-win { width: 100%; height: auto; min-height: 38px; padding: 8px 12px; background: var(--side); border-color: var(--side); color: #0a0805; clip-path: none; overflow-wrap: anywhere; }

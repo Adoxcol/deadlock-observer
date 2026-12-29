@@ -15,6 +15,7 @@ import { ObsClient, obsAddress } from './obs.js';
 import { ReplayDesk, quietFor, replayTakes } from './instantReplay.js';
 import { ObjectiveLog, readObjectives } from './objectives.js';
 import { OverlayHistory, overlayHidden, overlayMoment, overlayTime, overlayView, matchScore, type OverlayInput, type OverlaySwitches } from './overlay.js';
+import { StoryLog } from './story.js';
 import { Room, type RoomKept } from './room.js';
 import type { Show } from './show.js';
 import { gameArt } from './portraits.js';
@@ -387,7 +388,7 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
   // A cut left from an earlier match would show the wrong player.
   cut?.(null);
   const agentLink: AgentLink = dry ? new DryLink(log, cut) : { get verified() { return link?.verified ?? false; }, send: (c) => sendRaw(c) };
-  const history = new OverlayHistory();
+  const history = new OverlayHistory(); const story = new StoryLog();
   const wins = new ObjectiveLog(); let readingWins = false;
   /** Once the broadcast is known and the roster check has passed. */
   const openWins = () => {
@@ -397,7 +398,7 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
   };
   const agent = new SpectatorAgent({
     profile: o.profile, link: agentLink, targeting: o.targeting, anticipationSec: o.anticipationSec, plan: o.plan, onNote,
-    onFrame: (f) => history.add(f),
+    onFrame: (f) => { history.add(f); story.add(f); },
     framing: o.framing, overview: o.overview,
     picture: o.picture ?? (o.playcast ? 'broadcast' : null),
     // A dry run prints each cut as its telemetry arrives; that's an assumption, so the broadcast check still applies.
@@ -644,14 +645,14 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
   const overlayNow = () => { const i = overlayInput(Date.now()); return overlayView(overlayMoment(history, i), i.onAir, pieces, heroName, art, wins); };
   // The score the picture has reached. Not hidden once telemetry stops: at a match's end the picture is still behind it.
   const scoreInput = (now: number) => ({ ...overlayInput(now), stale: false });
-  const scoreNow = (now: number) => { const t = overlayTime(scoreInput(now)); return t === null ? null : matchScore(history, wins, t, heroName); };
+  const scoreNow = (now: number) => { const t = overlayTime(scoreInput(now)); return t === null ? null : matchScore(history, wins, t, heroName, story); };
   /** After the match: the score as the picture plays on to the end, timed from here, as its clock is gone by then. */
   const scoreAfter = () => {
     const end = history.end; const i = scoreInput(Date.now()); const from = overlayTime(i); const at = Date.now();
     if (end === null || i.gated) return null;
     return (now: number) => {
       const t = from === null ? end : Math.min(end, from + (now - at) / 1000);
-      const s = matchScore(history, wins, t, heroName);
+      const s = matchScore(history, wins, t, heroName, story);
       // Where the picture is isn't known: the score is there, but no winner is suggested.
       return s && { ...s, ended: s.ended || t >= end, winner: from === null && !i.lobby ? null : s.winner };
     };
