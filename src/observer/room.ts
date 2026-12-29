@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { AutoShow, autoDefaults, parseAuto, type AutoSettings } from './autoShow.js';
 import { runCheck, type CheckFacts, type CheckItem } from './check.js';
 import { CONTROL_ROOM, ControlServer, type ControlHandlers } from './control.js';
 import { gameArt, portraitSource, type GameArt } from './portraits.js';
@@ -6,7 +7,7 @@ import type { MatchScore } from './overlay.js';
 import { OBS_DEFAULT_ADDRESS, obsAddress } from './obs.js';
 import { notReached, reachObs, setUpObs, type Login, type SetupResult } from './obsSetup.js';
 import { ReplayPage } from './replayPage.js';
-import { addGame, emptyShow, liveStage, parseCasters, parseGame, parseShow, parseStage, pickOne, pickVersus, removeGame, sceneProblem, setMvp, showVersion, stageLeft, swapBuilds, swapFight, swapGame, swapKey, swapSides, swapStory, turnGame, type Builds, type Fight, type GameTeam, type Show, type Side, type Stage, type Story } from './show.js';
+import { addGame, bestPlayer, emptyShow, liveStage, parseCasters, parseGame, parseShow, parseStage, pickOne, pickVersus, removeGame, sceneProblem, seriesWinner, setMvp, showVersion, stageLeft, swapBuilds, swapFight, swapGame, swapKey, swapSides, swapStory, turnGame, type Builds, type Fight, type GameTeam, type Scene, type Show, type Side, type Stage, type Story } from './show.js';
 
 /** What a match's spectator adds to the room while it runs. */
 export type RoomSession = Pick<ControlHandlers, 'state' | 'command'> & Required<Pick<ControlHandlers, 'obs' | 'overlay'>> & {
@@ -34,6 +35,9 @@ export interface RoomOptions {
   onShow?: (show: Show) => void;
   stage?: Stage;
   onStage?: (stage: Stage) => void;
+  /** The automatic show's settings (autoShow.ts). It never starts by itself. */
+  auto?: AutoSettings;
+  onAuto?: (settings: AutoSettings) => void;
   /** What the pre-show check looks at between matches; `done` closes what it opened for that. */
   /** The OBS connection the launcher keeps, and the one in this PC's own OBS (obsSetup.ts), for Set up OBS. */
   obsLogin?: { kept(): Login | null; keep(login: Login): void; own(): Login | null };
@@ -42,6 +46,7 @@ export interface RoomOptions {
 
 const SCENE_NAMES = { live: 'Live match', soon: 'Starting soon', casters: 'Casters', matchup: 'Match-up', key: 'Key players', break: 'Break', result: 'Game result', story: 'Turning points', fight: 'Team fight', builds: 'Builds', versus: 'Build against build', timeline: 'Build timeline', mvp: 'MVP', winner: 'Series winner' } as const;
 const LOOK_MS = 1000;
+const AUTO_MS = 250;
 /** How long the strip with the casters' names stays over the match. */
 const NAMES_MS = 12_000;
 /** How long the souls lead or the head to head stays over the match. */
@@ -53,7 +58,8 @@ type Strip = { kind: 'lead' } | { kind: 'build'; one: unknown } | ({ kind: 'duel
 
 /**
  * The control room and the stream overlay's server, for as long as the launcher runs: match setup and the full-screen
- * scenes work between matches too. A match's spectator attaches while it runs. Only a person changes the scene.
+ * scenes work between matches too. A match's spectator attaches while it runs. Only a person changes the scene, or the automatic
+ * show a person started.
  */
 export class Room {
   readonly art: GameArt;
@@ -73,6 +79,9 @@ export class Room {
   /** The newest score the picture has shown, kept until another match has one. `recorded`: it's in the list of games. */
   private seen: { from: number; score: MatchScore; recorded: boolean } | null = null;
   private match = 0;
+  /** The match whose game was added to the list, also without its stats. */
+  private counted: number | null = null;
+  private readonly auto: AutoShow; private autoTimer: NodeJS.Timeout | null = null;
   private timer: NodeJS.Timeout | null = null;
   /** When the overlay's page last asked for something to draw. */
   private overlayAsked: number | null = null;
@@ -85,12 +94,27 @@ export class Room {
     this.stage = o.stage ?? liveStage();
     // The setup's file is gone or was changed: a break says nothing wrong, and doesn't show the game.
     if (sceneProblem(this.stage.scene, this.show)) this.stage = { ...this.stage, scene: 'break' };
+    this.auto = new AutoShow({
+      match: () => {
+        const { seen } = this; if (!seen) return null;
+        const { time, ended, winner, amber, sapphire } = seen.score;
+        // The one before this: over for the show, unless its picture still plays on.
+        if (!ended && (seen.from !== this.match || !this.session && !this.score)) return null;
+        return { id: seen.from, time, ended, winner, ready: [amber, sapphire].every((t) => t.players.length > 0 && t.players.every((p) => p.heroId !== null)) };
+      },
+      counted: () => !!this.seen && (this.seen.recorded || this.counted === this.seen.from),
+      can: (scene) => this.autoCan(scene), won: () => this.autoWon(),
+      busy: () => !!((this.session ? this.session.state() : this.kept?.state()) as { obs?: { replay?: { playing?: unknown } } } | undefined)?.obs?.replay?.playing,
+      onStream: () => this.stage.scene, put: (scene, sec) => this.autoPut(scene, sec),
+      record: (winner) => { const s = this.seen!.score; this.setGames({ winner: winner ?? s.winner, time: s.time, stats: true }); },
+      say: (l) => this.say(l),
+    }, o.auto ?? autoDefaults());
     this.server = new ControlServer({
       port: o.port, token: o.token, overlayKey: o.overlayKey, pages: CONTROL_ROOM,
       // Fetched from deadlock-api only when a screen shows a hero.
       portraits: portraitSource(o.apiUrl, undefined, undefined, o.renders ?? null), icons: this.art.icon, map: this.art.map,
       handlers: {
-        state: () => ({ ...(this.session ? this.session.state() as object : { at: Date.now(), gate: null, idle: true, ...this.kept?.state() }), stage: this.stageNow() }),
+        state: () => ({ ...(this.session ? this.session.state() as object : { at: Date.now(), gate: null, idle: true, ...this.kept?.state() }), stage: this.stageAuto() }),
         // Under a full-screen scene nothing of the match is sent at all.
         overlay: () => { this.overlayAsked = Date.now(); return { ...(this.session && this.stage.scene === 'live' ? { ...this.session.overlay() as object, strip: this.stripNow() } : NOTHING), show: this.version(), stage: this.stageNow() }; },
         check: () => (this.checking ??= this.check().finally(() => { this.checking = null; })),
@@ -106,7 +130,7 @@ export class Room {
         obsSetup: (login) => this.setUpObs(login),
         show: { get: () => this.show, set: (body) => { this.setShow(body); this.say(this.setupLine()); } },
         game: { get: () => this.games(), set: (body) => this.setGames(body as Record<string, unknown>) },
-        scene: (body) => this.putOn(body as Record<string, unknown>),
+        scene: (body) => this.byPerson(body as Record<string, unknown>),
       },
     });
   }
@@ -128,7 +152,7 @@ export class Room {
     }
   }
 
-  async close() { const { kept } = this; this.kept = null; await kept?.close(); this.session = null; this.score = null; if (this.timer) clearInterval(this.timer); this.timer = null; this.isOpen = false; this.replayPage.url = null; await this.server.stop(); }
+  async close() { this.auto.stop(); const { kept } = this; this.kept = null; await kept?.close(); this.session = null; this.score = null; if (this.timer) clearInterval(this.timer); this.timer = null; if (this.autoTimer) clearInterval(this.autoTimer); this.autoTimer = null; this.isOpen = false; this.replayPage.url = null; await this.server.stop(); }
 
   attach(session: RoomSession) {
     // A reel still on stream ends here: the next match brings its own OBS connection and clips.
@@ -154,6 +178,48 @@ export class Room {
     if (!s) return;
     this.seen = { from: this.match, score: s, recorded: this.seen?.from === this.match && this.seen.recorded };
     if (!this.session && s.ended) this.score = null;
+  }
+
+  /** A press in the control room: a scene, or `{"auto": "start"}` and the others (autoShow.ts). */
+  private byPerson(body: Record<string, unknown>) {
+    const { auto, scene } = body; const now = Date.now();
+    if (auto === undefined) {
+      const was = this.stage.scene; const next = this.putOn(body);
+      if (body.scene !== undefined && this.stage.scene !== was) { this.auto.tookOver(now); }
+      return { ...next, auto: this.auto.status(now) };
+    }
+    if (auto === 'set') { const next = parseAuto(body.settings, this.auto.settings); this.o.onAuto?.(next); this.auto.settings = next; return this.stageAuto(); }
+    this.look(now);
+    if (auto === 'start') { this.auto.start(now); this.autoTimer ??= setInterval(() => this.auto.tick(Date.now()), AUTO_MS).unref(); }
+    else if (auto === 'stop') { this.auto.stop(); if (this.autoTimer) clearInterval(this.autoTimer); this.autoTimer = null; }
+    else if (auto === 'hold') this.auto.hold(now);
+    else if (auto === 'on') this.auto.carryOn(now);
+    else if (auto === 'go') this.auto.goNow(scene, now);
+    else if (auto === 'skip') this.auto.skip(scene);
+    else if (auto === 'no') this.auto.notNow(scene);
+    else if (auto === 'won') this.auto.won(body.side, now);
+    else throw new Error('auto: "start", "stop", "hold", "on", "go", "skip", "no", "won" or "set".');
+    return this.stageAuto();
+  }
+  /** Puts a scene on for the automatic show, with the players its stats suggest. */
+  private autoPut(scene: Scene, seconds: number | null) {
+    const pick: Record<string, unknown> = {};
+    if (scene === 'mvp') { const g = this.show.games.at(-1); if (g?.stats && !g.mvp) pick.mvp = { side: g.winner, player: bestPlayer(g.stats[g.winner].players) }; }
+    if (scene === 'key') { const pool = this.pool()!; pick.key = { amber: bestPlayer(pool.amber.players), sapphire: bestPlayer(pool.sapphire.players) }; }
+    this.putOn({ scene, seconds: scene === 'soon' || scene === 'break' ? seconds : null, ...pick });
+  }
+  private autoCan(scene: Scene): boolean {
+    const { seen } = this;
+    if (scene === 'mvp') return this.counted === seen?.from ? !!this.show.games.at(-1)?.stats : !!seen;
+    if (scene === 'story') return !!(seen ? seen.score.story : this.show.story)?.marks.some((m) => m.top);
+    if (scene === 'key') return !!seen && seen.score.amber.players.length > 0 && seen.score.sapphire.players.length > 0;
+    return true;
+  }
+  /** With the game that just ended, also before it's in the list. */
+  private autoWon(): boolean {
+    const s = this.seen; const side = s?.score.ended && !s.recorded && this.counted !== s.from ? s.score.winner : null;
+    if (seriesWinner(this.show) || !side || this.show.bestOf === null) return !!seriesWinner(this.show);
+    return !!seriesWinner({ ...this.show, [side]: { ...this.show[side], wins: this.show[side].wins + 1 } });
   }
 
   /** The players of the match on stream, for the match-up; null without one. Not the last match's: heroes change. */
@@ -221,6 +287,7 @@ export class Room {
     const game = parseGame({ winner: body.winner, time: body.time, stats: body.stats ? { amber: seen!.score.amber, sapphire: seen!.score.sapphire } : null });
     this.keep(addGame(this.show, game));
     if (seen && body.stats) seen.recorded = true;
+    if (seen && (body.stats || seen.score.ended)) this.counted = seen.from;
     this.say(`games: ${name(game.winner)} won${game.time === null ? '' : ` in ${mmss(game.time)}`}. ${this.setupLine()}`);
   }
 
@@ -267,6 +334,8 @@ export class Room {
   private say(line: string) { const l = `${new Date().toTimeString().slice(0, 8)}  ${line}`; this.o.print(l); this.log(l); }
 
   private stageNow() { return { scene: this.stage.scene, left: stageLeft(this.stage), names: this.stage.scene === 'live' && Date.now() < this.namesUntil, casters: this.show.casters.length, match: !!this.session, strip: this.stage.scene === 'live' && this.session && Date.now() < this.stripUntil ? this.strip?.kind ?? null : null }; }
+  /** For the control room; the overlay's page has no use for the show. */
+  private stageAuto() { return { ...this.stageNow(), auto: this.auto.status(Date.now()) }; }
 
   private setShow(body: unknown) {
     // Each form sends its own fields only: the setup's leaves the event and round as they are, and the scenes' the teams.

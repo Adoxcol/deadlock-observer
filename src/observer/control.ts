@@ -80,6 +80,7 @@ const PAGES: Record<string, { file: string; type: string }> = {
   '/': { file: 'index.html', type: 'text/html; charset=utf-8' },
   '/app.js': { file: 'app.js', type: 'text/javascript; charset=utf-8' },
   '/qr.js': { file: 'qr.js', type: 'text/javascript; charset=utf-8' },
+  '/auto.js': { file: 'auto.js', type: 'text/javascript; charset=utf-8' },
   '/style.css': { file: 'style.css', type: 'text/css; charset=utf-8' },
   '/overlay': { file: 'overlay.html', type: 'text/html; charset=utf-8' },
   '/overlay.js': { file: 'overlay.js', type: 'text/javascript; charset=utf-8' },

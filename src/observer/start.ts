@@ -20,6 +20,7 @@ import { keepGameLog } from './report.js';
 import { DEFAULT_PROFILE, loadProfile } from './profiles.js';
 import { isBroadcastHost } from './record.js';
 import { Room } from './room.js';
+import { loadAuto, saveAuto } from './autoShow.js';
 import { loadShow, loadStage, saveShow, saveStage } from './show.js';
 import { aheadNote, startRelayProxy, type RelayProxy } from './relayproxy.js';
 import type { RunSummary, SpectateOptions, SpectateResult } from './spectate.js';
@@ -642,6 +643,7 @@ async function launch(o: StartOptions, s: ObserverSettings, feed: Feed): Promise
   // The match setup typed in the control room, kept across matches and starts.
   const showPath = join(dirname(o.settingsPath), 'observer-match.json');
   const stagePath = join(dirname(o.settingsPath), 'observer-scene.json');
+  const autoPath = join(dirname(o.settingsPath), 'observer-auto.json');
   const { show, problem } = loadShow(showPath);
   if (problem) d.log(problem);
   const room = controlPort === null ? undefined : new Room({
@@ -650,6 +652,7 @@ async function launch(o: StartOptions, s: ObserverSettings, feed: Feed): Promise
     show, onShow: (next) => saveShow(showPath, next),
     renders: join(dirname(o.settingsPath), 'observer-renders'),
     stage: loadStage(stagePath), onStage: (next) => saveStage(stagePath, next),
+    auto: loadAuto(autoPath), onAuto: (next) => saveAuto(autoPath, next),
     obsLogin: {
       kept: () => (s.obsAddress ? { address: s.obsAddress, password: s.obsPassword } : null),
       keep: (l) => { s.obsAddress = l.address; s.obsPassword = l.password; saveSettings(o.settingsPath, s); },

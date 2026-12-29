@@ -2,6 +2,7 @@
 // Every name on screen comes from telemetry, so text goes in with textContent, never as HTML.
 
 import { qrMatrix } from './qr.js';
+import { autoLength, autoView, autoWhen } from './auto.js';
 import { bestPlayer, camSpaces, countdown, gameNumber, mmss, overStage, sceneStage, seriesWinner } from './scenes.js';
 
 const TOKEN_KEY = 'observer-control-token';
@@ -1045,7 +1046,7 @@ function renderStream(stage) {
   $('st-names').disabled = stage.scene !== 'live'; $('st-names').dataset.casters = stage.casters; $('st-names').setAttribute('aria-pressed', String(!!stage.names));
   for (const kind of ['lead', 'duel', 'build']) { $(`st-${kind}`).disabled = stage.scene !== 'live' || !stage.match; $(`st-${kind}`).setAttribute('aria-pressed', String(stage.strip === kind)); }
   $('st-back').disabled = stage.scene === 'live';
-  drawNow();
+  drawNow(); takeAuto(stage.auto);
 }
 const putOn = async (body) => renderStream(await setupCall({ method: 'POST', body: JSON.stringify(body) }, '/api/scene'));
 
@@ -1057,6 +1058,169 @@ let putting = false;
 const shown = () => localRoom && document.body.dataset.view === 'stream' && !document.hidden;
 const toWidth = (stage, box) => { stage.style.transform = `scale(${box.clientWidth / 1920})`; };
 const storyNow = () => (seen ? seen.story : sceneShow?.story);
+
+// ---------- Automatic show (autoShow.ts) ----------
+
+let auto = null; let autoAt = 0; let allScenes = false; let autoWait = false;
+/** The Stream tab shows the running order. All scenes brings the usual page back while the show goes on. */
+const showView = () => !!auto?.on && !allScenes;
+const teamNames = () => Object.fromEntries(SIDES.map((s) => [s, sceneShow?.[s].name ?? (s === 'amber' ? 'Amber' : 'Sapphire')]));
+/** The status with its countdown brought up to this moment. */
+const autoNow = () => { const gone = (Date.now() - autoAt) / 1000; const n = auto.next; return n && n.left !== null && auto.mode === 'run' ? { ...auto, next: { ...n, left: Math.max(0, n.left - gone) } } : auto; };
+function takeAuto(a) {
+  if (!a || !localRoom) return;
+  const was = showView(); auto = a; autoAt = Date.now();
+  if (!a.on) allScenes = false;
+  if (was !== showView()) { for (const f of [...ORDER, ...ROWS]) f.is = ''; }
+  renderAuto(); if (showView() || was) preview();
+}
+async function autoDo(what) {
+  if (autoWait) return;
+  autoWait = true; renderAuto();
+  const scene = auto.next?.scene;
+  const body = what === 'yes' ? { auto: 'go', scene } : SIDES.includes(what) ? { auto: 'won', side: what } : { auto: what, scene };
+  try { await putOn(body); void askGames(); return true; } catch (e) { say(e.message, 'bad'); return false; }
+  // The next button takes this one's place: a double press must not reach it.
+  finally { setTimeout(() => { autoWait = false; renderAuto(); }, 600); }
+}
+const LOOKS = { hold: 'btn-alert', on: 'btn-go', yes: 'btn-go', amber: 'win-amber', sapphire: 'win-sapphire' };
+function fillAuto(box, v) {
+  const set = (q, text) => { const n = box.querySelector(q); if (n && n.textContent !== text) n.textContent = text; };
+  const bar = box.id === 'auto-bar';
+  box.dataset.look = v.look; box.style.setProperty('--part', v.part ?? 0);
+  set('.au-title', bar && v.num ? `${v.title} ${v.num}${v.unit === 'minutes' ? '' : ` ${v.unit}`}` : v.title); set('.au-num', v.num ?? ''); set('.au-text', bar || !v.num ? v.text : v.unit);
+  const list = box.querySelector('.au-buttons'); const buttons = bar ? [...v.buttons, ['stop', 'Stop show']] : v.buttons; const is = JSON.stringify(buttons);
+  if (list.dataset.is !== is) {
+    list.dataset.is = is; const had = document.activeElement?.closest?.('.au-buttons') === list;
+    list.replaceChildren(...buttons.map(([id, label]) => { const b = el('button', `btn ${LOOKS[id] ?? ''}`, label); b.type = 'button'; b.dataset.auto = id; b.addEventListener('click', () => void autoDo(id)); return b; }));
+    if (had) list.firstChild?.focus();
+  }
+  for (const b of list.children) b.disabled = autoWait;
+}
+function renderAuto() {
+  if (!auto) return;
+  const view = document.body.dataset.view; const on = auto.on; const v = on ? autoView(autoNow(), onStream.scene, SCENES, teamNames()) : null;
+  // Elsewhere only when something is about to change or waits for an answer.
+  $('auto-bar').hidden = !on || (view === 'stream' ? !allScenes : v.look === 'wait');
+  $('stream-bar').classList.toggle('in-show', showView());
+  $('auto-panel').hidden = !showView(); $('au-order').hidden = !showView(); $('au-stop').hidden = $('au-view').hidden = !on;
+  const texts = [['au-view', allScenes ? 'Show order' : 'All scenes'], ['au-open', on ? 'Settings' : 'Automatic show'], ['show-h', showView() ? 'Show order' : 'Scenes']];
+  for (const [id, t] of texts) if ($(id).textContent !== t) $(id).textContent = t;
+  if (v) { fillAuto($('auto-bar'), v); fillAuto($('auto-panel'), v); }
+  if (showView()) renderOrder();
+  if ($('auto-dialog').open) renderSteps();
+}
+setInterval(() => { if (auto?.on && !document.hidden) renderAuto(); }, 250);
+
+/** Small pictures of scenes: what each would show now. One at a time, and again after 20 s, like the tiles. */
+let ORDER = []; let ROWS = []; let framesTimer;
+function frame(scene) {
+  const pic = el('span', 'tile-pic'); pic.setAttribute('aria-hidden', 'true'); pic.inert = true;
+  const root = el('span', scene === 'live' ? 'tile-game' : 'tile-stage'); pic.append(root);
+  return { pic, scene, root, draw: scene === 'live' ? null : sceneStage(root), at: 0, is: '' };
+}
+function drawFrames() {
+  if (framesTimer === undefined && sceneShow && shown()) framesTimer = setTimeout(nextFrame, 60);
+}
+function nextFrame() {
+  framesTimer = undefined;
+  if (!sceneShow || !shown()) return;
+  const all = [...($('auto-dialog').open ? ROWS : []), ...(showView() ? ORDER : [])];
+  const typed = JSON.stringify([sceneShow.event, sceneShow.round, sceneShow.amber, sceneShow.sapphire, sceneShow.bestOf, sceneShow.games, sceneShow.casters, seen?.ended]);
+  const f = all.find((x) => x.draw && x.pic.clientWidth && (x.is !== typed + x.pic.clientWidth || Date.now() - x.at > TILE_MS));
+  if (!f) return;
+  const show = foresee(f.scene);
+  toWidth(f.root, f.pic); f.draw(show ? f.scene : 'live', show, TIMED.includes(f.scene) ? auto.settings.steps[f.scene].sec : null, show ? versionOf(f.scene, show) : '');
+  f.pic.classList.toggle('empty', !show); f.at = Date.now(); f.is = typed + f.pic.clientWidth;
+  framesTimer = setTimeout(nextFrame, 60);
+}
+/** What the show would put on for a scene: with the game that just ended and the players its stats suggest. Null while there is nothing to show. */
+function foresee(scene) {
+  if (scene === 'live') return null;
+  const show = { ...sceneShow, lineup, story: storyNow() };
+  if (seen?.ended && seen.winner && !seen.recorded && auto.step === 'live') {
+    show.games = [...(show.bestOf === null ? [] : show.games), { winner: seen.winner, time: seen.time, stats: { amber: seen.amber, sapphire: seen.sapphire }, mvp: null }];
+    if (show.bestOf !== null) show[seen.winner] = { ...show[seen.winner], wins: show[seen.winner].wins + 1 };
+  }
+  const g = show.games.at(-1);
+  // During a match the last game's result would read as this one's.
+  if (['result', 'mvp', 'story'].includes(scene) && !(g && ['result', 'mvp', 'story', 'break', 'winner', 'live'].includes(auto.step) && (auto.step !== 'live' || seen?.ended))) return null;
+  if (scene === 'story') return show.story?.marks.some((m) => m.top) ? show : null;
+  if (scene === 'winner') return seriesWinner(show) ? show : null;
+  if (scene === 'mvp') { if (!g.stats) return null; show.games = [...show.games.slice(0, -1), { ...g, mvp: g.mvp ?? { side: g.winner, player: bestPlayer(g.stats[g.winner].players) } }]; }
+  if (scene === 'key') { if (!pool?.amber.players.length || !pool.sapphire.players.length) return null; show.key = { time: pool.time, ...Object.fromEntries(SIDES.map((s) => [s, pool[s].players[bestPlayer(pool[s].players)]])) }; }
+  return show;
+}
+/** The right picture during the show. */
+function previewNext() {
+  const scene = auto.next?.scene; const name = scene ? SCENES[scene] : 'Nothing more';
+  if ($('sd-name').textContent !== name) $('sd-name').textContent = name;
+  const show = scene && sceneShow ? foresee(scene) : null;
+  $('sd-game').hidden = !!show; $('sd-game').textContent = !scene ? 'The series is won' : scene === 'live' ? 'The game, with the overlay' : 'Fills in when the game is over';
+  if (!shown()) return;
+  for (const id of ['sd-stage', 'sd-over']) toWidth($(id), $('sd-preview'));
+  drawOver(null, sceneShow); drawPreview(show ? scene : 'live', show, TIMED.includes(scene) ? auto.settings.steps[scene].sec : null, show ? versionOf(scene, show) : '');
+}
+function renderOrder() {
+  const list = $('au-order'); const is = JSON.stringify(auto.order.map((s) => s.scene));
+  if (list.dataset.is !== is) {
+    list.dataset.is = is; list.style.setProperty('--n', auto.order.length);
+    ORDER = auto.order.map(({ scene }) => { const f = frame(scene); f.li = el('li'); f.li.append(el('span', 'au-when'), f.pic, el('span', 'au-name', SCENES[scene]), el('span', 'au-for')); return f; });
+    list.replaceChildren(...ORDER.map((f) => f.li));
+  }
+  const left = autoNow().next?.left;
+  auto.order.forEach((s, i) => {
+    const { li } = ORDER[i]; li.dataset.is = s.is; if (s.is === 'now') li.setAttribute('aria-current', 'step'); else li.removeAttribute('aria-current');
+    const say = s.is === 'done' ? 'Done' : s.is === 'missed' ? 'Left out' : s.is === 'now' ? (left > 0 && auto.mode === 'run' ? `${autoLength(Math.ceil(left))} left` : 'On stream') : s.by === 'series' ? 'Stays on' : autoLength(s.sec);
+    for (const [q, t] of [['.au-when', autoWhen(s.by)], ['.au-for', say]]) if (li.querySelector(q).textContent !== t) li.querySelector(q).textContent = t;
+  });
+  drawFrames();
+}
+
+const saveAuto = async (settings) => { $('au-error').textContent = ''; try { await putOn({ auto: 'set', settings }); } catch (e) { $('au-error').textContent = e.message; } };
+function renderSteps() {
+  const { steps, after, ask } = auto.settings; const list = $('au-steps'); const order = ['soon', 'matchup', 'key', 'live', ...after, 'break', 'winner']; const is = order.join();
+  $('au-ask').setAttribute('aria-pressed', String(ask)); $('au-start').hidden = auto.on;
+  if (list.dataset.is !== is) {
+    const had = document.activeElement?.dataset?.move ? [document.activeElement.closest('li')?.dataset.scene, document.activeElement.dataset.move] : null;
+    list.dataset.is = is;
+    ROWS = order.map((scene) => {
+      const f = frame(scene); const li = f.li = el('li'); li.dataset.scene = scene; const name = SCENES[scene];
+      const when = scene === after[0] ? '6 s after the Patron falls' : after.includes(scene) ? `After ${SCENES[after[after.indexOf(scene) - 1]]}`
+        : { soon: 'You press Start show', matchup: 'Players are on stream, before 2:00', key: 'After Match-up', live: 'Then, or at once if joined later', break: 'More games to play', winner: 'The series is won' }[scene];
+      const words = el('div', 'au-words'); words.append(el('b', '', name), el('small', '', when));
+      const button = (cls, text, label, click) => { const b = el('button', `btn ${cls}`, text); b.type = 'button'; b.setAttribute('aria-label', label); b.addEventListener('click', click); return b; };
+      const time = el('div', 'au-time'); const step = TIMED.includes(scene) ? 60 : 5; const most = TIMED.includes(scene) ? 7200 : 600;
+      const add = (n) => () => { const now = auto.settings.steps[scene].sec; void saveAuto({ steps: { [scene]: { sec: Math.min(most, Math.max(step, now + n)) } } }); };
+      if (scene === 'live' || scene === 'winner') time.append(el('span', '', scene === 'live' ? 'Whole game' : 'Stays on'));
+      else time.append(button('', '−', `${name}: shorter`, add(-step)), el('output'), button('', '+', `${name}: longer`, add(step)));
+      const move = el('div', 'au-move');
+      if (after.includes(scene)) for (const [by, sign, word] of [[-1, '↑', 'earlier'], [1, '↓', 'later']]) {
+        const b = button('', sign, `${name}: ${word}`, () => { const a = [...auto.settings.after]; const i = a.indexOf(scene); [a[i], a[i + by]] = [a[i + by], a[i]]; void saveAuto({ after: a }); });
+        b.dataset.move = word; b.disabled = !after[after.indexOf(scene) + by]; move.append(b);
+      }
+      const on = scene === 'live' ? el('span', 'au-always', 'Always') : button('au-on', '', name, () => void saveAuto({ steps: { [scene]: { on: !auto.settings.steps[scene].on } } }));
+      li.append(f.pic, words, move, time, on); return f;
+    });
+    list.replaceChildren(...ROWS.map((f) => f.li));
+    if (had) list.querySelector(`[data-scene="${had[0]}"] [data-move="${had[1]}"]:enabled, [data-scene="${had[0]}"] [data-move]:enabled`)?.focus();
+  }
+  for (const { scene, li } of ROWS) {
+    const s = steps[scene]; if (!s) continue;
+    li.classList.toggle('off', !s.on); const on = li.querySelector('.au-on'); on.setAttribute('aria-pressed', String(s.on)); on.textContent = s.on ? 'On' : 'Off';
+    const o = li.querySelector('output'); if (o) o.textContent = autoLength(s.sec);
+  }
+  drawFrames();
+}
+$('au-open').addEventListener('click', () => { $('au-error').textContent = ''; $('auto-dialog').showModal(); renderAuto(); });
+$('au-close').addEventListener('click', () => $('auto-dialog').close());
+$('au-ask').addEventListener('click', () => void saveAuto({ ask: !auto.settings.ask }));
+$('au-start').addEventListener('click', async () => {
+  $('au-error').textContent = '';
+  try { await putOn({ auto: 'start' }); $('auto-dialog').close(); void askGames(); } catch (e) { $('au-error').textContent = e.message; }
+});
+$('au-stop').addEventListener('click', () => void autoDo('stop'));
+$('au-view').addEventListener('click', () => { allScenes = !allScenes; renderAuto(); preview(); drawTiles(); });
 
 /** Why a scene can't go on stream yet; empty when it can. */
 function lacks(scene) {
@@ -1075,6 +1239,7 @@ function lacks(scene) {
 }
 
 function preview() {
+  if (showView()) return previewNext();
   if ($('sd-name').textContent !== NEXT[picked]) $('sd-name').textContent = NEXT[picked];
   $('sd-fields').hidden = picked === 'live' || picked === 'result'; $('gr').hidden = picked !== 'result';
   $('sd-timer').hidden = !TIMED.includes(picked); $('sd-hint').textContent = HINTS[picked] ?? '';
@@ -1127,11 +1292,11 @@ function drawTiles() {
     b.setAttribute('aria-pressed', String(scene === picked)); b.classList.toggle('on-air', air); b.querySelector('.tile-air').hidden = !air;
     mark.hidden = !why; if (root) root.hidden = !!why; b.classList.toggle('waits', !!why); if (b.title !== why) b.title = why;
   }
-  if (tileTimer === undefined && sceneShow && shown()) tileTimer = setTimeout(nextTile, 60);
+  if (tileTimer === undefined && sceneShow && shown() && !showView()) tileTimer = setTimeout(nextTile, 60);
 }
 function nextTile() {
   tileTimer = undefined;
-  if (!sceneShow || !shown()) return;
+  if (!sceneShow || !shown() || showView()) return;
   // What the crew typed or confirmed shows at once; the match's own numbers can wait.
   const typed = JSON.stringify([sceneShow.event, sceneShow.round, sceneShow.amber, sceneShow.sapphire, sceneShow.bestOf, sceneShow.games.length, sceneShow.casters]);
   const t = TILES.find((x) => x.draw && !lacks(x.scene) && (x.is !== typed || Date.now() - x.at > TILE_MS));

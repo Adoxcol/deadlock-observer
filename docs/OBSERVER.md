@@ -1043,7 +1043,8 @@ setup and the scenes go on working. Remote access and the log lines still end wi
 - `POST /api/scene` with `{"scene": "live"|"soon"|"casters"|"matchup"|"key"|"break"|"result"|"story"|"mvp"|"winner", "seconds", "event", "round"}`: puts a scene on stream (below), this PC only. All
   but `scene` can be left out. `key` takes `"key": {"amber": 0, "sapphire": 0}` (places in `pool` of `GET /api/game`) and `mvp` takes
   `"mvp": {"side": "amber", "player": 0}` (a place in the last game's stats). `casters` takes up to four `"casters": [{"name", "role", "cam"}]`. `{"names": true}` alone shows the
-  casters' names over the live match for 12 s, and `false` takes them off. `{"strip": "lead"}` alone shows the souls lead over the live match for 20 s,
+  casters' names over the live match for 12 s, and `false` takes them off. `{"auto": "start"|"stop"|"hold"|"on"}` runs the automatic show, `{"auto": "go"|"skip"|"no", "scene"}` acts on
+  the scene that is next (refused when another one is by now), `{"auto": "won", "side"}` says who won and `{"auto": "set", "settings"}` changes it; `stage.auto` of `GET /api/state` is how it stands. `{"strip": "lead"}` alone shows the souls lead over the live match for 20 s,
   `{"strip": "duel", "key": {"amber": 0, "sapphire": 2}}` two players side by side (places in `pool`), and `{"strip": null}` takes either off.
 - `GET /`, `/app.js`, `/style.css`, `/scenes.js`, `/scenes.css`: the control room page (below), without the token. It holds no data. Nothing else in its
   folder is served.
@@ -1263,8 +1264,30 @@ picture and it shows on the right, under **Next**. Type what it asks for below (
 stream**. For the scene already on stream that button says **Update on stream**, and **Back to live match** takes any scene off. The small pictures
 are drawn from the match at most every 20 s; a lock marks a scene that has nothing to show yet, a plus one that waits for your words (press either
 to read why). Only **Put on stream**, **Update on stream** and **Back to live match** change
-the scene: the observer never does it by itself, not when a match starts, ends or the countdown reaches zero (it then says "Any moment now" or
+the scene, unless you start the **automatic show** (below). A countdown that reaches zero changes nothing (it then says "Any moment now" or
 "Back any moment"). **Add a minute** lengthens a running countdown. While a scene is on, the live pieces are neither shown nor sent to the page.
+
+**Automatic show.** Press **Automatic show** on the Stream tab, then **Start show**, and the scenes follow each other by themselves (`autoShow.ts`):
+
+| Scene | Comes on | Stays, unless you change it |
+|---|---|---|
+| Starting soon | When you press Start show; left out if a match is running | Until the players are on stream (countdown 10:00) |
+| Match-up | Every player and hero of a new match is on stream, and its clock is at 2:00 or less | 20 s |
+| Key players (off at first) | After Match-up | 12 s |
+| Live match | Then, or at once when the match was joined later | The whole game |
+| Game result, MVP, Turning points | 6 s after the Patron falls on stream, in the order you choose | 25, 15 and 20 s |
+| Break | Then, while the series goes on | Until the next match's players are on stream (countdown 5:00) |
+| Series winner | Then, instead of Break, once the series is won | It stays |
+
+- **Hold here** stops the countdown and every change until **Carry on**. **Go now** and **Skip** are for the next scene. **Stop show** leaves the scene on stream.
+- A scene you put on yourself always wins: the show waits until you press **Carry on**. **All scenes** brings the usual page back meanwhile. A countdown you lengthen doesn't stop it.
+- **Ask me before each change** makes it ask instead: **Yes, show it** or **Not now**.
+- The finished game is added to the series score, unless you confirmed it already. When the winner isn't known it asks **Who won?** and the live match stays. The
+  MVP and key players are the ones the page suggests, unless you chose the MVP. Turning points is left out of a match without any.
+- A change waits while a replay plays in OBS. If a scene can't be shown, the show holds and says why. On the other tabs a bar says what comes next.
+- Lengths, order and what is on are kept in `observer-auto.json` beside the settings (not committed). The show itself is not: after a restart the scene is still there and the show is off.
+- Of 16 recordings, all began with the match clock running, the earliest at 1:03, with every player and hero known within 6 s. What telemetry says
+  before kickoff isn't known, so how early the match-up can show in a live match is not verified. The show has been tried on a recorded match, not a live one.
 
 **Casters.** Type the names and roles under **Casters**; they are kept for the next match. Each webcam stays in OBS, *below* the overlay in the
 source list (and above the game capture), where it shows through its space. The tab gives the size and position to type in OBS (right-click the
