@@ -131,6 +131,24 @@ function drawPopups(list) {
   });
 }
 
+/** The fight that just ended: who won it, both teams' kills and damage, and everyone who was near. It never changes, so it is drawn once. */
+function drawFight(f) {
+  const box = $('fight'); const is = f ? JSON.stringify([f, setupIs]) : '';
+  if (box.dataset.is === is) return;
+  // Another fight comes in as the first one did.
+  const again = f && box.dataset.t !== String(f.t);
+  box.dataset.is = is; box.dataset.t = f ? f.t : ''; box.hidden = !f;
+  if (!f) { box.replaceChildren(); return; }
+  if (again) { box.style.animation = 'none'; void box.offsetWidth; box.style.animation = ''; }
+  const name = make('b', ''); const gain = f.lead ? f.lead.after - f.lead.before : 0; const gained = gain > 0 ? 'amber' : 'sapphire';
+  // Green for the winner's souls, as everywhere; the other team's in its own colour.
+  box.replaceChildren(make('div', `fight-won ${f.winner ?? ''}`, name, ...(gain ? [make('span', gained === f.winner ? '' : gained, ...unit(`+${souls(Math.abs(gain))}`))] : [])),
+    ...['amber', 'sapphire'].map((side) => make('div', `fight-side ${side}`, make('b', '', String(f.kills.filter((k) => k.killer.side === side).length)),
+      ...f[side].slice(0, 6).map((p) => { const b = make('span', 'badge'); badge(b, { ...p, alive: !p.deaths }, 'icon'); return b; }),
+      make('span', '', ...unit(souls(f[side].reduce((a, p) => a + (p.heroDamage ?? 0), 0)))))));
+  fitName(name, f.winner ? `${setup?.[f.winner].name ?? (f.winner === 'amber' ? 'Amber' : 'Sapphire')} win the fight` : 'Even fight', 23, 17, 13);
+}
+
 /** An item just bought: its line never changes, so it is drawn once. */
 function buyLine({ id, who, item }) {
   const face = make('span', 'badge'); badge(face, { ...who, alive: true }, 'icon'); const pic = make('span', 'pic'); icon(pic, item.id);
@@ -332,11 +350,11 @@ async function poll() {
     if (view.show !== setupIs) { setup = await get('/api/overlay/show'); setupIs = view.show; }
     stage = { scene: view.stage.scene, endsAt: view.stage.left === null ? null : Date.now() + view.stage.left * 1000 };
     const strip = view.strip ?? null;
-    drawBar(view.bar); drawStrip(strip, setup); drawCard(strip ? null : view.card); drawPopups(view.popups ?? []); drawBought(view.items ?? []); drawFeed(view.feed ?? []); drawMap(strip ? null : view.map); drawMapBase(view.mapBase); drawNames(!!view.stage.names);
+    drawBar(view.bar); drawStrip(strip, setup); drawCard(strip ? null : view.card); drawPopups(view.popups ?? []); drawFight(view.fight ?? null); drawBought(view.items ?? []); drawFeed(view.feed ?? []); drawMap(strip ? null : view.map); drawMapBase(view.mapBase); drawNames(!!view.stage.names);
     freshAt = Date.now();
   } catch {
     // The observer is off, and comes back on the same address.
-    if (Date.now() - freshAt > STALE_MS) { drawBar(null); drawStrip(null); drawCard(null); drawPopups([]); drawBought([]); drawFeed([]); drawMap(null); drawNames(false); }
+    if (Date.now() - freshAt > STALE_MS) { drawBar(null); drawStrip(null); drawCard(null); drawPopups([]); drawFight(null); drawBought([]); drawFeed([]); drawMap(null); drawNames(false); }
   }
   showScene();
   setTimeout(poll, POLL_MS);

@@ -53,21 +53,32 @@ export interface BuildItem { id: number; name: string; kind: ItemKind; cost: num
 export interface Build extends GamePlayer { spent: number | null; items: BuildItem[] }
 /** Everyone's items `time` seconds into a match (items.ts). `versus`: the two players set side by side; `one`: whose build is told over time. */
 export interface Builds extends Record<Side, Build[]> { time: number; versus: Record<Side, number> | null; one: Pick | null }
+/** A player in a fight, with what they did there. `ult`: when they used their ultimate, in seconds from the fight's start; below 0 it opened the fight. */
+export interface FightPlayer extends Omit<GamePlayer, 'souls'> { ult: number | null }
+/**
+ * A fight (fights.ts). `t`: its first kill, on the match clock; every other time is in seconds from the fight's start, a little before
+ * that. `winner` null: as many kills each. `points`: [seconds, Amber's damage so far, Sapphire's]. The players are the ones who were
+ * near, those with the most damage first. `lead`: Amber's souls less Sapphire's; `later` two minutes on, null before that.
+ */
+export interface Fight extends Record<Side, FightPlayer[]> {
+  t: number; winner: Side | null; best: Pick; kills: Array<{ t: number; killer: Pick; victim: Pick }>;
+  points: Array<[number, number, number]>; lead: { before: number; after: number; later: number | null } | null;
+}
 /** Someone who comments on the match. `cam`: the Casters scene leaves a see-through space for their webcam. */
 export interface Caster { name: string; role: string | null; cam: boolean }
 /**
  * `bestOf` null: no series, so no score is shown. `event` and `round` show on the full-screen scenes. `games`: in order;
  * the games won can be more than are listed, when they were typed. `key`: the players last put on stream as key players; `story`: the
- * match last put there as Turning points; `builds`: the one last put there with its items.
+ * match last put there as Turning points; `builds`: the one last put there with its items; `fight`: the last one shown there.
  */
-export interface Show { event: string | null; round: string | null; amber: ShowTeam; sapphire: ShowTeam; bestOf: BestOf | null; games: Game[]; key: KeyPlayers | null; story: Story | null; builds: Builds | null; casters: Caster[] }
+export interface Show { event: string | null; round: string | null; amber: ShowTeam; sapphire: ShowTeam; bestOf: BestOf | null; games: Game[]; key: KeyPlayers | null; story: Story | null; builds: Builds | null; fight: Fight | null; casters: Caster[] }
 
 const MAX_NAME = 40;
 const MAX_EVENT = 60;
 /** Characters in a logo's data URL (about 300 kB of picture). */
 export const MAX_LOGO = 400_000;
 
-export const emptyShow = (): Show => ({ event: null, round: null, amber: { name: null, logo: null, wins: 0 }, sapphire: { name: null, logo: null, wins: 0 }, bestOf: null, games: [], key: null, story: null, builds: null, casters: [] });
+export const emptyShow = (): Show => ({ event: null, round: null, amber: { name: null, logo: null, wins: 0 }, sapphire: { name: null, logo: null, wins: 0 }, bestOf: null, games: [], key: null, story: null, builds: null, fight: null, casters: [] });
 export const winsNeeded = (bestOf: BestOf) => Math.ceil(bestOf / 2);
 
 /** One line of typed text, tidied; null when there is none. */
@@ -84,6 +95,14 @@ export const swapSides = <T extends { winner: Side | null }>(g: T & Partial<Reco
 export const swapGame = (g: Game): Game => ({ ...g, winner: other(g.winner), stats: g.stats && swap(g.stats), mvp: g.mvp && { ...g.mvp, side: other(g.mvp.side) } });
 export const swapKey = (k: KeyPlayers | null): KeyPlayers | null => k && { ...k, ...swap(k) };
 export const swapBuilds = (b: Builds | null): Builds | null => b && { ...b, ...swap(b), versus: b.versus && swap(b.versus), one: b.one && { ...b.one, side: other(b.one.side) } };
+export const swapFight = (f: Fight | null): Fight | null => {
+  if (!f) return null;
+  const at = (p: Pick): Pick => ({ ...p, side: other(p.side) });
+  return {
+    ...f, ...swap(f), winner: f.winner && other(f.winner), best: at(f.best), kills: f.kills.map((k) => ({ ...k, killer: at(k.killer), victim: at(k.victim) })),
+    points: f.points.map(([t, a, b]) => [t, b, a]), lead: f.lead && { before: 0 - f.lead.before, after: 0 - f.lead.after, later: f.lead.later === null ? null : 0 - f.lead.later },
+  };
+};
 /** `0 - n`, not `-n`: a level score stays 0, not -0. */
 export const swapStory = (s: Story | null): Story | null => s && {
   ...s, winner: s.winner && other(s.winner), souls: swap(s.souls), best: swap(s.best), points: s.points.map(([t, lead]) => [t, 0 - lead]), rejuv: s.rejuv.map((r) => ({ ...r, side: other(r.side) })),
@@ -200,12 +219,29 @@ function parseBuilds(v: unknown): Builds | null {
     return { ...out, versus: pickVersus(b.versus, out), one: pickOne(b.one, out) };
   } catch { return null; }
 }
+/** A kept fight; null for one that can't be drawn, as with a story. */
+function parseFight(v: unknown): Fight | null {
+  try {
+    const f = v as Fight; const n = (x: unknown) => { const r = num(x); if (r === null) throw new Error('not a number'); return r; };
+    const team = (list: FightPlayer[]) => {
+      if (list.length > MAX_PLAYERS) throw new Error('too many');
+      return list.map((p): FightPlayer => { const { souls, ...rest } = gamePlayer(p); return { ...rest, ult: num(p.ult) }; });
+    };
+    const teams = { amber: team(f.amber), sapphire: team(f.sapphire) };
+    const place = (x: unknown) => { const p = pickOne(x, teams); if (!p) throw new Error('not in it'); return p; };
+    if (f.points.length < 2 || f.points.length > 200 || !f.kills.length || f.kills.length > 100 || (f.winner !== null && f.winner !== 'amber' && f.winner !== 'sapphire')) return null;
+    return {
+      ...teams, t: n(f.t), winner: f.winner, best: place(f.best), kills: f.kills.map((k) => ({ t: n(k.t), killer: place(k.killer), victim: place(k.victim) })),
+      points: f.points.map((p) => [n(p[0]), n(p[1]), n(p[2])]), lead: f.lead && { before: n(f.lead.before), after: n(f.lead.after), later: num(f.lead.later) },
+    };
+  } catch { return null; }
+}
 /** Two players by place, one of each team; null when they aren't there. */
 export function pickVersus(v: unknown, b: Record<Side, Build[]>): Builds['versus'] {
   const { amber, sapphire } = (v ?? {}) as Record<Side, number>;
   return b.amber[amber] && b.sapphire[sapphire] ? { amber, sapphire } : null;
 }
-export function pickOne(v: unknown, b: Record<Side, Build[]>): Builds['one'] {
+export function pickOne(v: unknown, b: Record<Side, readonly unknown[]>): Pick | null {
   const { side, player } = (v ?? {}) as Pick;
   return (side === 'amber' || side === 'sapphire') && b[side][player] ? { side, player } : null;
 }
@@ -243,7 +279,7 @@ export function parseShow(v: unknown): Show {
   };
   const list = o.games ?? [];
   if (!Array.isArray(list) || list.length > MAX_GAMES) throw new Error("The list of games can't be read.");
-  const show: Show = { event: line(o.event, 'Event', 'it', MAX_EVENT), round: line(o.round, 'Round', 'it', MAX_NAME), amber: team('amber'), sapphire: team('sapphire'), bestOf: bestOf as BestOf | null, games: list.map(parseGame), key: keyPlayers(o.key), story: parseStory(o.story), builds: parseBuilds(o.builds), casters: parseCasters(o.casters) };
+  const show: Show = { event: line(o.event, 'Event', 'it', MAX_EVENT), round: line(o.round, 'Round', 'it', MAX_NAME), amber: team('amber'), sapphire: team('sapphire'), bestOf: bestOf as BestOf | null, games: list.map(parseGame), key: keyPlayers(o.key), story: parseStory(o.story), builds: parseBuilds(o.builds), fight: parseFight(o.fight), casters: parseCasters(o.casters) };
   if (most && show.amber.wins === most && show.sapphire.wins === most) throw new Error(`Only one team can win ${most} games in a best of ${bestOf}.`);
   if (bestOf === null) {
     if (show.games.length > 1) throw new Error(`${show.games.length} games are listed, so this is a series. New series clears them.`);
@@ -271,7 +307,7 @@ function save(path: string, v: unknown) {
 export const saveShow = (path: string, s: Show) => save(path, s);
 
 /** What fills the stream: the game with the overlay (`live`), or a full-screen scene. */
-export const SCENES = ['live', 'soon', 'casters', 'matchup', 'key', 'break', 'result', 'story', 'builds', 'versus', 'timeline', 'mvp', 'winner'] as const;
+export const SCENES = ['live', 'soon', 'casters', 'matchup', 'key', 'break', 'result', 'story', 'fight', 'builds', 'versus', 'timeline', 'mvp', 'winner'] as const;
 export type Scene = (typeof SCENES)[number];
 /** The scenes with a countdown. */
 const TIMED: readonly Scene[] = ['soon', 'break'];
@@ -282,6 +318,7 @@ export function sceneProblem(scene: Scene, s: Show): string | null {
   if (scene === 'mvp' && !s.games.some((g) => g.mvp)) return 'MVP: choose the player first.';
   if (scene === 'key' && !s.key) return 'Key players: choose one from each team first.';
   if (scene === 'story' && !s.story?.marks.some((m) => m.top)) return 'Turning points: nothing has moved the souls lead yet.';
+  if (scene === 'fight' && !s.fight) return 'Team fight: no fight of three kills or more has been on stream yet.';
   if (scene === 'builds' && !s.builds) return 'Builds: no items are known yet.';
   if (scene === 'versus' && !s.builds?.versus) return 'Build against build: choose one player from each team, once their items are known.';
   if (scene === 'timeline') {

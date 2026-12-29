@@ -22,7 +22,7 @@ const hero = (controller: number, team: number, o: Partial<HeroFrame> = {}): Her
   health: 1000, maxHealth: 1000, hpRatio: 1, damageTaken: 0, damageDealt: 0, netWorth: 1000, ultReady: null, ultCastAt: null, stats: noStats(), ...o,
 });
 const input = (o: Partial<OverlayInput> = {}): OverlayInput => ({ gated: false, lobby: false, clientTime: 100, source: 'playback', unsure: false, coarse: false, stopped: false, stale: false, onAir: null, ...o });
-const both = { teamBar: true, card: true, popups: true, items: true, feed: true, map: true };
+const both = { teamBar: true, card: true, popups: true, items: true, fights: true, feed: true, map: true };
 const name = (id: number) => `hero ${id}`;
 const none: OverlayCatalog = { kit: () => null, itemKind: () => null, itemCost: () => null, itemName: () => null, itemParts: () => [], mapRadius: () => null, mapLanes: () => [] };
 
@@ -148,7 +148,7 @@ describe('overlay state at the picture (overlay.ts)', () => {
     expect(overlayHidden(input())).toBeNull();
     for (const o of [{ gated: true }, { lobby: true }, { clientTime: null, source: null }, { source: 'assumed' as const }, { stopped: true }, { stale: true }]) {
       expect(overlayHidden(input(o))).toEqual(expect.any(String));
-      expect(overlayView(overlayMoment(h, input(o)), 1, both, name, none)).toEqual({ bar: null, card: null, popups: [], items: [], feed: [], map: null, mapBase: null });
+      expect(overlayView(overlayMoment(h, input(o)), 1, both, name, none)).toEqual({ bar: null, card: null, popups: [], items: [], fight: null, feed: [], map: null, mapBase: null });
     }
   });
 
@@ -245,7 +245,7 @@ const typed = (o: object = {}) => ({ bestOf: 3, amber: { name: '  Night   Shift 
 
 describe('match setup (show.ts)', () => {
   it('tidies what was typed, and drops the score without a series', () => {
-    expect(parseShow(typed())).toEqual({ event: null, round: null, bestOf: 3, amber: { name: 'Night Shift', logo: LOGO, wins: 1 }, sapphire: { name: null, logo: null, wins: 2 }, games: [], key: null, story: null, builds: null, casters: [] });
+    expect(parseShow(typed())).toEqual({ event: null, round: null, bestOf: 3, amber: { name: 'Night Shift', logo: LOGO, wins: 1 }, sapphire: { name: null, logo: null, wins: 2 }, games: [], key: null, story: null, builds: null, fight: null, casters: [] });
     expect(parseShow(typed({ bestOf: null }))).toMatchObject({ bestOf: null, amber: { wins: 0 }, sapphire: { wins: 0 } });
     expect(parseShow(typed({ event: ' Night  Cup ', round: ' ' }))).toMatchObject({ event: 'Night Cup', round: null });
     expect(showVersion(parseShow(typed()))).toBe(showVersion(parseShow(typed())));
@@ -483,7 +483,7 @@ describe('the room between matches (room.ts)', () => {
     const { room, call, url } = await open(); const first = url();
     const idle = { idle: true, gate: null, stage: { scene: 'live', left: null } };
     expect((await call('/api/state')).body).toMatchObject(idle);
-    expect((await call('/api/overlay', undefined, KEY)).body).toMatchObject({ bar: null, card: null, popups: [], items: [], feed: [], stage: { scene: 'live' } });
+    expect((await call('/api/overlay', undefined, KEY)).body).toMatchObject({ bar: null, card: null, popups: [], items: [], fight: null, feed: [], stage: { scene: 'live' } });
     expect((await call('/api/command', { line: ':take 1' })).body.replies).toEqual(['No match is being observed right now.']);
     expect((await call('/api/obs', { address: null })).status).toBe(400);
     expect((await call('/api/show', typed())).status).toBe(200);
@@ -679,6 +679,26 @@ describe('the room between matches (room.ts)', () => {
     const again = await open({ show: parseShow(kept) }); expect((await again.call('/api/scene', { scene: 'story' })).status).toBe(200);
   });
 
+  it('puts a chosen fight on stream and keeps it, through a restart and a change of sides', async () => {
+    const who = (x: string) => ({ name: x, heroId: 1, hero: 'Infernus', kills: 1, deaths: 0, assists: 0, heroDamage: 5, ult: null });
+    const fight = (t: number, o: object = {}) => ({ t, winner: 'amber', best: { side: 'amber', player: 0 }, kills: [{ t: 10, killer: { side: 'amber', player: 0 }, victim: { side: 'sapphire', player: 0 } }],
+      points: [[0, 0, 0], [14, 5, 2]], lead: { before: 100, after: 900, later: null }, amber: [who('Ana')], sapphire: [who('Cy')], ...o });
+    const { room, call } = await open(); let s: any = score({ fights: [] }); const put = (body: object) => call('/api/scene', { scene: 'fight', ...body });
+    expect((await put({})).body.error).toMatch(/Team fight/);
+    room.attach(session({ score: () => s }));
+    expect((await put({})).status).toBe(400);
+    s = score({ fights: [fight(300), fight(900)] });
+    expect((await call('/api/game')).body).toMatchObject({ fights: [{ t: 300 }, { t: 900 }] }); expect((await call('/api/game')).body.seen.fights).toBeUndefined();
+    expect((await put({ fight: 301 })).body.error).toMatch(/isn't in the list/);
+    expect((await put({ fight: 300 })).body.scene).toBe('fight');
+    const shown = async () => (await call('/api/overlay/show', undefined, KEY)).body.fight;
+    expect((await shown()).t).toBe(300); await put({}); expect((await shown()).t).toBe(900);
+    await room.detach(); await call('/api/show', { ...typed(), swapped: true });
+    const kept = (await call('/api/show')).body; expect(kept.fight).toMatchObject({ winner: 'sapphire', lead: { before: -100 }, sapphire: [{ name: 'Ana' }] });
+    expect((await call('/api/game')).body.fights[0]).toMatchObject({ t: 300, winner: 'sapphire' });
+    const again = await open({ show: parseShow(kept) }); expect((await again.call('/api/game')).body.fights).toHaveLength(1); expect((await again.call('/api/scene', { scene: 'fight' })).status).toBe(200);
+  });
+
   it('forgets a match this PC turns out to play in', async () => {
     const { room, call } = await open(); room.attach(session({ score: () => score() }));
     expect((await call('/api/game')).body.seen).not.toBeNull();
@@ -743,14 +763,14 @@ describe('the overlay on a whole run (spectate.ts)', () => {
       expect(alive(view)).toBe(true);
       expect(view.bar.time).toBeLessThanOrEqual(state.picture.showing);
       expect(view.card).toMatchObject({ controller: 1, name: 'Ana', alive: true });
-      expect(state.overlay).toEqual({ teamBar: true, card: true, popups: true, items: true, feed: true, map: true, hidden: null, estimated: false });
+      expect(state.overlay).toEqual({ teamBar: true, card: true, popups: true, items: true, fights: true, feed: true, map: true, hidden: null, estimated: false });
       // It dies on the overlay once the picture gets there.
       await vi.waitFor(async () => { const v = await get('/api/overlay', key); expect(alive(v)).toBe(false); expect(v.bar.time).toBeGreaterThanOrEqual(9.3); }, { timeout: 6000, interval: 50 });
 
       expect(await cmd(':overlay bar off')).toMatch(/overlay: team bar off/);
       expect((await get('/api/overlay', key)).bar).toBeNull();
       expect(await cmd(':overlay nope')).toMatch(/usage: :overlay bar on\|off/);
-      expect(kept).toEqual([{ teamBar: false, card: true, popups: true, items: true, feed: true, map: true }]);
+      expect(kept).toEqual([{ teamBar: false, card: true, popups: true, items: true, fights: true, feed: true, map: true }]);
       // With a person on the camera nobody knows whose view it is; a lobby slot's picture is ahead of telemetry.
       await cmd(':pause');
       expect((await get('/api/overlay', key)).card).toBeNull();

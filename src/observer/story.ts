@@ -37,13 +37,14 @@ const CREDIT_SEC = 90;
 
 const KINDS: readonly string[] = ['rejuv', 'steal', 'rift', 'urn', 'walker', 'base', 'shrine'] satisfies StoryKind[];
 
-interface Kill { t: number; team: number; attacker: number; assisters: number[]; at: readonly number[] | null }
-interface Fight { from: number; last: number; at: readonly number[] | null; kills: Kill[] }
+interface Kill { t: number; team: number; attacker: number; victim: number | null; assisters: number[]; at: readonly number[] | null }
+/** Kills close in time and place. */
+export interface KillGroup { from: number; last: number; at: readonly number[] | null; kills: Kill[] }
 export interface StoryPlayer { controller: number; team: number; name: string | null; heroId: number | null; hero: string | null; souls: number | null }
 
-const side = (team: number): Side => (team === 2 ? 'amber' : 'sapphire');
+export const side = (team: number): Side => (team === 2 ? 'amber' : 'sapphire');
 /** Shown to a tenth of a thousand, so what is added up is too: the numbers on screen agree. */
-const tenth = (n: number) => Math.round(n / 100) * 100;
+export const tenth = (n: number) => Math.round(n / 100) * 100;
 
 export class StoryLog {
   private samples: Array<{ t: number; lead: number }> = [];
@@ -73,7 +74,7 @@ export class StoryLog {
     // As on the team bar: a death no player caused isn't a kill.
     const attacker = f.heroes.find((h) => h.controller === k.attacker); const victim = f.heroes.find((h) => h.controller === k.victim);
     if (!attacker || attacker.team === victim?.team) return;
-    this.kills.push({ t: k.time, team: attacker.team, attacker: attacker.controller, assisters: k.assisters, at: victim?.position ?? attacker.position });
+    this.kills.push({ t: k.time, team: attacker.team, attacker: attacker.controller, victim: k.victim, assisters: k.assisters, at: victim?.position ?? attacker.position });
   }
 
   /** The lead at each kept moment up to `t`. */
@@ -82,15 +83,17 @@ export class StoryLog {
   killsUntil(t: number): readonly Kill[] { return this.kills.filter((k) => k.t <= t); }
 }
 
-const near = (a: readonly number[] | null, b: readonly number[] | null) => !a || !b || Math.hypot(a[0]! - b[0]!, a[1]! - b[1]!) <= FIGHT_RANGE;
-function fights(kills: readonly Kill[]): Fight[] {
-  const all: Fight[] = [];
+export const near = (a: readonly number[] | null, b: readonly number[] | null) => !a || !b || Math.hypot(a[0]! - b[0]!, a[1]! - b[1]!) <= FIGHT_RANGE;
+function groups(kills: readonly Kill[]): KillGroup[] {
+  const all: KillGroup[] = [];
   for (const k of kills) {
     const f = [...all].reverse().find((x) => k.t - x.last <= FIGHT_GAP_SEC && near(k.at, x.at));
     if (f) { f.kills.push(k); f.last = k.t; f.at = k.at ?? f.at; } else all.push({ from: k.t, last: k.t, at: k.at, kills: [k] });
   }
   return all;
 }
+/** The groups that are fights and not pick-offs. */
+export const fightGroups = (kills: readonly Kill[]) => groups(kills).filter((g) => g.kills.length >= FIGHT_KILLS);
 
 /** The match up to game time `time`, which is the broadcast's `tick`. Null until the lead has been known for a while. */
 export function matchStory(log: StoryLog, wins: ObjectiveLog, now: { time: number; tick: number; souls: Record<Side, number | null>; winner: Side | null; players: StoryPlayer[] }): Story | null {
@@ -131,9 +134,9 @@ export function matchStory(log: StoryLog, wins: ObjectiveLog, now: { time: numbe
   };
 
   const marks: StoryMark[] = []; const push = (m: StoryMark | null) => { if (m) marks.push(m); };
-  for (const f of fights(kills)) {
+  for (const f of fightGroups(kills)) {
     const count = { amber: f.kills.filter((k) => k.team === 2).length, sapphire: f.kills.filter((k) => k.team === 3).length };
-    if (f.kills.length < FIGHT_KILLS || count.amber === count.sapphire) continue;
+    if (count.amber === count.sapphire) continue;
     const team = count.amber > count.sapphire ? 2 : 3; const who = star(team, f.kills);
     push(mark(f.from, team, { kind: 'fight', count: 1, kills: count, player: person(who), playerKills: f.kills.filter((k) => k.attacker === who).length }));
   }

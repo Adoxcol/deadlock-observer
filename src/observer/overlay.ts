@@ -1,13 +1,14 @@
 import { TICKS_PER_SECOND, type CampFrame, type HeroStats, type KillEvent, type WorldFrame } from './frames.js';
+import { fightRecap, fightsAt, type FightLog } from './fights.js';
 import { buildsAt, itemPops, type ItemLog, type ItemPop } from './items.js';
 import type { ObjectiveLog, Popup, Rejuv } from './objectives.js';
 import type { AbilityKit, ItemKind, LanePath } from './portraits.js';
-import type { Builds, GamePlayer, GameTeam, Side, Story } from './show.js';
+import type { Builds, Fight, GamePlayer, GameTeam, Side, Story } from './show.js';
 import { matchStory, type StoryLog } from './story.js';
 import type { SyncSource } from './sync.js';
 
 /**
- * The stream overlay's data: the team bar, the player card, the kill feed, the minimap and the pop-ups for objective wins and dear items (the page is `web/control/overlay.html`, a browser source in
+ * The stream overlay's data: the team bar, the player card, the kill feed, the minimap, the pop-ups for objective wins and dear items, and the recap of a fight (the page is `web/control/overlay.html`, a browser source in
  * OBS). Telemetry runs ahead of the picture, so everything here comes from the moment the picture has reached, never from
  * the newest telemetry: a viewer must not see a death or a health bar move before it happens on screen. When that moment
  * isn't known, nothing is shown.
@@ -99,7 +100,7 @@ export interface OverlayInput {
   /** The hero the camera is on; null when unknown, or when it shows no single hero. */
   onAir: number | null;
 }
-export interface OverlaySwitches { teamBar: boolean; card: boolean; popups: boolean; items: boolean; feed: boolean; map: boolean }
+export interface OverlaySwitches { teamBar: boolean; card: boolean; popups: boolean; items: boolean; fights: boolean; feed: boolean; map: boolean }
 
 export interface OverlayTeam {
   /** The heroes' sums; null while one hero's is unknown. */
@@ -144,6 +145,8 @@ export interface OverlayView {
   popups: Popup[];
   /** The dearest items just bought, newest first. */
   items: ItemPop[];
+  /** The fight that has just ended, for a few seconds. */
+  fight: Fight | null;
   /** The last kills, newest first. */
   feed: FeedKill[];
   /** The heroes on the minimap; null when it's off or the map's size isn't known. */
@@ -172,14 +175,14 @@ export function overlayMoment(history: OverlayHistory, i: OverlayInput): Overlay
   return t === null ? null : history.at(t);
 }
 
-/** How the match stands at a moment, for the match-up and the game's result. `ended`: the Patron has fallen, to `winner`. `story`: how it got there. `builds`: what everyone has bought. */
-export interface MatchScore extends Record<Side, GameTeam> { time: number; ended: boolean; winner: Side | null; story?: Story | null; builds?: Builds | null }
+/** How the match stands at a moment, for the match-up and the game's result. `ended`: the Patron has fallen, to `winner`. `story`: how it got there. `builds`: what everyone has bought. `fights`: the ones that are over, oldest first. */
+export interface MatchScore extends Record<Side, GameTeam> { time: number; ended: boolean; winner: Side | null; story?: Story | null; builds?: Builds | null; fights?: Fight[] }
 
 /**
  * The score at game time `t`. Telemetry goes on for about 40 s after the Patron falls, so from then on it's the score at
  * the fall: in two recorded matches its kills, deaths and assists were the official ones for all 24 players.
  */
-export function matchScore(history: OverlayHistory, wins: ObjectiveLog, t: number, heroName: (id: number) => string, log: StoryLog | null = null, bought: { log: ItemLog; catalog: OverlayCatalog } | null = null): MatchScore | null {
+export function matchScore(history: OverlayHistory, wins: ObjectiveLog, t: number, heroName: (id: number) => string, log: StoryLog | null = null, bought: { log: ItemLog; catalog: OverlayCatalog } | null = null, fights: FightLog | null = null): MatchScore | null {
   const now = history.at(t);
   if (!now?.heroes.length) return null;
   const fell = wins.patron(now.tick);
@@ -197,17 +200,18 @@ export function matchScore(history: OverlayHistory, wins: ObjectiveLog, t: numbe
   };
   const score: MatchScore = { time, ended: fell !== null, winner: fell && (fell.team === 2 ? 'amber' : 'sapphire'), amber: team(2), sapphire: team(3) };
   if (bought) { const both = (n: number) => ofTeam(n).map((hero) => ({ hero, player: player(hero) })); score.builds = buildsAt(bought.log, time, bought.catalog, { amber: both(2), sapphire: both(3) }); }
-  if (!log) return score;
   const players = m.heroes.map((h) => ({ controller: h.controller, team: h.team, name: h.name, heroId: h.heroId, hero: h.heroId === null ? null : heroName(h.heroId), souls: h.netWorth }));
+  if (fights) score.fights = fightsAt(fights, { time, ended: score.ended, players });
+  if (!log) return score;
   return { ...score, story: matchStory(log, wins, { time, tick: fell?.tick ?? m.tick, souls: { amber: score.amber.souls, sapphire: score.sapphire.souls }, winner: score.winner, players }) };
 }
 
 /** A team's sum. With a hero missing it would be a wrong number, not an old one: null then. */
 const total = (heroes: OverlayHero[], of: (h: OverlayHero) => number | null) => heroes.reduce<number | null>((a, h) => { const v = of(h); return a === null || v === null ? null : a + v; }, heroes.length ? 0 : null);
 
-/** What the overlay page draws. `heroName`: a hero's name by id. `wins`: the objectives (objectives.ts), when they're read. `bought`: the purchases (items.ts). */
-export function overlayView(m: OverlayMoment | null, onAir: number | null, on: OverlaySwitches, heroName: (id: number) => string, catalog: OverlayCatalog, wins: ObjectiveLog | null = null, bought: ItemLog | null = null): OverlayView {
-  if (!m) return { bar: null, card: null, popups: [], items: [], feed: [], map: null, mapBase: null };
+/** What the overlay page draws. `heroName`: a hero's name by id. `wins`: the objectives (objectives.ts), when they're read. `bought`: the purchases (items.ts). `fights`: the fights (fights.ts). */
+export function overlayView(m: OverlayMoment | null, onAir: number | null, on: OverlaySwitches, heroName: (id: number) => string, catalog: OverlayCatalog, wins: ObjectiveLog | null = null, bought: ItemLog | null = null, fights: FightLog | null = null): OverlayView {
+  if (!m) return { bar: null, card: null, popups: [], items: [], fight: null, feed: [], map: null, mapBase: null };
   const rejuv = wins?.rejuv(m.tick, m.time);
   const named = (id: number | null) => (id === null ? null : heroName(id));
   const team = (n: number, rejuv: Rejuv | null): OverlayTeam => {
@@ -223,6 +227,7 @@ export function overlayView(m: OverlayMoment | null, onAir: number | null, on: O
     card: h ? card(h, named(h.heroId), catalog) : null,
     popups: on.popups && wins ? wins.popups(m.tick, (c) => m.heroes.find((x) => x.controller === c)?.team ?? null) : [],
     items: on.items && bought ? itemPops(bought, m, catalog, feedHero(m, named)) : [],
+    fight: on.fights && fights ? fightRecap(fights, { time: m.time, ended: false, players: m.heroes.map((x) => ({ controller: x.controller, team: x.team, name: x.name, heroId: x.heroId, hero: named(x.heroId) })) }) : null,
     feed: on.feed ? feed(m, named) : [],
     map: on.map && m.heroes.length ? minimap(m, onAir, named, catalog.mapRadius()) : null,
     mapBase: on.map && m.heroes.length ? mapBase(m, catalog.mapRadius(), catalog.mapLanes()) : null,

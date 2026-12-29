@@ -1148,7 +1148,7 @@ with a real OBS: a refused password, reconnecting, and the message about a new l
 
 ### Stream overlay
 
-A transparent page for OBS with five pieces: the **team bar** (teams, heroes, kills, souls, the match clock and the souls lead) at the top, **pop-ups** under it when a team wins an objective, the **kill feed** at the top right, the **player card** (the hero on camera) at the bottom left, and the **minimap** at the bottom right.
+A transparent page for OBS with six pieces: the **team bar** (teams, heroes, kills, souls, the match clock and the souls lead) at the top, **pop-ups** under it when a team wins an objective, the **kill feed** at the top right, a **fight recap** at the top left after a fight, the **player card** (the hero on camera) at the bottom left, and the **minimap** at the bottom right.
 
 A long team or player name gets smaller, then goes over two lines; it's cut short only when even that is too little.
 
@@ -1157,6 +1157,9 @@ A team's kills are its heroes' kills added up. The souls lead is in the colour o
 
 The kill feed shows up to five kills, newest first, for 8 s of game time each: the killer, small portraits of who assisted, and the victim, each in
 their team's colour. The first blood is named. "DIED" means no player is known to have got the kill. A kill shows together with its death on the bar.
+
+The fight recap comes up by itself 12 s after the last kill of a fight of three kills or more, for 10 s of game time: who won it, how much the souls
+lead moved, and for each team its kills, the heroes who were there (the ones who died struck out) and their damage. Item pop-ups go below it.
 
 **Objectives** (`objectives.ts`). While a team has the Rejuvenator, a marker under its half of the bar shows the charges left and the time.
 A pop-up in the winner's colour stays 7 s for the Rejuvenator (taken, or stolen from the team that killed the Mid-Boss), the Rift, the Soul Urn,
@@ -1190,7 +1193,7 @@ without its ability and item lists the card shows the ultimate as text and no it
 1. Control room, the stream strip at the top: **Copy OBS link** (this PC only).
 2. OBS on the same PC: add a **Browser** source, paste the link, width 1920, height 1080, above the game capture. Turn on "Refresh browser
    when scene becomes active": a source loaded before the spectator ran stays empty until it's refreshed.
-3. On the Clips card, **Team bar**, **Player card**, **Pop-ups**, **Kill feed**, **Minimap** and **Item pop-ups** turn each piece on and off (`:overlay bar|card|popups|feed|map|items on|off`, host only). The choice is kept.
+3. On the Clips card, **Team bar**, **Player card**, **Pop-ups**, **Kill feed**, **Minimap**, **Item pop-ups** and **Fight recap** turn each piece on and off (`:overlay bar|card|popups|feed|map|items|fights on|off`, host only). The choice is kept.
 4. **Hide game display**, beside them (`:gamehud off`; off by default, and kept as `hideGameDisplay`), hides Deadlock's own display during a match so
    it doesn't show around the overlay. The minimap, the abilities and the items go too. It comes back when you turn it off and at the end of each run.
 
@@ -1215,6 +1218,7 @@ suits best. It's all kept in `observer-match.json` beside the settings (not comm
 | **Break** | A countdown, both teams, their games won, the next game's number (from a best of 3; not once the series is won) and the games so far |
 | **Game result** | The last game's winner, its length and the score, the winners' heroes, and each player's kills, deaths, assists, hero damage and souls |
 | **Turning points** | Up to three fights or objectives that moved the souls lead most: when, who won them, the hero who did most, the souls gained and the lead before and after; below them the lead over the whole match |
+| **Team fight** | One fight, chosen from a list (the newest first): the best player in it, both teams' damage over the fight with every kill on it, who used their ultimate and when, and the souls lead before, after and two minutes later |
 | **Builds** | All twelve players' items, dearest first, with what they cost, how that splits into Gun, Vitality and Spirit, and each team's most bought |
 | **Build against build** | Two players' items side by side, one of each team, with what they cost and how it splits |
 | **Build timeline** | When one player bought each item, and their kills and hero damage since |
@@ -1251,6 +1255,14 @@ on), so the farm in that time counts too, and two events within 2 minutes are to
 but not a turning point, except for the fight that ended the match. The observer knows only what it has seen: joined mid-match, the graph starts there.
 The first 2 s after joining, or after a hole of over 5 s in the telemetry, are left out, since an old snapshot comes first and up to 29k souls and 10
 kills follow it at once (four recordings).
+
+**What a fight's numbers count** (`fights.ts`). A fight is the same as for turning points, told from 10 s before its first kill to 4 s after its last.
+Telemetry gives each hero's damage to heroes for the whole match, not where or to whom it was done, so the damage is what every hero who came within
+3000 units of a kill did in that time, and can include a little done elsewhere. Souls are the whole teams', farm included. An ultimate counts as used when
+its cooldown starts; one from up to 5 s before the start is shown as "Opened". The best player is the one of the winning team with the most kills, then
+assists, then damage. "Two minutes later" appears once those two minutes have been on stream. The recap waits 12 s because another kill goes on with the
+same fight: in 2 of 13 recorded fights one came more than 8 s after the one before. A fight whose start or end fell in a hole in the telemetry, or was
+already going when the observer joined, is left out, since its score would be wrong.
 
 **Who won** is yours to confirm, under **Game result**. Once the match has ended *on stream* the panel fills in its length, ticks the players'
 stats and outlines the likely winner: the team whose attack brought the Patron down. Before that it says only that the match is still running.
@@ -1304,7 +1316,7 @@ can't reach it. It stays the same across starts: the launcher keeps the key (`ov
 uses port 41730 (`overlayPort`) unless `controlPort` is set. If another program has that port, the app takes a free one for that start and says so.
 With `spectate --control` the key is new each run. Crash reports have the key removed.
 
-Tested in `observer.overlay.test.ts`, `observer.items.test.ts` and `observer.objectives.test.ts`, with whole runs on the synthetic match. The team bar, the card, the kill feed and every scene but Casters were seen in a real OBS (browser source) on a made-up match; the pop-ups, the marker, Casters, the caster names, Turning points, Souls lead and Head to head only in a browser. Everything with items (Item pop-ups, Player's build and the three build scenes) was seen in a real OBS on a recorded match, not yet during a live one. Turning points were worked out from three recorded
+Tested in `observer.overlay.test.ts`, `observer.items.test.ts`, `observer.fights.test.ts` and `observer.objectives.test.ts`, with whole runs on the synthetic match. The team bar, the card, the kill feed and every scene but Casters were seen in a real OBS (browser source) on a made-up match; the pop-ups, the marker, Casters, the caster names, Turning points, Souls lead and Head to head only in a browser. Everything with items (Item pop-ups, Player's build and the three build scenes) was seen in a real OBS on a recorded match, not yet during a live one. The fight recap and Team fight were seen in a real OBS on a recorded match, not yet during a live one. Turning points were worked out from three recorded
 matches as well, but those recordings hold no objectives, so only fights were seen there.
 **First live match** (162273696, December 2026, `playcast`, the overlay in a browser next to the game's window): on a delay measured from the client's playback
 lines (28 to 30 s), pictures of both taken together showed the same clock, to the second, and the same souls, kills and dead heroes; health was within a few
@@ -1573,7 +1585,7 @@ Settled: an `-insecure` client can't use a lobby's spectator slot (the fourth ru
 
 `src/observer/` — `frames.ts`, `engagements.ts`, `scoring.ts`, `director.ts`, `planner.ts`, `camera.ts`, `profiles.ts`, `metrics.ts`,
 `run.ts`, `replay.ts`, `service.ts`, `access.ts`, the spectator agent's `netcon.ts`, `sync.ts`, `agent.ts`, `framing.ts`, `spectate.ts`, its control
-API `control.ts` with `upcoming.ts` for the coming fights and the cue (the control room page is `web/control`), `obs.ts` and `clips.ts` for OBS, `overlay.ts` for the stream overlay (its page is there too, and the scenes' drawing, `scenes.js`), `room.ts` for what stays up between matches, `story.ts` for the turning points, `show.ts` for its match setup, and its
+API `control.ts` with `upcoming.ts` for the coming fights and the cue (the control room page is `web/control`), `obs.ts` and `clips.ts` for OBS, `overlay.ts` for the stream overlay (its page is there too, and the scenes' drawing, `scenes.js`), `room.ts` for what stays up between matches, `story.ts` for the turning points, `fights.ts` for the fights, `show.ts` for its match setup, and its
 launcher `start.ts` (with `gamelog.ts` for the game's log, `steam.ts` for Steam's folders and accounts, and `keybinds.ts` for the
 numpad fallback), `fetchtest.ts` for the broadcast download test, `relayproxy.ts` for download-ahead, and the `replay`,
 `spectate`, `start`, `keybinds`, `fetchtest` and `ahead` commands in `cli.ts`. `observer.cmd` at the repo root runs `start`, and `observer-fetchtest.cmd` runs `fetchtest`. The listener hook is in

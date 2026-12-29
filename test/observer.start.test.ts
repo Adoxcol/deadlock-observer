@@ -228,12 +228,12 @@ describe('observer start: the whole launcher', () => {
     const first = await run((p) => p);
     const room = (r: typeof first) => r.o!.room!.o;
     expect(room(first).port).toBe(41730);
-    expect(first.o).toMatchObject({ overlay: { teamBar: true, card: true, popups: true, items: true, feed: true, map: true }, objectives: true });
+    expect(first.o).toMatchObject({ overlay: { teamBar: true, card: true, popups: true, items: true, fights: true, feed: true, map: true }, objectives: true });
     expect(room(first).overlayKey).toMatch(/^[\w-]{32}$/);
     expect(first.text).not.toContain(room(first).overlayKey);
     expect(first.o!.hideDisplay).toBe(false);
     first.o!.onHideDisplay!(true);
-    first.o!.onOverlay!({ teamBar: true, card: false, popups: false, items: false, feed: false, map: false });
+    first.o!.onOverlay!({ teamBar: true, card: false, popups: false, items: false, fights: false, feed: false, map: false });
     const show = { event: 'Cup', round: null, bestOf: 5 as const, amber: { name: 'A', logo: null, wins: 2 }, sapphire: { name: 'B', logo: null, wins: 0 } };
     room(first).onShow!(show);
     const stage = { scene: 'break' as const, endsAt: null, at: Date.now() };
@@ -242,7 +242,7 @@ describe('observer start: the whole launcher', () => {
     const idle = await room(first).idleCheck!(); idle.done();
     expect(idle.facts).toMatchObject({ match: false, obs: null, game: 'ok', autoClips: true, launchOptions: expect.stringContaining('-netconport') });
     const second = await run((p) => p);
-    expect(second.o).toMatchObject({ hideDisplay: true, overlay: { teamBar: true, card: false, popups: false, items: false, feed: false, map: false } });
+    expect(second.o).toMatchObject({ hideDisplay: true, overlay: { teamBar: true, card: false, popups: false, items: false, fights: false, feed: false, map: false } });
     expect(room(second)).toMatchObject({ port: 41730, overlayKey: room(first).overlayKey, show, stage });
     // The port is taken: another for this start, said, and not kept.
     const third = await run(() => 50123);

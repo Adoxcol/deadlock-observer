@@ -200,6 +200,49 @@ function leadGraph(story, { w, h, box, size, rows, marks, numbered, rejuv }) {
   for (let t = Math.ceil(from / every) * every; t <= from + span; t += every) if (t > 0) svg.append(put('text', { class: 'sc-axis', x: x(t), y: h - 12, 'text-anchor': 'middle', 'font-size': size }, mmss(t)));
   return svg;
 }
+const FIGHT_STEPS = [5, 10, 15, 30, 60];
+/** Boxes `wide` px, as near as can be to where each belongs (ascending), without one over another, between `from` and `to`. */
+function spread(places, wide, from, to) {
+  const groups = [];
+  for (const x of places) {
+    let g = { n: 1, sum: x };
+    // A group's first box is at its middle less half of what stands in it.
+    const start = (a) => Math.max(from, Math.min(to - a.n * wide, a.sum / a.n - (a.n * wide) / 2));
+    while (groups.length && start(groups.at(-1)) + groups.at(-1).n * wide > start(g)) { const a = groups.pop(); g = { n: a.n + g.n, sum: a.sum + g.sum }; }
+    groups.push(g);
+  }
+  return groups.flatMap((g) => { const a = Math.max(from, Math.min(to - g.n * wide, g.sum / g.n - (g.n * wide) / 2)); return Array.from({ length: g.n }, (_, i) => a + i * wide); });
+}
+/** Both teams' damage over a fight, with every kill on the line of the team that got it. */
+function fightGraph(f, w, h) {
+  const NS = 'http://www.w3.org/2000/svg'; const { points, kills } = f; const [left, right, top, foot] = [60, w - 246, 138, h - 62];
+  const put = (tag, at, text) => { const n = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(at)) n.setAttribute(k, v); if (text !== undefined) n.textContent = text; return n; };
+  const span = Math.max(1, points.at(-1)[0]); const hi = Math.max(1000, points.at(-1)[1], points.at(-1)[2]);
+  const x = (t) => left + (t / span) * (right - left); const y = (d) => foot - (d / hi) * (foot - top); const row = (side) => (side === 'amber' ? 1 : 2);
+  const done = (t, i) => { const at = points.findIndex((p) => p[0] >= t); if (at <= 0) return points.at(at)[i]; const [a, b] = [points[at - 1], points[at]]; return a[i] + ((b[i] - a[i]) * (t - a[0])) / (b[0] - a[0] || 1); };
+  const svg = put('svg', { width: w, height: h, class: 'sc-graph' });
+  const every = FIGHT_STEPS.find((s) => span / s <= 7) ?? 120;
+  for (let t = 0; t <= span; t += every) svg.append(put('line', { class: 'sc-grid', x1: x(t), x2: x(t), y1: top - 28, y2: foot }), put('text', { class: 'sc-axis', x: x(t), y: h - 22, 'text-anchor': 'middle', 'font-size': 26 }, `${t} s`));
+  svg.append(put('line', { class: 'sc-zero', x1: left, x2: right, y1: foot, y2: foot }));
+  const order = points.at(-1)[1] >= points.at(-1)[2] ? ['sapphire', 'amber'] : ['amber', 'sapphire'];
+  const line = (side) => points.map((p) => `${x(p[0]).toFixed(1)},${y(p[row(side)]).toFixed(1)}`).join(' L');
+  svg.append(put('path', { class: `sc-under sc-of-${order[1]}`, d: `M${left},${foot} L${line(order[1])} L${right},${foot}Z` }), ...order.map((side) => put('path', { class: `sc-dealt sc-of-${side}`, d: `M${line(side)}` })));
+  // The kills in a row along the top, each joined to its moment: across first, then straight down, so no two lines cross.
+  const free = w - 20 - 176; const size = Math.min(64, Math.floor(free / kills.length / 3.1)); const wide = Math.min(size * 3.1, free / kills.length); const tag = size * 2.8;
+  const tags = spread(kills.map((k) => x(k.t)), wide, 176, w - 20).map((a, i) => {
+    const k = kills[i]; const spot = [x(k.t), y(done(k.t, row(k.killer.side)))]; const mid = a + wide / 2;
+    svg.append(put('path', { class: 'sc-tie', d: `M${mid},${20 + size} V${28 + size} L${spot[0]},120 V${spot[1]}` }));
+    const who = (p, cls) => { const e = face(f[p.side][p.player]); e.classList.add(`sc-of-${p.side}`, ...cls); return e; };
+    const e = el('sc-kill', who(k.killer, []), el('', '▶'), who(k.victim, ['sc-dead'])); e.style.fontSize = `${size}px`;
+    return at(e, mid - tag / 2, 20, tag, size);
+  });
+  for (const k of kills) svg.append(put('circle', { class: 'sc-hit', cx: x(k.t), cy: y(done(k.t, row(k.killer.side))), r: 9 }));
+  // The totals at the ends of their lines, but never one over the other.
+  const ends = [1, 2].map((i) => y(points.at(-1)[i])); const short = Math.max(0, 54 - Math.abs(ends[0] - ends[1])) / 2; const up = ends[0] <= ends[1] ? 0 : 1; ends[up] -= short; ends[1 - up] += short;
+  const over = Math.max(0, Math.max(...ends) + 27 - foot);
+  return [svg, el('sc-line sc-dealt-title', 'Damage'), ...tags, ...SIDES.map(([side], i) => { const e = num(`sc-dealt-sum sc-lit sc-of-${side}`, souls(points.at(-1)[row(side)])); Object.assign(e.style, { left: `${right + 22}px`, top: `${ends[i] - 27 - over}px` }); return e; })];
+}
+
 /** What a moment is called: the winner's name, then what they did. */
 const MOMENTS = {
   rejuv: () => 'take the Rejuvenator', steal: () => 'steal the Rejuvenator', rift: () => 'win the Rift', urn: () => 'deliver the Soul Urn',
@@ -376,6 +419,33 @@ const BUILD = {
       el('sc-sums', el(`sc-${first}`, name(first), num('', lead ? `+${souls(Math.abs(lead))}` : 'Level'), el('sc-line', `${lead ? 'ahead ' : ''}at ${s.winner ? 'the end, ' : ''}${mmss(s.time)}`)),
         el(`sc-${second}`, name(second), num('', most ? `+${souls(most.lead)}` : '0'), el('sc-line', most ? `their biggest lead, ${mmss(most.t)}` : 'never ahead'))));
     return { fits, tick() { for (const c of crowds) c.tick(); } };
+  },
+  fight(root, show) {
+    const f = show.fight; const fits = [];
+    if (!f) return { fits };
+    const called = (side) => nameOf(show, side, SIDES.find(([x]) => x === side)[1]); const won = (side) => f.kills.filter((k) => k.killer.side === side).length;
+    const team = (side) => { const n = el('sc-name', called(side)); fits.push([n, 58, 26, 106]); return el(`sc-fight-team sc-${side}`, ...(show[side].logo ? [logo(show[side])] : []), el('sc-namebox', n)); };
+    const score = (side) => num(f.winner === other(side) ? 'sc-lost' : '', String(won(side)));
+    root.append(el('sc-fight-top', team('amber'), el('sc-fight-score', score('amber'), el('', el('sc-name', 'Team fight'), num('', mmss(f.t))), score('sapphire')), team('sapphire')));
+    const p = f[f.best.side][f.best.player]; const name = el('sc-name', breakable(p.name ?? p.hero ?? '–')); fits.push([name, 50, 24, 62]);
+    root.append(el(`sc-fight-best sc-of-${f.best.side}`, poster(p, 'card', true),
+      el(`sc-fight-who sc-${f.best.side}`, el('sc-line', 'Best in the fight'), name, el('sc-line', p.name ? p.hero ?? '' : ''), el('sc-fight-did', num('', [p.kills, p.deaths, p.assists].map(whole).join(' / ')), num('', souls(p.heroDamage)), el('sc-line', 'damage')))));
+    root.append(el('sc-fight-graph', ...fightGraph(f, 1436, 622)));
+    const ults = SIDES.flatMap(([side]) => f[side].filter((x) => x.ult !== null).map((x) => ({ side, ...x }))).sort((a, b) => a.ult - b.ult);
+    root.append(el(`sc-ults${ults.length > 6 ? ' sc-many' : ults.length < 5 ? ' sc-few' : ''}`, el('sc-line', 'Ultimates'), ...(ults.length ? ults.map((x) => { const e = face(x); e.classList.add(`sc-of-${x.side}`); return el('sc-ult', e, el('', el('sc-line', (x.hero ?? '').replace(/^The /, '')), num('', x.ult < 0 ? 'Opened' : `${Math.floor(x.ult)} s`))); }) : [el('sc-line sc-none', 'Nobody used one')])));
+    // What it did to the souls lead.
+    const ahead = (n) => (n > 0 ? 'amber' : n < 0 ? 'sapphire' : null); const l = f.lead; const facts = [];
+    const fact = (title, ...kids) => { const t = el('sc-line', title); fits.push([t, 26, 18, 66]); facts.push(el('sc-fact', t, el('sc-fact-is', ...kids))); };
+    if (!l) fact('Souls lead', num('', '–'));
+    else {
+      const one = ahead(l.before) ?? ahead(l.after); const gain = l.after - l.before; const gained = ahead(gain);
+      fact(one && ahead(l.after) !== other(one) ? `${called(one)} lead, before and after` : 'Souls lead, before and after', leadNum('', l.before), el('sc-to', '▶'), leadNum('', l.after));
+      const mine = !gained || gained === f.winner;
+      fact(mine ? 'Souls swing' : `Souls swing, to ${called(gained)}`, num(mine ? 'sc-souls' : `sc-lit sc-of-${gained}`, gain ? `+${souls(Math.abs(gain))}` : '0'));
+      if (l.later !== null) fact(ahead(l.later) ? `Two minutes later, ${called(ahead(l.later))}` : 'Two minutes later', ahead(l.later) ? num(`sc-lit sc-of-${ahead(l.later)}`, `+${souls(Math.abs(l.later))}`) : num('', 'Level'));
+    }
+    root.append(el(`sc-facts${facts.length < 3 ? ' sc-two' : ''}`, ...facts));
+    return { fits };
   },
   builds(root, show) {
     const b = show.builds; const fits = [];

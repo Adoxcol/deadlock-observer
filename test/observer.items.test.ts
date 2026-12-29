@@ -10,7 +10,7 @@ const catalog: OverlayCatalog = {
   kit: () => null, itemKind: (id) => (COST[id] ? (id === 2 ? 'spirit' : 'weapon') : null), itemCost: (id) => COST[id] ?? null, itemName: (id) => (COST[id] ? `Item ${id}` : null),
   itemParts: (id) => (id === 10 ? [1] : []), mapRadius: () => null, mapLanes: () => [],
 };
-const on = { teamBar: true, card: true, popups: true, items: true, feed: true, map: true };
+const on = { teamBar: true, card: true, popups: true, items: true, fights: true, feed: true, map: true };
 const person = (controller: number, items: number[], kills = 0) => ({
   controller, slot: controller, name: `P${controller}`, team: controller < 7 ? 2 : 3, heroId: controller, alive: true, diedAt: null, killedBy: null, position: [0, 0, 0] as [number, number, number], velocity: [0, 0, 0] as [number, number, number],
   health: 1, maxHealth: 1, hpRatio: 1, damageTaken: 0, damageDealt: 0, netWorth: 1, ultReady: null, ultCastAt: null, stats: { ...noStats(), kills, heroDamage: kills * 100, items },

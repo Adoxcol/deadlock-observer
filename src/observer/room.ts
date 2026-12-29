@@ -4,7 +4,7 @@ import { CONTROL_ROOM, ControlServer, type ControlHandlers } from './control.js'
 import { gameArt, portraitSource, type GameArt } from './portraits.js';
 import type { MatchScore } from './overlay.js';
 import { ReplayPage } from './replayPage.js';
-import { addGame, emptyShow, liveStage, parseCasters, parseGame, parseShow, parseStage, pickOne, pickVersus, removeGame, sceneProblem, setMvp, showVersion, stageLeft, swapBuilds, swapGame, swapKey, swapSides, swapStory, turnGame, type Builds, type GameTeam, type Show, type Side, type Stage, type Story } from './show.js';
+import { addGame, emptyShow, liveStage, parseCasters, parseGame, parseShow, parseStage, pickOne, pickVersus, removeGame, sceneProblem, setMvp, showVersion, stageLeft, swapBuilds, swapFight, swapGame, swapKey, swapSides, swapStory, turnGame, type Builds, type Fight, type GameTeam, type Show, type Side, type Stage, type Story } from './show.js';
 
 /** What a match's spectator adds to the room while it runs. */
 export type RoomSession = Pick<ControlHandlers, 'state' | 'command'> & Required<Pick<ControlHandlers, 'obs' | 'overlay'>> & {
@@ -36,14 +36,14 @@ export interface RoomOptions {
   idleCheck?: () => Promise<{ facts: CheckFacts; done(): void }>;
 }
 
-const SCENE_NAMES = { live: 'Live match', soon: 'Starting soon', casters: 'Casters', matchup: 'Match-up', key: 'Key players', break: 'Break', result: 'Game result', story: 'Turning points', builds: 'Builds', versus: 'Build against build', timeline: 'Build timeline', mvp: 'MVP', winner: 'Series winner' } as const;
+const SCENE_NAMES = { live: 'Live match', soon: 'Starting soon', casters: 'Casters', matchup: 'Match-up', key: 'Key players', break: 'Break', result: 'Game result', story: 'Turning points', fight: 'Team fight', builds: 'Builds', versus: 'Build against build', timeline: 'Build timeline', mvp: 'MVP', winner: 'Series winner' } as const;
 const LOOK_MS = 1000;
 /** How long the strip with the casters' names stays over the match. */
 const NAMES_MS = 12_000;
 /** How long the souls lead or the head to head stays over the match. */
 const STRIP_MS = 20_000;
 const mmss = (sec: number) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
-const NOTHING = { bar: null, card: null, popups: [], items: [], feed: [], map: null, mapBase: null, strip: null };
+const NOTHING = { bar: null, card: null, popups: [], items: [], fight: null, feed: [], map: null, mapBase: null, strip: null };
 /** Over the live match for a while: the souls lead so far, two players side by side, or one player's items. */
 type Strip = { kind: 'lead' } | { kind: 'build'; one: unknown } | ({ kind: 'duel' } & Record<Side, number>);
 
@@ -193,9 +193,12 @@ export class Room {
   /** How the match went, for Turning points: the one last shown, or after a restart the one last put on stream. */
   private storyNow(): Story | null { this.look(); return this.seen ? this.seen.score.story ?? null : this.show.story; }
 
+  /** The fights to choose from: those of the match last shown, or after a restart the one last put on stream. */
+  private fightsNow(): Fight[] { this.look(); return this.seen ? this.seen.score.fights ?? [] : this.show.fight ? [this.show.fight] : []; }
+
   private games() {
     const lineup = this.lineup();
-    return { show: this.show, lineup, pool: this.pool(), builds: this.buildsNow(), seen: this.seen && { ...this.seen.score, builds: undefined, recorded: this.seen.recorded } };
+    return { show: this.show, lineup, pool: this.pool(), builds: this.buildsNow(), fights: this.fightsNow(), seen: this.seen && { ...this.seen.score, builds: undefined, fights: undefined, recorded: this.seen.recorded } };
   }
 
   /**
@@ -234,10 +237,10 @@ export class Room {
     // Each form sends its own fields only: the setup's leaves the event and round as they are, and the scenes' the teams.
     // `swapped`: the teams changed sides, so the games they won change with them.
     const { swapped, ...typed } = body as Record<string, unknown>;
-    this.keep({ ...this.show, ...(swapped ? { games: this.show.games.map(swapGame), key: swapKey(this.show.key), story: swapStory(this.show.story), builds: swapBuilds(this.show.builds) } : {}), ...typed });
+    this.keep({ ...this.show, ...(swapped ? { games: this.show.games.map(swapGame), key: swapKey(this.show.key), story: swapStory(this.show.story), builds: swapBuilds(this.show.builds), fight: swapFight(this.show.fight) } : {}), ...typed });
     // Between matches the last one's score belongs to the teams as they were; during one the setup is put right for it.
     if (swapped && !this.session) { this.look(); this.score = null; }
-    if (swapped && this.seen && (!this.session || this.seen.from !== this.match)) this.seen = { ...this.seen, score: { ...swapSides(this.seen.score), story: swapStory(this.seen.score.story ?? null), builds: swapBuilds(this.seen.score.builds ?? null) } };
+    if (swapped && this.seen && (!this.session || this.seen.from !== this.match)) this.seen = { ...this.seen, score: { ...swapSides(this.seen.score), story: swapStory(this.seen.score.story ?? null), builds: swapBuilds(this.seen.score.builds ?? null), fights: this.seen.score.fights?.map((f) => swapFight(f)!) } };
   }
   /** `scene`: the one that will be on stream with it. */
   private keep(show: unknown, scene = this.stage.scene) {
@@ -293,6 +296,12 @@ export class Room {
       // Nothing chosen: put back on what was shown there last.
       const again = next.scene === 'versus' ? body.versus === undefined : next.scene === 'timeline' && body.one === undefined;
       if (!again) show = { ...show, builds: now && { ...now, versus: next.scene === 'versus' ? pickVersus(body.versus, now) : null, one: next.scene === 'timeline' ? pickOne(body.one, now) : null } };
+    }
+    if (next.scene === 'fight') {
+      // `fight`: when it began, as in the list. Without it, the newest.
+      const all = this.fightsNow(); const fight = body.fight === undefined ? all.at(-1) ?? show.fight : all.find((f) => f.t === body.fight) ?? null;
+      if (!fight && body.fight !== undefined) throw new Error("Team fight: that fight isn't in the list any more. Choose another.");
+      show = { ...show, fight };
     }
     if (next.scene === 'story') show = { ...show, story: this.storyNow() };
     const problem = sceneProblem(next.scene, show);
