@@ -1,8 +1,8 @@
 // Builds the desktop app and puts it together for other observers: a folder, and a zip of it.
 //   node app/scripts/package.mjs [--live-events <live-events.exe>] [--no-zip]
 // It makes observer.exe (bundle-observer.mjs) and the window (cargo, app/src-tauri), and takes live-events.exe from
-// app/build (app/live-events/build.mjs makes it) unless --live-events names one. Out: app/dist/Deadlock Observer/ and
-// app/dist/deadlock-observer-<version>-windows-x64.zip. Nobody's API key is in either: the app keeps the one a user
+// app/build (app/live-events/build.mjs makes it) unless --live-events names one. Out: app/dist/Castlock/ and
+// app/dist/castlock-<version>-windows-x64.zip. Nobody's API key is in either: the app keeps the one a user
 // types in that user's own app data.
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -15,7 +15,7 @@ const appDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const root = resolve(appDir, '..');
 const build = join(appDir, 'build');
 const version = JSON.parse(readFileSync(join(appDir, 'src-tauri', 'tauri.conf.json'), 'utf8')).version;
-const name = 'Deadlock Observer';
+const name = 'Castlock';
 const out = join(appDir, 'dist', name);
 
 const liveEvents = resolve(values['live-events'] ?? join(build, 'live-events.exe'));
@@ -36,7 +36,7 @@ run('cargo', ['build', '--release'], join(appDir, 'src-tauri'));
 
 rmSync(out, { recursive: true, force: true });
 mkdirSync(join(out, 'web'), { recursive: true });
-copyFileSync(join(appDir, 'src-tauri', 'target', 'release', 'deadlock-observer.exe'), join(out, `${name}.exe`));
+copyFileSync(join(appDir, 'src-tauri', 'target', 'release', 'castlock.exe'), join(out, `${name}.exe`));
 copyFileSync(join(build, 'observer.exe'), join(out, 'observer.exe'));
 copyFileSync(liveEvents, join(out, 'live-events.exe'));
 copyFileSync(join(build, 'cloudflared.exe'), join(out, 'cloudflared.exe'));
@@ -44,18 +44,18 @@ cpSync(join(root, 'web', 'control'), join(out, 'web', 'control'), { recursive: t
 copyFileSync(join(root, 'LICENSE'), join(out, 'LICENSE.txt'));
 
 const notices = [
-  'Deadlock Observer is MIT licensed (LICENSE.txt). It contains other people\'s work, under these licences:',
+  'Castlock is MIT licensed (LICENSE.txt). It contains other people\'s work, under these licences:',
   '',
   '== live-events.exe ==',
   'A Windows build of live-events from deadlock-api (https://github.com/deadlock-api/deadlock-api), with two small',
-  'changes for Windows (app/live-events/patch.mjs in the Deadlock Observer repository). Its licence:',
+  'changes for Windows (app/live-events/patch.mjs in the Castlock repository). Its licence:',
   '',
   readFileSync(leLicense, 'utf8').trim(),
   '',
   'It is built from Rust crates under the MIT and/or Apache-2.0 licences (`cargo tree` in deadlock-api lists them).',
   '',
   '== observer.exe ==',
-  `The Deadlock Observer code, packed into Node.js ${process.version} (https://nodejs.org) as a single executable. Node.js is`,
+  `The Castlock code, packed into Node.js ${process.version} (https://nodejs.org) as a single executable. Node.js is`,
   'MIT licensed: Copyright Node.js contributors. All rights reserved. It includes third-party code under the licences',
   `listed in https://github.com/nodejs/node/blob/${process.version}/LICENSE.`,
   '',
@@ -75,7 +75,7 @@ const notices = [
 writeFileSync(join(out, 'THIRD-PARTY-NOTICES.txt'), notices.join('\r\n'));
 
 const readme = [
-  `${name} ${version}`,
+  `${name} ${version} (called Deadlock Observer up to 0.1.9)`,
   '',
   'The standalone spectator for Deadlock PUG matches, in a window: it follows a match through its broadcast telemetry',
   '(about 20 seconds ahead of the picture) and moves the observer client\'s camera, with a control room for staff.',
@@ -112,7 +112,7 @@ const mb = (f) => `${(statSync(f).size / 1048576).toFixed(1)} MB`;
 for (const f of [`${name}.exe`, 'observer.exe', 'live-events.exe']) console.log(`  ${f.padEnd(24)} ${mb(join(out, f))}`);
 
 if (!values['no-zip']) {
-  const zip = join(appDir, 'dist', `deadlock-observer-${version}-windows-x64.zip`);
+  const zip = join(appDir, 'dist', `castlock-${version}-windows-x64.zip`);
   rmSync(zip, { force: true });
   // Windows' own tar writes zip files (-a picks the format from the name).
   run('tar', ['-a', '-c', '-f', zip, '-C', dirname(out), basename(out)]);

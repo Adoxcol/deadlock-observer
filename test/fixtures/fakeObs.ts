@@ -25,11 +25,13 @@ export class FakeObs {
   transforms: Record<string, unknown>[] = [];
   /** How long a clip lasts (ms), files OBS can't open, and whether it says when a clip ends. */
   clipMs = 10_000; missing: string[] = []; saysEnded = true;
+  /** Settings changed through the client, by `category/name`; they win over the ones above. `busy`: streaming or recording. */
+  profile: Record<string, string> = {}; busy: 'stream' | 'record' | null = null;
   /** Requests that are refused. */
   refuses: string[] = [];
   cursor = 0; // ms, as last set
   /** Source kinds it has, buttons pressed, and what a pressed button or a browser source's address sets off. */
-  kinds = ['image_source', 'ffmpeg_source', 'text_gdiplus_v3', 'text_ft2_source_v2', 'browser_source'];
+  kinds = ['image_source', 'ffmpeg_source', 'text_gdiplus_v3', 'text_ft2_source_v2', 'browser_source', 'game_capture'];
   pressed: string[] = []; onPage: (url: string) => void = () => {};
   /** The sources on stream now. */
   active: string[] = [];
@@ -97,6 +99,12 @@ export class FakeObs {
     const answer = (responseData?: unknown) => this.send(sock, { op: 7, d: { requestType: type, requestId, requestStatus: { result: true, code: 100 }, responseData } });
     const refuse = (code: number, comment: string) => this.send(sock, { op: 7, d: { requestType: type, requestId, requestStatus: { result: false, code, comment } } });
     if (this.refuses.includes(type)) refuse(600, 'made up to fail');
+    else if (type === 'GetProfileParameter' && `${q.parameterCategory}/${q.parameterName}` in this.profile) answer({ parameterValue: this.profile[`${q.parameterCategory}/${q.parameterName}`], defaultParameterValue: null });
+    else if (type === 'SetProfileParameter') { this.profile[`${q.parameterCategory}/${q.parameterName}`] = q.parameterValue; answer(); }
+    else if (type === 'GetSceneItemList') answer({ sceneItems: (this.items.get(q.sceneName) ?? []).map((sourceName) => ({ sourceName })) });
+    else if (type === 'GetStreamStatus') answer({ outputActive: this.busy === 'stream' });
+    else if (type === 'GetRecordStatus') answer({ outputActive: this.busy === 'record' });
+    else if (type === 'StopReplayBuffer') { this.buffer = 'stopped'; answer(); this.event('ReplayBufferStateChanged', { outputActive: false, outputState: 'OBS_WEBSOCKET_OUTPUT_STOPPED' }); }
     else if (type === 'GetProfileParameter') answer({ parameterValue: q.parameterName === 'Mode' ? 'Advanced' : q.parameterCategory === 'AdvOut' ? this.bufferSec : '20', defaultParameterValue: null });
     else if (type === 'GetSceneList') answer({ currentProgramSceneName: this.scene, scenes: this.scenes.map((sceneName) => ({ sceneName })) });
     else if (type === 'GetReplayBufferStatus') this.buffer === 'unavailable' ? refuse(604, 'Replay buffer is not available.') : answer({ outputActive: this.buffer === 'active' });

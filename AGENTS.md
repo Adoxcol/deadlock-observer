@@ -1,4 +1,4 @@
-# Deadlock Observer
+# Castlock
 
 This repository is independent of the PUG platform. Keep it runnable without a web server, database, Redis or Discord.
 

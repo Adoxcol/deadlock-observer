@@ -575,10 +575,13 @@ const OVER = {
   lead(root, { story: s }, show) {
     const lead = Math.round((s.souls.amber - s.souls.sapphire) / 100) * 100; const side = lead < 0 ? 'sapphire' : 'amber';
     const name = el('sc-name', lead ? nameOf(show, side, SIDES.find(([x]) => x === side)[1]) : 'Level');
-    root.replaceChildren(el('sc-lead', el('sc-lead-what', el('sc-best', 'Souls lead'), ...(s.best.amber || s.best.sapphire ? [el('sc-line', 'Biggest leads'), el('sc-chips', ...SIDES.flatMap(([x]) => (s.best[x] ? [num(`sc-${x}`, souls(s.best[x].lead))] : [])))] : [])),
+    // The souls change all the time: the strip itself stays, or it would rise into view again with each change.
+    let strip = root.querySelector('.sc-lead');
+    if (!strip) { strip = el('sc-lead'); root.replaceChildren(strip); }
+    strip.replaceChildren(el('sc-lead-what', el('sc-best', 'Souls lead'), ...(s.best.amber || s.best.sapphire ? [el('sc-line', 'Biggest leads'), el('sc-chips', ...SIDES.flatMap(([x]) => (s.best[x] ? [num(`sc-${x}`, souls(s.best[x].lead))] : [])))] : [])),
       leadGraph(s, { w: 800, h: 250, box: { left: 72, right: 24, top: 18, bottom: 44 }, size: 25, rows: 4.5, marks: s.marks }),
       el(`sc-lead-now ${lead ? `sc-${side}` : 'sc-even'}`, name, num('', lead ? `+${souls(Math.abs(lead))}` : '0'),
-        el('sc-line', `${souls(s.souls[side])} to ${souls(s.souls[other(side)])}`), el('sc-line', s.changes === 1 ? '1 lead change' : `${s.changes || 'No'} lead changes`))));
+        el('sc-line', `${souls(s.souls[side])} to ${souls(s.souls[other(side)])}`), el('sc-line', s.changes === 1 ? '1 lead change' : `${s.changes || 'No'} lead changes`)));
     fit(name, 34, 18, 44);
   },
   duel(root, d, show) {

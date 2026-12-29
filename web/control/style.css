@@ -337,10 +337,16 @@ body.stale :is(.camera, .clips, .pieces, #scenes-row) { opacity: .4; filter: gra
 
 /* ---------- Scenes ---------- */
 
-#check-dialog { width: min(600px, calc(100vw - 24px)); max-height: calc(100vh - 40px); overflow: hidden auto; }
-#ck-sum { margin: 6px 0 12px; font-weight: 600; color: var(--text); }
-#ck-sum[data-kind="bad"] { color: var(--danger-text); }
-#ck-sum[data-kind="warn"] { color: var(--warn); }
+#check-dialog, #os-dialog { width: min(600px, calc(100vw - 24px)); max-height: calc(100vh - 40px); overflow: hidden auto; }
+:is(#ck-sum, #os-sum) { margin: 6px 0 12px; font-weight: 600; color: var(--text); }
+:is(#ck-sum, #os-sum)[data-kind="bad"] { color: var(--danger-text); }
+:is(#ck-sum, #os-sum)[data-kind="warn"] { color: var(--warn); }
+:is(#os-sum, #os-list):empty { display: none; }
+.os-adds { margin: 0; padding-left: 22px; display: grid; gap: 6px; }
+#os-before, #os-pass { display: grid; gap: 10px; }
+:is(#os-before, #os-pass)[hidden] { display: none; }
+#os-pass { margin-bottom: 14px; }
+#gate-obs { margin-top: 14px; }
 .ck-list { list-style: none; margin: 0 0 14px; padding: 0; }
 .ck-list li { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 12px; padding: 10px 0; border-top: 1px solid var(--line-soft); }
 .ck-list li > div { display: grid; gap: 2px; overflow-wrap: anywhere; }

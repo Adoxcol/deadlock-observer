@@ -111,9 +111,21 @@ describe('desktop updates', () => {
     expect(() => feedNotes('9.9.9')).toThrow(/No entry/);
   });
 
+  it('updates a copy installed under the old name in place, with its data', () => {
+    const conf = JSON.parse(readFileSync('app/src-tauri/tauri.conf.json', 'utf8')); const nsi = readFileSync('app/scripts/setup.nsi', 'utf8');
+    expect(conf.productName).toBe('Castlock');
+    // The settings, recordings and key are in a folder named after this, and an old copy looks for updates here.
+    expect(conf.identifier).toBe('com.deadlockpugs.observer');
+    expect(conf.plugins.updater.endpoints).toEqual(['https://github.com/Adoxcol/deadlock-observer/releases/latest/download/latest.json']);
+    expect(nsi).toContain('InstallDirRegKey HKCU "Software\\DeadlockPugs\\Observer" "InstallDir"');
+    expect(nsi).toContain('Uninstall\\DeadlockObserver" "DisplayName" "Castlock"');
+    for (const old of ['$INSTDIR\\Deadlock Observer.exe', '$DESKTOP\\Deadlock Observer.lnk', '$SMPROGRAMS\\Deadlock Observer\\Deadlock Observer.lnk']) expect(nsi).toContain(`Delete "${old}"`);
+    expect(nsi.match(/!insertmacro RemoveOldName/g)).toHaveLength(2);
+  });
+
   it('produces a version-specific stable Windows feed and refuses unsigned/prerelease entries', () => {
     const manifest = updateManifest('0.1.2', 'signed-fixture', 'notes');
-    expect(manifest.platforms['windows-x86_64'].url).toBe('https://github.com/Adoxcol/deadlock-observer/releases/download/v0.1.2/Deadlock-Observer-0.1.2-Setup.exe');
+    expect(manifest.platforms['windows-x86_64'].url).toBe('https://github.com/Adoxcol/deadlock-observer/releases/download/v0.1.2/Castlock-0.1.2-Setup.exe');
     expect(() => updateManifest('0.1.2-beta', 'sig', '')).toThrow();
     expect(() => updateManifest('0.1.2', '', '')).toThrow();
   });

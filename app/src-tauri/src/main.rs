@@ -1,4 +1,4 @@
-//! Deadlock Observer: a small window around the standalone spectator, for staff who'd rather not use a terminal.
+//! Castlock: a small window around the standalone spectator, for staff who'd rather not use a terminal.
 //!
 //! It runs `observer.exe start --app` (the observer, packaged with Node.js) from its own folder, shows its log, and puts
 //! the launcher's questions up as buttons. The observer starts the bundled `live-events.exe` (a Windows build of
@@ -306,7 +306,7 @@ impl RunLog {
         old.sort();
         for gone in old.iter().take(old.len().saturating_sub(KEEP_RUN_LOGS - 1)) { let _ = std::fs::remove_file(gone); }
         let log = RunLog(Arc::new(Mutex::new(std::fs::File::create(dir.join(format!("app-{now:010}.log"))).ok())));
-        log.line(&format!("Deadlock Observer {} (times are UTC)", env!("CARGO_PKG_VERSION")));
+        log.line(&format!("Castlock {} (times are UTC)", env!("CARGO_PKG_VERSION")));
         log
     }
 
@@ -425,7 +425,7 @@ async fn open_room(window: Window, app: AppHandle, url: String) -> Result<(), St
         return room.set_focus().map_err(|e| e.to_string());
     }
     let mut room = WebviewWindowBuilder::new(&app, "room", WebviewUrl::External(parsed))
-        .title("Control room · Deadlock Observer")
+        .title("Control room · Castlock")
         .inner_size(1440.0, 880.0)
         .min_inner_size(640.0, 480.0)
         .background_color(tauri::window::Color(12, 10, 8, 255));

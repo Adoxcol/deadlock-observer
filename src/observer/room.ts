@@ -3,6 +3,8 @@ import { runCheck, type CheckFacts, type CheckItem } from './check.js';
 import { CONTROL_ROOM, ControlServer, type ControlHandlers } from './control.js';
 import { gameArt, portraitSource, type GameArt } from './portraits.js';
 import type { MatchScore } from './overlay.js';
+import { OBS_DEFAULT_ADDRESS, obsAddress } from './obs.js';
+import { notReached, reachObs, setUpObs, type Login, type SetupResult } from './obsSetup.js';
 import { ReplayPage } from './replayPage.js';
 import { addGame, emptyShow, liveStage, parseCasters, parseGame, parseShow, parseStage, pickOne, pickVersus, removeGame, sceneProblem, setMvp, showVersion, stageLeft, swapBuilds, swapFight, swapGame, swapKey, swapSides, swapStory, turnGame, type Builds, type Fight, type GameTeam, type Show, type Side, type Stage, type Story } from './show.js';
 
@@ -33,6 +35,8 @@ export interface RoomOptions {
   stage?: Stage;
   onStage?: (stage: Stage) => void;
   /** What the pre-show check looks at between matches; `done` closes what it opened for that. */
+  /** The OBS connection the launcher keeps, and the one in this PC's own OBS (obsSetup.ts), for Set up OBS. */
+  obsLogin?: { kept(): Login | null; keep(login: Login): void; own(): Login | null };
   idleCheck?: () => Promise<{ facts: CheckFacts; done(): void }>;
 }
 
@@ -73,6 +77,7 @@ export class Room {
   /** When the overlay's page last asked for something to draw. */
   private overlayAsked: number | null = null;
   private checking: Promise<CheckItem[]> | null = null;
+  private settingUp = false;
 
   constructor(readonly o: RoomOptions) {
     this.art = gameArt(o.apiUrl);
@@ -98,6 +103,7 @@ export class Room {
           return this.session.command(line);
         },
         obs: (login) => { if (!this.session) throw new Error('OBS connects once a match is being observed.'); this.session.obs(login); },
+        obsSetup: (login) => this.setUpObs(login),
         show: { get: () => this.show, set: (body) => { this.setShow(body); this.say(this.setupLine()); } },
         game: { get: () => this.games(), set: (body) => this.setGames(body as Record<string, unknown>) },
         scene: (body) => this.putOn(body as Record<string, unknown>),
@@ -224,6 +230,35 @@ export class Room {
     if (this.session || !this.o.idleCheck) throw new Error('nothing to look at');
     const { facts, done } = await this.o.idleCheck();
     try { return await look(facts); } finally { done(); }
+  }
+
+  /** Set up OBS: over a connection of its own, so it works between matches too. */
+  private async setUpObs({ address, password }: { address: string | null; password: string | null }): Promise<SetupResult> {
+    const now = () => (this.session ? this.session.state() : this.kept?.state()) as { gate?: unknown; obs?: { replay?: { playing?: unknown } } } | undefined;
+    if (this.settingUp) throw new Error('OBS is being set up already.');
+    if (now()?.gate) throw new Error('Wait for the roster check.');
+    if (now()?.obs?.replay?.playing) throw new Error('A replay is on stream. Go back to live first.');
+    const at = address === null ? null : obsAddress(address);
+    if (address !== null && !at) throw new Error('Type the address as host:port, for example 127.0.0.1:4455.');
+    this.settingUp = true;
+    try {
+      const kept = this.o.obsLogin?.kept() ?? null; const own = this.o.obsLogin?.own() ?? null;
+      // Typed ones first. Only a password: for the OBS that was asked before, which is the one kept or this PC's own.
+      const where = at ?? kept?.address ?? own?.address ?? OBS_DEFAULT_ADDRESS;
+      const tries: Login[] = password !== null ? [{ address: where, password }] : [kept, own].filter((l): l is Login => !!l && (at === null || l.address === at));
+      if (!tries.length) tries.push({ address: where, password: null });
+      const got = await reachObs(tries);
+      if (!('obs' in got)) return notReached(got.refused);
+      const { obs, login } = got;
+      try {
+        this.o.obsLogin?.keep(login);
+        const result = await setUpObs(obs, login.address, { overlayUrl: this.server.overlayUrl, page: this.replayPage, log: (l) => this.say(l) });
+        // The match's own connection is left alone when it is this one already.
+        const used = this.session?.check?.().obs;
+        if (this.session && !(used?.status.state === 'connected' && used.address === login.address)) this.session.obs(login);
+        return result;
+      } finally { obs.stop(); }
+    } finally { this.settingUp = false; }
   }
 
   /** A line for the connected screens. */

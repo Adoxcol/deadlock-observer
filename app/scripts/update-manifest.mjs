@@ -12,7 +12,7 @@ export function updateManifest(version, signature, notes) {
     version, notes,
     platforms: { 'windows-x86_64': {
       signature: signature.trim(),
-      url: `https://github.com/Adoxcol/deadlock-observer/releases/download/v${version}/Deadlock-Observer-${version}-Setup.exe`,
+      url: `https://github.com/Adoxcol/deadlock-observer/releases/download/v${version}/Castlock-${version}-Setup.exe`,
     } },
   };
 }
@@ -36,6 +36,6 @@ export function signInstaller(root, installer, version) {
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
   const version = JSON.parse(readFileSync(join(root, 'app/src-tauri/tauri.conf.json'), 'utf8')).version;
-  signInstaller(root, join(root, 'app/dist', `Deadlock-Observer-${version}-Setup.exe`), version);
+  signInstaller(root, join(root, 'app/dist', `Castlock-${version}-Setup.exe`), version);
   console.log('Signed installer and generated app/dist/latest.json');
 }

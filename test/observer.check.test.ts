@@ -36,7 +36,7 @@ describe('the pre-show check (check.ts)', () => {
     bad(items(facts({}, { buffer: 'stopped' })), 'buffer', 'bad', /Start Replay Buffer/);
     bad(items(facts({}, { bufferSec: 20 })), 'buffer', 'warn', /45 s/);
     bad(items(facts({}, { bufferNextSec: 90 })), 'buffer', 'warn', /Stop and start/);
-    bad(items(facts({}, { scenes: ['Game'] })), 'replays', 'warn', /Set up replays/);
+    bad(items(facts({}, { scenes: ['Game'] })), 'replays', 'warn', /Set up OBS/);
     bad(items(facts(), { found: 'no' }), 'overlay', 'bad', /1920 wide/);
     bad(items(facts(), { found: 'other', name: 'Old one' }), 'overlay', 'bad', /"Old one"/);
     bad(items(facts(), { found: 'hidden', name: 'Overlay' }), 'overlay', 'warn', /"Game"/);
@@ -46,7 +46,7 @@ describe('the pre-show check (check.ts)', () => {
   it('says what waits on OBS, and what waits on a match', () => {
     const r = items(facts({}, { state: 'refused', note: 'OBS refused the password', buffer: null, scenes: [] }));
     expect(states(r)).toMatchObject({ obs: 'bad', overlay: 'off', buffer: 'off', replays: 'off', game: 'ok' });
-    expect(items(facts({ obs: null })).obs!.fix).toMatch(/Connect OBS/);
+    expect(items(facts({ obs: null })).obs!.fix).toMatch(/Set up OBS/);
     const idle = items(facts({ match: false, delay: null, game: 'playing' }, { buffer: 'stopped' }));
     expect(states(idle)).toMatchObject({ delay: 'off', game: 'off', buffer: 'ok' }); expect(idle.buffer!.text).toMatch(/Starts with the match/);
     const away = facts(); away.obs!.address = '192.168.1.5:4455'; expect(items(away).overlay!.state).toBe('off');

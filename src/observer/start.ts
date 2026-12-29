@@ -15,6 +15,7 @@ import { cfgDir, CUT_CFG, CUT_KEY, foreignFiles, installKeybinds, KEYBINDS_CFG, 
 import { NetconLink } from './netcon.js';
 import { lookAtObs } from './check.js';
 import { obsAddress } from './obs.js';
+import { ownObsLogin } from './obsSetup.js';
 import { keepGameLog } from './report.js';
 import { DEFAULT_PROFILE, loadProfile } from './profiles.js';
 import { isBroadcastHost } from './record.js';
@@ -649,6 +650,11 @@ async function launch(o: StartOptions, s: ObserverSettings, feed: Feed): Promise
     show, onShow: (next) => saveShow(showPath, next),
     renders: join(dirname(o.settingsPath), 'observer-renders'),
     stage: loadStage(stagePath), onStage: (next) => saveStage(stagePath, next),
+    obsLogin: {
+      kept: () => (s.obsAddress ? { address: s.obsAddress, password: s.obsPassword } : null),
+      keep: (l) => { s.obsAddress = l.address; s.obsPassword = l.password; saveSettings(o.settingsPath, s); },
+      own: () => ownObsLogin(process.env.APPDATA),
+    },
     idleCheck: async () => {
       // Someone may be playing: then the console is left alone, as the spectator does until the roster check.
       const at = game ? await game.poll() : null;

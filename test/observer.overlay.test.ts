@@ -12,7 +12,7 @@ import { runSpectate } from '../src/observer/spectate.js';
 import { Room } from '../src/observer/room.js';
 import { addGame, emptyShow, liveStage, loadShow, loadStage, MAX_LOGO, parseCasters, parseShow, parseStage, removeGame, saveShow, saveStage, sceneProblem, seriesWinner, setMvp, showVersion, stageLeft, swapGame, turnGame, type Game, type Show, type Stage } from '../src/observer/show.js';
 // @ts-expect-error a plain page script, without types
-import { bestPlayer, breakable, camSpaces } from '../web/control/scenes.js';
+import { bestPlayer, breakable, camSpaces, overStage } from '../web/control/scenes.js';
 import { syntheticRecording } from './fixtures/observerSynthetic.js';
 
 // SYNTHETIC TEST DATA only: made-up heroes, and the synthetic match (fixtures) for a whole run.
@@ -459,6 +459,37 @@ describe('scenes (show.ts)', () => {
       expect(loadStage(path, 24 * 3600_000)).toEqual(liveStage());
       for (const text of ['{ nope', 'null', '{"scene":"x","endsAt":null,"at":1000}']) { writeFileSync(path, text); expect(loadStage(path, 2000)).toEqual(liveStage()); }
     } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+});
+
+describe('a strip over the live match (scenes.js)', () => {
+  /** As much of a page as the strips need. */
+  class Node {
+    className = ''; textContent = ''; style = {}; dataset: Record<string, string> = {}; kids: unknown[] = []; scrollWidth = 0; clientWidth = 1; offsetHeight = 0;
+    classList = { add: () => {} };
+    append(...kids: unknown[]) { this.kids.push(...kids); }
+    replaceChildren(...kids: unknown[]) { this.kids = kids; }
+    setAttribute() {}
+    querySelector(sel: string): Node | null {
+      for (const k of this.kids) if (k instanceof Node) { const hit = k.className.split(' ').includes(sel.slice(1)) ? k : k.querySelector(sel); if (hit) return hit; }
+      return null;
+    }
+    get text(): string { return this.textContent + this.kids.map((k) => (k instanceof Node ? k.text : String(k))).join(' '); }
+  }
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('keeps the souls lead in place while the souls change, so it rises into view once', () => {
+    vi.stubGlobal('document', { createElement: () => new Node(), createElementNS: () => new Node() });
+    const root = new Node(); const draw = overStage(root as never); const show = emptyShow();
+    const lead = (amber: number) => ({ kind: 'lead', story: { points: [[0, 0], [60, amber - 9000]], souls: { amber, sapphire: 9000 }, best: { amber: { t: 60, lead: amber - 9000 }, sapphire: null }, marks: [], rejuv: [], changes: 0 } });
+    draw(lead(10_000), show); const first = root.querySelector('.sc-lead');
+    expect(first?.text).toContain('+1.0 k');
+    draw(lead(12_000), show);
+    expect(root.querySelector('.sc-lead')).toBe(first);
+    expect(first?.text).toContain('+3.0 k'); expect(first?.text).not.toContain('+1.0 k');
+    // Taken off and shown again, it rises anew.
+    draw(null, show); expect(root.querySelector('.sc-lead')).toBeNull();
+    draw(lead(12_000), show); expect(root.querySelector('.sc-lead')).not.toBe(first);
   });
 });
 
