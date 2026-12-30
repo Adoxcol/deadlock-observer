@@ -2,6 +2,17 @@
 // Updates window, what opens after an update, and the notes in the update feed (app/scripts/setup.mjs).
 export const CHANGELOG = [
   {
+    version: '0.2.3', date: '30 December 2026', title: 'Your look and match reports',
+    changes: [
+      'New "Your look" in the Menu: a colour for each team, your tournament\'s logo and up to four sponsor logos, on every scene and the live overlay. You see it in a preview before it goes on stream.',
+      'Team colours stay with their team when the sides swap. Dark colours are shown lighter so the text on them stays readable.',
+      'New "Match report" on the Stream tab: one picture of a finished game with the result, MVP, souls lead, key moments and builds. Copy it into Discord or save it. The app posts nothing itself.',
+      'Games finished in an older version have no souls lead, key moments or builds in their report.',
+      'New "Hero pictures" in the Menu: see which heroes have a large picture and drop in the missing ones. Replaced and removed pictures are kept in a folder named Replaced.',
+      'The new screens were checked with a recorded match, not yet in OBS or during a live match. Try them off stream first.',
+    ],
+  },
+  {
     version: '0.2.2', date: '30 December 2026', title: 'Winning team line-ups',
     changes: [
       'Game result now shows the winning team\'s six heroes standing together, with the score under the team name.',
