@@ -1,6 +1,6 @@
 [package]
 name = "castlock-app"
-version = "0.2.3"
+version = "0.2.4"
 description = "Castlock: the desktop app around the standalone spectator"
 edition = "2021"
 rust-version = "1.89"

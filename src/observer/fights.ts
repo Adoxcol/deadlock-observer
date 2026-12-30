@@ -61,6 +61,11 @@ export class FightLog {
   }
   between(from: number, to: number): Sample[] { return this.samples.slice(Math.max(0, this.index(from)), this.index(to) + 1); }
 
+  /** When the fight that isn't over at `time` began; null without one. */
+  going({ time, ended }: Pick<FightNow, 'time' | 'ended'>): number | null {
+    return ended ? null : fightGroups(this.story.killsUntil(time)).find((g) => time - g.last < RECAP_WAIT_SEC)?.from ?? null;
+  }
+
   /** The fights that are over at `time`: another kill could still go on with one that just ended. */
   over({ time, ended }: FightNow): KillGroup[] {
     return fightGroups(this.story.killsUntil(time)).filter((g) => (ended || time - g.last >= RECAP_WAIT_SEC)

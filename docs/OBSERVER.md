@@ -1139,13 +1139,17 @@ saved if at least 2 kills were on camera (`"clipKills"`, `--clip-kills`). When a
 - **Replays** (`instantReplay.ts`): **Set up replays** (`:replay setup`) adds one scene to OBS, **Observer Replay**, with a player and a
   REPLAY label, and changes no other scene. **Play replay** on a clip (`:replay <n>`) or **Play last** (`:replay last`) then shows it on
   stream, without sound, and goes back to the scene before it. **Back to live** (`:replay back`) ends it early. Host only, unless Phone replays is on; nothing plays by itself.
+  - You never choose **Observer Replay** in OBS yourself. If you did, the replay goes to the last other scene first and returns there. When OBS has shown
+    no other scene since Castlock connected, it asks you to choose the one with your game.
   - It starts about 3 s before the fight, or up to 8 s earlier than that, because OBS starts at a video keyframe.
   - **Fight replay** beside it (`:replay <n> fight`), or in the clips line for the newest one (`:replay last fight`), plays the clip, shows
     that fight's Team fight scene for 12 seconds and goes back to the live match. The scene goes on while the clip still hides the game.
     It is there for a saved clip of a fight of three kills or more, from 12 s after the fight's last kill on stream, when its
-    numbers are known. The clip's own kills say which fight it is. **Back to live** ends it at any point, and during the clip
+    numbers are known. The clip's own kills say which fight it is; while one of the clip's
+    fights isn't over yet, it waits instead of showing an earlier one. **Back to live** ends it at any point, and during the clip
     leaves the scene out. It needs Live match on stream. Another scene put on meanwhile stays, the automatic show waits for it, and no
-    clip is made of it. Host only. The change from clip to scene was tried on made-up OBS data only, not yet in a real OBS.
+    clip is made of it. Host only. Tried in a real OBS on 2026-12-30 with a recorded match: clip, scene and back, also
+    with Observer Replay chosen by hand before. Not yet during a live match.
   - **Slow** beside it (`:replay <n> slow`) plays it at half speed. It takes twice as long, and from a 30 fps clip it shows 15 new
     pictures a second.
   - The line above the clips says whether a fight comes meanwhile ("Fight in 9 s. The newest replay takes up to 23 s, or 46 s slow.").
@@ -1485,6 +1489,10 @@ The page is `web/control` (HTML, CSS and plain JavaScript: no build step, no dep
 of the address after `#`, which a browser never sends to a server, keeps it for the tab only and takes it out of the address
 bar; it asks for the token when it has none or the server refuses it. Its content security policy lets it load only its own
 files and talk only to this server, and every name on it goes in as text.
+
+A page left open while Castlock is updated loads itself again (`fresh.js`): every answer carries `X-Castlock-Pages`, a hash of the page
+files, and another one than at the page's first answer means an update. The control room, the caster page, the overlay and the replay
+page all do so. The control room waits while someone types or has a window open. Pages from before 0.2.4 don't have this yet.
 
 - **Top bar**: the game time on screen, the tabs (**Camera**, and **Stream** for the host), the scene on stream, the
   picture delay (yellow with "About" while it's only estimated) and **Menu**. When the camera isn't driving, a coloured label

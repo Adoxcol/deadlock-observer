@@ -1,5 +1,6 @@
 // The caster page: facts to talk about, and everyone's numbers. It asks for /api/caster only, which knows nothing the picture hasn't
 // shown yet (room.ts), and it can't change anything.
+import { keepFresh } from './fresh.js';
 import { called, dearest, el, kindBar, leadGraph, mmss, num, souls, unit, wear, whole } from './scenes.js';
 
 const $ = (id) => document.getElementById(id);
@@ -152,6 +153,7 @@ function draw() {
 async function ask() {
   try {
     const res = await fetch('/api/caster', { headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(8000) });
+    keepFresh(res);
     if (res.ok) { last = await res.json(); wrong = null; } else wrong = res.status === 401 ? 'This link no longer works. Ask the host for a new one.' : 'The observer has no answer right now. Trying again.';
   } catch { wrong = 'Not connected. Trying again.'; }
   draw(); setTimeout(ask, wrong ? 3000 : 1000);

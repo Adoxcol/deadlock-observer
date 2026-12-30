@@ -2,6 +2,8 @@
 // Between replays it waits with its cover on, so the next one starts with that. It goes on stream, so it never shows an
 // error, and without the observer it shows nothing: a cover that stays would hide the clip.
 
+import { keepFresh } from '/fresh.js';
+
 const $ = (id) => document.getElementById(id);
 const key = /(?:^#|&)key=([\w-]+)/.exec(location.hash)?.[1] ?? '';
 /** Longer than the observer holds an answer back. */
@@ -72,6 +74,7 @@ async function run() {
 }
 async function next() {
   const res = await fetch(`/api/overlay/replay?after=${encodeURIComponent(version)}`, { headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(TIMEOUT_MS) });
+  keepFresh(res);
   if (!res.ok) throw new Error(String(res.status));
   const answer = await res.json();
   if (answer.version !== version) { draw(answer.card); version = answer.version; }
