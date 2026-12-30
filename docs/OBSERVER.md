@@ -1040,13 +1040,16 @@ setup and the scenes go on working. Remote access and the log lines still end wi
 - `GET /api/game`: the setup, the match-up's players (`lineup`) and the match last shown (`seen`: its score at the picture, whether it has
   ended there, and who won when that's known). `POST` with `{"winner": "amber"|"sapphire", "time", "stats"}` adds a finished game (`time` in
   seconds; `stats` true: with the players' numbers), `{"remove": 0}` takes one off the list and `{"turn": 0}` gives it to the other team. This PC only.
+- `GET /api/report?game=0`: one game of that list with its story and builds, for the match report (below); without `game`, the match last shown. This PC only.
+- `GET /api/renders`: every playable hero with their file in the folder of hero pictures, and the files no hero has. `POST /api/renders/<hero id>` with a PNG, WebP or JPEG as the
+  body (12 MB at most) adds one; 409 when the hero has one, unless `?replace=1`. `POST /api/renders/<hero id>/remove` takes it off and `POST /api/renders/open` opens the folder. This PC only.
 - `POST /api/scene` with `{"scene": "live"|"soon"|"casters"|"matchup"|"key"|"break"|"result"|"story"|"mvp"|"winner", "seconds", "event", "round"}`: puts a scene on stream (below), this PC only. All
   but `scene` can be left out. `key` takes `"key": {"amber": 0, "sapphire": 0}` (places in `pool` of `GET /api/game`) and `mvp` takes
   `"mvp": {"side": "amber", "player": 0}` (a place in the last game's stats). `casters` takes up to four `"casters": [{"name", "role", "cam"}]`. `{"names": true}` alone shows the
   casters' names over the live match for 12 s, and `false` takes them off. `{"auto": "start"|"stop"|"hold"|"on"}` runs the automatic show, `{"auto": "go"|"skip"|"no", "scene"}` acts on
   the scene that is next (refused when another one is by now), `{"auto": "won", "side"}` says who won and `{"auto": "set", "settings"}` changes it; `stage.auto` of `GET /api/state` is how it stands. `{"strip": "lead"}` alone shows the souls lead over the live match for 20 s,
   `{"strip": "duel", "key": {"amber": 0, "sapphire": 2}}` two players side by side (places in `pool`), and `{"strip": null}` takes either off.
-- `GET /`, `/app.js`, `/style.css`, `/scenes.js`, `/scenes.css`: the control room page (below), without the token. It holds no data. Nothing else in its
+- `GET /`, `/app.js`, `/style.css`, `/scenes.js`, `/scenes.css` and the page's other files: the control room page (below), without the token. It holds no data. Nothing else in its
   folder is served.
 - `GET /hero/<hero id>/icon`, `/card`, `/gloat` and `/render`: a hero's portrait for the page, also without the token. An
   `<img>` can't send one, and a portrait is the same public art for everyone. `portraits.ts` fetches it from
@@ -1240,6 +1243,15 @@ browser opens; the page makes it a PNG of at most 256 px, and it shows at 46 px 
 suits best. It's all kept in `observer-match.json` beside the settings (not committed), for the next match and start; with `spectate
 --control` it lasts for the run.
 
+**Your look** (in **Menu**; host only) puts your tournament on every scene: a colour for each team, the tournament's logo and up to four sponsors' logos, with a preview
+beside them. The colours replace amber and sapphire on the bar, the cards, the kill feed, the minimap and the scenes; they are in **Match setup** too and move with their team when it
+changes sides. Black text sits on them, so a dark colour is shown lighter, and two that look almost the same get a warning. Starting soon and Break show every sponsor; the other scenes,
+and the badge above the player card in a live match (which can be turned off), show one at a time for 8 s. A logo that is hard to see on its background gets a light or dark plate. All of it is kept in `observer-match.json`.
+
+**Match report** (on the **Stream** tab; host only) makes one picture of a game to post yourself: who won and the series score, the MVP, the teams' kills, damage and souls, the souls
+lead with up to three key moments, and every player's numbers and items. Choose the game and the MVP, then **Copy picture** or **Save picture** (Downloads folder). It is drawn in the
+control room and sent nowhere. A game needs its players' stats for more than the result, and one confirmed with an older version has no moments or items.
+
 **Scenes** (the **Stream** tab; host only). A scene fills the whole page, in the same OBS source, so OBS needs no change:
 
 | Scene | Shows |
@@ -1342,7 +1354,9 @@ These change every few seconds. Where nobody's heroes are known, they are picked
 
 **Hero renders.** The API's largest hero picture is 280×380, soft when it fills a third of the screen. For the teams, the decoration, Key players and MVP put larger
 ones in a folder `observer-renders` beside the settings file: PNG, WebP or JPEG, a clear background, up to 12 MB, named after the hero (`Grey
-Talon.png`, `GreyTalon.webp`) or their ID (`17.png`). They show without a restart; a hero without one keeps the API's picture. The folder is not
+Talon.png`, `GreyTalon.webp`) or their ID (`17.png`). They show without a restart; a hero without one keeps the API's picture. **Hero pictures** in **Menu**
+(host only, `renders.ts`) does this for you: it shows which heroes have one, takes any number of dropped files, finds the hero by the file's name and asks when that isn't clear or the hero
+has one already. It warns about a picture without a clear background or under 700 px tall. Replaced and removed pictures are kept in the folder's `Replaced` folder. The folder is not
 committed: the art is Valve's, so check that you may use what you put there. About 1500 px tall is plenty for a 1080p stream.
 
 **Stats as graphics.** Bars in Game result and MVP are measured against the most in that game, and in Key players against the higher of the two.
@@ -1444,7 +1458,7 @@ files and talk only to this server, and every name on it goes in as text.
 - **Top bar**: the game time on screen, the tabs (**Camera**, **Stream** for the host, **Clips**), the scene on stream, the
   picture delay (yellow with "About" while it's only estimated) and **Menu**. When the camera isn't driving, a coloured label
   says why (paused, holding, disconnected). An answer to a press shows over the bar for a few seconds.
-- **Menu**: **Set up OBS**, **Pre-show check**, **Match setup**, **Copy OBS link** and **Remote room** (host only); **Too late** / **Too early**
+- **Menu**: **Set up OBS**, **Pre-show check**, **Match setup**, **Your look**, **Hero pictures**, **Copy OBS link** and **Remote room** (host only); **Too late** / **Too early**
   (`:cuts`); what the camera is doing, where the delay came from, how far telemetry runs ahead, the console, the cuts; and
   **Log and commands**.
 - **Camera, heroes** by team, from the newest telemetry: portrait, souls, ultimate ready, health. Each team's strip has its
@@ -1661,7 +1675,7 @@ Settled: an `-insecure` client can't use a lobby's spectator slot (the fourth ru
 
 `src/observer/` — `frames.ts`, `engagements.ts`, `scoring.ts`, `director.ts`, `planner.ts`, `camera.ts`, `profiles.ts`, `metrics.ts`,
 `run.ts`, `replay.ts`, `service.ts`, `access.ts`, the spectator agent's `netcon.ts`, `sync.ts`, `agent.ts`, `framing.ts`, `spectate.ts`, its control
-API `control.ts` with `upcoming.ts` for the coming fights and the cue (the control room page is `web/control`), `obs.ts` and `clips.ts` for OBS, `overlay.ts` for the stream overlay (its page is there too, and the scenes' drawing, `scenes.js`), `room.ts` for what stays up between matches, `story.ts` for the turning points, `fights.ts` for the fights, `show.ts` for its match setup, and its
+API `control.ts` with `upcoming.ts` for the coming fights and the cue (the control room page is `web/control`), `obs.ts` and `clips.ts` for OBS, `overlay.ts` for the stream overlay (its page is there too, and the scenes' drawing, `scenes.js`), `room.ts` for what stays up between matches, `story.ts` for the turning points, `fights.ts` for the fights, `show.ts` for its match setup, `renders.ts` for the hero pictures, and its
 launcher `start.ts` (with `gamelog.ts` for the game's log, `steam.ts` for Steam's folders and accounts, and `keybinds.ts` for the
 numpad fallback), `fetchtest.ts` for the broadcast download test, `relayproxy.ts` for download-ahead, and the `replay`,
 `spectate`, `start`, `keybinds`, `fetchtest` and `ahead` commands in `cli.ts`. `observer.cmd` at the repo root runs `start`, and `observer-fetchtest.cmd` runs `fetchtest`. The listener hook is in

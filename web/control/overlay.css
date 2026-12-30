@@ -13,8 +13,8 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: transparent;
 [hidden] { display: none !important; }
 #stage { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; transform-origin: 0 0; font-family: var(--sans); font-variant-numeric: tabular-nums; color: var(--ink); }
 /* --fill is set where --team is: set higher up it would have no colour to mix. */
-.amber { --team: #e8a33a; --fill: color-mix(in srgb, var(--team) var(--o), transparent); }
-.sapphire { --team: #7fb0f5; --fill: color-mix(in srgb, var(--team) var(--o), transparent); }
+.amber { --team: var(--team-amber, #e8a33a); --fill: color-mix(in srgb, var(--team) var(--o), transparent); }
+.sapphire { --team: var(--team-sapphire, #7fb0f5); --fill: color-mix(in srgb, var(--team) var(--o), transparent); }
 
 /* A scene fades in over the game and out again. */
 #scene { opacity: 0; transition: opacity .35s; }
@@ -188,3 +188,8 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: transparent;
 :is(.souls, .kills b, .mid, .lead, .rejuv, .level, .worth, .hp span, .ability .left, .kda, .small b, .spend b, .fight-won span, .fight-side > b, .fight-side > span:last-child) { font-stretch: 87%; }
 :is(.souls, .worth, .small b, .spend b, .fight-won span, .fight-side > span:last-child) small { margin-left: .06em; font-size: .62em; font-weight: 600; }
 .chip { padding: 5px 11px; background: var(--dark); color: #fff; font: 800 22px/1.2 var(--sans); }
+
+/* The tournament's logo and a sponsor's, over the player card (.sc-plated: scenes.css). */
+.brand { position: absolute; left: 40px; bottom: 278px; display: flex; gap: 8px; }
+#brand > * { position: relative; width: 150px; height: 66px; }
+#brand .sc-plated { padding: 8px 12px; }

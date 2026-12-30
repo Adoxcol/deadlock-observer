@@ -12,7 +12,8 @@ import { runSpectate } from '../src/observer/spectate.js';
 import { Room } from '../src/observer/room.js';
 import { addGame, emptyShow, liveStage, loadShow, loadStage, MAX_LOGO, parseCasters, parseShow, parseStage, removeGame, saveShow, saveStage, sceneProblem, seriesWinner, setMvp, showVersion, stageLeft, swapGame, turnGame, type Game, type Show, type Stage } from '../src/observer/show.js';
 // @ts-expect-error a plain page script, without types
-import { bestPlayer, breakable, camSpaces, overStage } from '../web/control/scenes.js';
+import { alike, bestPlayer, breakable, camSpaces, overStage, readable } from '../web/control/scenes.js';
+import { reportName, scoreAfter } from '../web/control/report.js';
 import { syntheticRecording } from './fixtures/observerSynthetic.js';
 
 // SYNTHETIC TEST DATA only: made-up heroes, and the synthetic match (fixtures) for a whole run.
@@ -245,7 +246,7 @@ const typed = (o: object = {}) => ({ bestOf: 3, amber: { name: '  Night   Shift 
 
 describe('match setup (show.ts)', () => {
   it('tidies what was typed, and drops the score without a series', () => {
-    expect(parseShow(typed())).toEqual({ event: null, round: null, bestOf: 3, amber: { name: 'Night Shift', logo: LOGO, wins: 1 }, sapphire: { name: null, logo: null, wins: 2 }, games: [], key: null, story: null, builds: null, fight: null, casters: [] });
+    expect(parseShow(typed())).toEqual({ event: null, round: null, bestOf: 3, amber: { name: 'Night Shift', logo: LOGO, colour: null, wins: 1 }, sapphire: { name: null, logo: null, colour: null, wins: 2 }, games: [], key: null, story: null, builds: null, fight: null, casters: [], brand: { logo: null, sponsors: [], live: true } });
     expect(parseShow(typed({ bestOf: null }))).toMatchObject({ bestOf: null, amber: { wins: 0 }, sapphire: { wins: 0 } });
     expect(parseShow(typed({ event: ' Night  Cup ', round: ' ' }))).toMatchObject({ event: 'Night Cup', round: null });
     expect(showVersion(parseShow(typed()))).toBe(showVersion(parseShow(typed())));
@@ -264,6 +265,21 @@ describe('match setup (show.ts)', () => {
     expect(amber({ wins: 2 })).toThrow(/Only one team can win 2/);
     for (const logo of ['https://example.com/a.png', 'data:image/svg+xml;base64,AAAA', 'data:text/html;base64,AAAA', 7]) expect(amber({ logo })).toThrow(/isn't a picture/);
     expect(amber({ logo: `data:image/png;base64,${'A'.repeat(MAX_LOGO)}` })).toThrow(/too large/);
+  });
+
+  it('takes team colours, a tournament logo and up to four sponsors', () => {
+    const amber = (colour: unknown) => parseShow(typed({ amber: { name: 'A', logo: null, wins: 0, colour } })).amber.colour;
+    expect(amber('#F07FC0')).toBe('#f07fc0'); expect(amber(null)).toBeNull();
+    for (const bad of ['red', '#fff', 'url(x)', 5]) expect(() => amber(bad)).toThrow(/colour/);
+    const brand = { logo: LOGO, sponsors: [LOGO, LOGO], live: false };
+    expect(parseShow(typed({ brand })).brand).toEqual(brand);
+    expect(() => parseShow(typed({ brand: { ...brand, sponsors: Array(5).fill(LOGO) } }))).toThrow(); expect(() => parseShow(typed({ brand: { ...brand, logo: 'https://example.com/a.png' } }))).toThrow();
+    expect(showVersion(parseShow(typed({ brand })))).not.toBe(showVersion(parseShow(typed())));
+  });
+
+  it('keeps black text readable on a team colour, and notices two that look the same', () => {
+    expect(readable('#7fb0f5')).toBe('#7fb0f5'); expect(readable('#101840')).not.toBe('#101840');
+    expect(alike('#e8a33a', '#e9a53d')).toBe(true); expect(alike('#e8a33a', '#7fb0f5')).toBe(false);
   });
 
   it('is kept in its file, and a broken file is reported', () => {
@@ -418,7 +434,7 @@ describe('the overlay\'s link (control.ts)', () => {
       const r = request({ host: '127.0.0.1', port, path, headers: { host: 'observer-remote.local', authorization: `Bearer ${auth}` } }, (res) => { res.resume(); resolve(res.statusCode); });
       r.on('error', reject); r.end();
     });
-    for (const path of ['/overlay', '/overlay.js', '/api/overlay', '/api/overlay/link', '/api/overlay/show', '/api/show', '/api/game', '/api/scene', '/api/check', '/overlay/replay', '/api/overlay/replay', '/icon/50', '/map']) for (const auth of [KEY, TOKEN]) expect(await status(path, auth)).toBe(403);
+    for (const path of ['/overlay', '/overlay.js', '/api/overlay', '/api/overlay/link', '/api/overlay/show', '/api/show', '/api/game', '/api/report', '/api/renders', '/api/renders/7', '/api/scene', '/api/check', '/overlay/replay', '/api/overlay/replay', '/icon/50', '/map']) for (const auth of [KEY, TOKEN]) expect(await status(path, auth)).toBe(403);
   });
 });
 
@@ -465,7 +481,7 @@ describe('scenes (show.ts)', () => {
 describe('a strip over the live match (scenes.js)', () => {
   /** As much of a page as the strips need. */
   class Node {
-    className = ''; textContent = ''; style = {}; dataset: Record<string, string> = {}; kids: unknown[] = []; scrollWidth = 0; clientWidth = 1; offsetHeight = 0;
+    className = ''; textContent = ''; style = { setProperty() {}, removeProperty() {} }; dataset: Record<string, string> = {}; kids: unknown[] = []; scrollWidth = 0; clientWidth = 1; offsetHeight = 0;
     classList = { add: () => {} };
     append(...kids: unknown[]) { this.kids.push(...kids); }
     replaceChildren(...kids: unknown[]) { this.kids = kids; }
@@ -644,6 +660,30 @@ describe('the room between matches (room.ts)', () => {
 
   const story = (o: object = {}) => ({ time: 1500, winner: null, souls: { amber: 30_000, sapphire: 20_000 }, points: [[0, 0], [1500, 10_000]], changes: 0, best: { amber: { lead: 10_000, t: 1500 }, sapphire: null }, rejuv: [],
     marks: [{ t: 900, side: 'amber', kind: 'walker', count: 1, kills: null, player: { name: 'Ana', heroId: 1, hero: 'Infernus' }, playerKills: null, sec: 120, before: 2000, after: 5000, gain: 3000, top: true, last: false }], ...o });
+
+  it('gives a game with its story and builds for the match report, to the host alone', async () => {
+    const builds = { time: 1500, amber: [{ name: 'Ana', heroId: 1, hero: 'Infernus', souls: 10, spent: 0, items: [], bought: [] }], sapphire: [] };
+    const { room, call } = await open();
+    expect(await call('/api/report')).toMatchObject({ status: 404 }); expect((await call('/api/report?game=0')).status).toBe(404);
+    room.attach(session({ score: () => score({ story: story(), builds }) }));
+    expect((await call('/api/report')).body).toMatchObject({ winner: null, time: 1500, story: { points: [[0, 0], [1500, 10_000]] }, builds: { amber: [{ name: 'Ana' }] } });
+    await call('/api/game', { winner: 'amber', time: 1500, stats: true });
+    expect((await call('/api/report?game=0')).body).toMatchObject({ winner: 'amber', story: { marks: [{ kind: 'walker' }] }, builds: { amber: [{ name: 'Ana' }] } });
+    // Asked for every two seconds, or by the overlay: they go without.
+    for (const g of [(await call('/api/game')).body.show.games[0], (await call('/api/show')).body.games[0], (await call('/api/overlay/show', undefined, KEY)).body.games[0]]) { expect(g.stats).toBeTruthy(); expect(g).not.toHaveProperty('story'); expect(g).not.toHaveProperty('builds'); }
+    await call('/api/show', (await call('/api/show')).body); // sent back as it was answered
+    expect((await call('/api/report?game=0')).body).toMatchObject({ story: { marks: [{ kind: 'walker' }] }, builds: { amber: [{ name: 'Ana' }] } });
+    await call('/api/show', { ...typed(), swapped: true });
+    expect((await call('/api/report?game=0')).body).toMatchObject({ winner: 'sapphire', story: { marks: [{ side: 'sapphire' }] }, builds: { sapphire: [{ name: 'Ana' }] } });
+    expect((await call('/api/report', undefined, KEY)).status).toBe(401);
+  });
+
+  it('names the report\'s file, and gives a score only when the list has every game', () => {
+    const show = { ...emptyShow(), event: 'Night Cup!', bestOf: 3, amber: { name: 'A/B', logo: null, colour: null, wins: 1 }, sapphire: { name: null, logo: null, colour: null, wins: 1 }, games: [{ winner: 'sapphire' }, { winner: 'amber' }] } as unknown as Show;
+    expect(reportName(show, 1)).toBe('night-cup-game-2-a-b-vs-sapphire');
+    expect([scoreAfter(show, 0), scoreAfter(show, 1), scoreAfter(show, null)]).toEqual([[0, 1], [1, 1], null]);
+    expect(scoreAfter({ ...show, amber: { ...show.amber, wins: 2 } }, 0)).toBeNull();
+  });
 
   it('puts the souls lead or two players over the live match for 20 s, at the picture', async () => {
     const cy = { name: 'Cy', heroId: 3, hero: 'Vindicta', kills: 2, deaths: 1, assists: 0, heroDamage: 9, souls: 20 };
