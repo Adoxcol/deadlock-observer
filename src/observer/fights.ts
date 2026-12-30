@@ -124,6 +124,13 @@ function tell(log: FightLog, g: KillGroup, { time, players }: FightNow): Fight |
 /** Every fight that was over at `time`, oldest first. */
 export const fightsAt = (log: FightLog, now: FightNow): Fight[] => log.over(now).flatMap((g) => tell(log, g, now) ?? []);
 
+/** The fight a clip shows, by the clip's first and last kill: the one with the most kills in it. Null when none is known. */
+export function fightIn(fights: readonly Fight[], [from, to]: readonly [number, number]): Fight | null {
+  // A fight's times count from its start; `t` is its first kill's on the match clock.
+  const shown = (f: Fight) => f.kills.filter((k) => { const t = f.t + k.t - f.kills[0]!.t; return t >= from - 0.5 && t <= to + 0.5; }).length;
+  return fights.reduce<Fight | null>((best, f) => (shown(f) > (best ? shown(best) : 0) ? f : best), null);
+}
+
 /** The fight that has just ended, for the strip over the live match; null without one. */
 export function fightRecap(log: FightLog, now: FightNow): Fight | null {
   const g = log.over(now).filter((x) => now.time - x.last < RECAP_WAIT_SEC + RECAP_SEC).sort((a, b) => b.last - a.last)[0];

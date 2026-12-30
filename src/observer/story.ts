@@ -50,14 +50,17 @@ export class StoryLog {
   private samples: Array<{ t: number; lead: number }> = [];
   private kills: Kill[] = [];
   private seenT: number | null = null; private from = 0;
+  /** Everyone's kills and deaths when watching began, or went on after a hole: what came later was all seen. */
+  private base: { t: number; of: Map<number, { kills: number | null; deaths: number | null }> } | null = null;
 
   add(f: Pick<WorldFrame, 'time' | 'heroes' | 'kills'>) {
     // Time went back: another match on the same stream (as in OverlayHistory).
     while (this.samples.length && this.samples[this.samples.length - 1]!.t > f.time) this.samples.pop();
     while (this.kills.length && this.kills[this.kills.length - 1]!.t > f.time) this.kills.pop();
-    if (this.seenT === null || f.time < this.seenT || f.time - this.seenT > HOLE_SEC) this.from = f.time + SETTLE_SEC;
+    if (this.seenT === null || f.time < this.seenT || f.time - this.seenT > HOLE_SEC) { this.from = f.time + SETTLE_SEC; this.base = null; }
     this.seenT = f.time;
     if (f.time < this.from) return;
+    this.base ??= { t: f.time, of: new Map(f.heroes.map((h) => [h.controller, { kills: h.stats.kills, deaths: h.stats.deaths }])) };
     for (const k of f.kills) this.addKill(k, f);
     const last = this.samples[this.samples.length - 1];
     if (last && f.time - last.t < SAMPLE_SEC) return;
@@ -80,7 +83,29 @@ export class StoryLog {
   /** The lead at each kept moment up to `t`. */
   leads(t: number) { return this.samples.filter((s) => s.t <= t); }
 
+  /** Where watching without a hole began, for a moment after it. */
+  baseAt(t: number) { return this.base && this.base.t <= t ? this.base : null; }
+
   killsUntil(t: number): readonly Kill[] { return this.kills.filter((k) => k.t <= t); }
+}
+
+/**
+ * How a player is doing at the moment shown. `streak`: kills since they last died, and `victim` whom they killed most, by place in
+ * the other team; both null when a kill or a death of theirs wasn't seen. `since`: null when all of the player's kills were seen, or
+ * when counting began (joined late, a hole in telemetry).
+ */
+export interface PlayerForm { alive: boolean; ult: boolean; streak: number | null; victim: { player: number; kills: number; since: number | null } | null }
+export function playerForm(log: StoryLog, time: number, p: { controller: number; alive: boolean; ult: boolean; kills: number | null; deaths: number | null }, foes: readonly number[]): PlayerForm {
+  const base = { alive: p.alive, ult: p.ult }; const nothing = { ...base, streak: null, victim: null };
+  const from = log.baseAt(time); const had = from?.of.get(p.controller);
+  if (!from || !had || p.kills === null || p.deaths === null || had.kills === null || had.deaths === null) return nothing;
+  const all = log.killsUntil(time).filter((k) => k.t >= from.t); const own = all.filter((k) => k.attacker === p.controller); const died = all.filter((k) => k.victim === p.controller);
+  // A death no player caused isn't in the log, but it's in the player's number.
+  if (own.length < p.kills - had.kills || died.length < p.deaths - had.deaths) return nothing;
+  const last = died[died.length - 1]?.t;
+  const [victim] = foes.map((c, player) => ({ player, kills: own.filter((k) => k.victim === c).length })).sort((a, b) => b.kills - a.kills);
+  const streak = last !== undefined ? own.filter((k) => k.t > last).length : p.deaths === 0 ? p.kills : null;
+  return { ...base, streak, victim: victim?.kills ? { ...victim, since: had.kills ? from.t : null } : null };
 }
 
 export const near = (a: readonly number[] | null, b: readonly number[] | null) => !a || !b || Math.hypot(a[0]! - b[0]!, a[1]! - b[1]!) <= FIGHT_RANGE;

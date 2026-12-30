@@ -213,6 +213,8 @@ export interface Clip {
   /** Game time on screen when it was saved; null when the picture's time is unknown. */
   time: number | null;
   kills: number;
+  /** Game times of its first and last kill; null without one. */
+  killsAt: [number, number] | null;
   sides: Record<number, number[]>;
   /** The fight was at an objective. */
   objective: boolean;
@@ -305,7 +307,7 @@ export class ClipDesk {
   private save(kind: Clip['kind'], f: ClipFacts, more: boolean, m: Pick<ClipMoment, 'picture' | 'now' | 'bufferSec'>, estimated: boolean, title = '', cleanSec: number | null = null): Clip {
     const fightSec = f.startWall === null ? null : Math.round((m.now - f.startWall) / 1000);
     const clip: Clip = {
-      id: this.nextId++, kind, state: 'saving', title: title || clipTitle(f, this.o.name), time: m.picture, kills: f.kills.length, sides: f.sides, objective: f.objective, ...standOut(f),
+      id: this.nextId++, kind, state: 'saving', title: title || clipTitle(f, this.o.name), time: m.picture, kills: f.kills.length, killsAt: f.kills.length ? [Math.min(...f.kills.map((k) => k.time)), Math.max(...f.kills.map((k) => k.time))] : null, sides: f.sides, objective: f.objective, ...standOut(f),
       estimated, more, fightSec: fightSec !== null && fightSec <= (m.bufferSec ?? DEFAULT_BUFFER_SEC) ? fightSec : null, cleanSec, file: null, note: null,
     };
     this.clips.unshift(clip);

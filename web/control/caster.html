@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Caster page</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/scenes.css">
+  <link rel="stylesheet" href="/caster.css">
+  <script type="module" src="/caster.js"></script>
+</head>
+<body>
+  <header id="score" class="score">
+    <div class="half sc-amber"><div class="team"><b id="name-amber">Amber</b><span id="wins-amber" class="wins"></span></div><span class="sum"><b id="souls-amber"></b>souls</span><span class="sum kills"><b id="kills-amber"></b>kills</span></div>
+    <div class="mid"><span id="clock" class="clock"></span><span id="lead" class="lead"></span></div>
+    <div class="half right sc-sapphire"><div class="team"><b id="name-sapphire">Sapphire</b><span id="wins-sapphire" class="wins"></span></div><span class="sum"><b id="souls-sapphire"></b>souls</span><span class="sum kills"><b id="kills-sapphire"></b>kills</span></div>
+  </header>
+  <p id="said" class="said" role="status"></p>
+  <main id="main" hidden>
+    <section class="talk" aria-labelledby="talk-h">
+      <div class="head"><h1 id="talk-h">Talk about</h1><span id="hint" class="hint">✓ when you have said it</span><button type="button" id="back" class="back" hidden></button></div>
+      <ul id="facts" class="facts"></ul>
+      <p id="quiet" class="quiet" hidden></p>
+    </section>
+    <section class="look" aria-label="Players">
+      <div class="teams"><ul id="players-amber" class="players sc-of-amber" aria-label="Amber side"></ul><ul id="players-sapphire" class="players sc-of-sapphire" aria-label="Sapphire side"></ul></div>
+      <p class="hint key"><i></i> Ultimate ready. Press a player for their build.</p>
+      <div id="graph-box" class="graph" hidden><h2>Souls lead</h2><div id="graph"></div></div>
+    </section>
+  </main>
+  <dialog id="one" class="one" aria-labelledby="one-name"><div id="one-body"></div><button type="button" id="one-close" class="close">Close</button></dialog>
+</body>
+</html>

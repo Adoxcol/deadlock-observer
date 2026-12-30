@@ -93,6 +93,8 @@ interface Run {
   id: number; title: string; slow: boolean;
   /** The player on stream, the reel's clips still to come, and which one of how many this is. */
   input: string; queue: ReplayClip[]; at: number; of: number;
+  /** What the stream shows between the clip and the game, readied while the clip still hides it. */
+  after: (() => Promise<unknown>) | null;
   /** The next clip is being opened. `ending`: someone went back meanwhile. */
   turning: boolean; ending: boolean;
   /** `opening`: OBS loads the clip and the stream still shows the game. */
@@ -137,6 +139,8 @@ export class ReplayDesk {
     const at = this.shownUntil === null ? null : this.shownUntil + bufferSec * 1000;
     return at !== null && at > now ? at : null;
   }
+  /** Something made from the replay still hides the game: the replay isn't over for the clips until that is. */
+  stillHides(now: number) { this.shownUntil = Math.max(this.shownUntil ?? 0, now + FADE_MS); }
   /** As cleanAt, but only for replays before the one that is about to start. */
   dirty(now: number, bufferSec: number): boolean { return this.shownUntil !== null && this.shownUntil + bufferSec * 1000 > now; }
   /** Seconds since the last replay left the stream; null when there was none. */
@@ -146,7 +150,7 @@ export class ReplayDesk {
     const r = this.run;
     return {
       scene: REPLAY_SCENE, ready: this.o.obs()?.status.scenes.includes(REPLAY_SCENE) ?? false,
-      playing: r && { id: r.id, title: r.title, slow: r.slow, opening: r.phase === 'opening', left: r.phase === 'air' ? Math.max(0, Math.round((r.endsAt - now) / 1000)) : null, reel: r.of > 1 ? { at: r.at, of: r.of } : null },
+      playing: r && { id: r.id, title: r.title, slow: r.slow, opening: r.phase === 'opening', left: r.phase === 'air' ? Math.max(0, Math.round((r.endsAt - now) / 1000)) : null, reel: r.of > 1 ? { at: r.at, of: r.of } : null, fight: !!r.after },
     };
   }
 
@@ -157,15 +161,18 @@ export class ReplayDesk {
     try { await this.build(this.obs()); } finally { this.building = false; }
   }
 
-  /** Puts a clip on stream, or several in a row. `before` runs last before that, while the stream still shows the game. */
-  async play(clips: ReplayClip | ReplayClip[], before: () => Promise<unknown> = async () => {}) {
+  /**
+   * Puts a clip on stream, or several in a row. `before` runs last before that, while the stream still shows the game; `after` once the
+   * last clip has played to its end, before the stream goes back. Not when someone goes back early.
+   */
+  async play(clips: ReplayClip | ReplayClip[], before: () => Promise<unknown> = async () => {}, after: (() => Promise<unknown>) | null = null) {
     const queue = [clips].flat(); let c = queue.shift();
     if (!c) throw new Error('The reel has no clips.');
     if (this.run) throw new Error(`Replay #${this.run.id} is ${this.onAir ? 'on stream' : 'being opened'}. Go back to live first.`);
     if (this.building) throw new Error('The replay scene is still being made.');
     const obs = this.obs();
     if (!obs.status.scenes.includes(REPLAY_SCENE)) throw new Error('OBS has no replay scene yet. Set up replays first.');
-    const run: Run = this.run = { id: c.id, title: c.title, slow: c.slow ?? false, input: CLIP, queue, at: 1, of: queue.length + 1, turning: false, ending: false, phase: 'opening', from: '', cancelled: false, leaving: false, warned: false, titled: false, covered: false, endsAt: 0, backAt: 0, checkAt: 0 };
+    const run: Run = this.run = { id: c.id, title: c.title, slow: c.slow ?? false, input: CLIP, queue, at: 1, of: queue.length + 1, after, turning: false, ending: false, phase: 'opening', from: '', cancelled: false, leaving: false, warned: false, titled: false, covered: false, endsAt: 0, backAt: 0, checkAt: 0 };
     const cancelled = () => run.cancelled || this.run !== run;
     try {
       // Puts back a part someone deleted.
@@ -360,6 +367,9 @@ export class ReplayDesk {
     run.leaving = true;
     try {
       const obs = this.obs();
+      const { after } = run; run.after = null;
+      const readied = after && why === 'over' && await this.programScene(obs) === REPLAY_SCENE
+        ? after().catch((e: Error) => this.o.log(`REPLAY  #${run.id}: straight back to live: ${e.message}`)) : null;
       const page = this.page();
       if (run.titled && !run.covered && !run.warned && page) {
         if (this.card) page.show({ ...this.card, cover: true });
@@ -367,6 +377,7 @@ export class ReplayDesk {
         // Without an answer it goes back at once: the way back to live waits for nothing.
         if (await page.reached(DRAW_MS)) await wait(COVER_MS);
       }
+      await readied;
       // Someone may have changed the scene unseen, while OBS was gone.
       if (await this.programScene(obs) !== REPLAY_SCENE) { this.over(run, 'OBS shows another scene already, which stays'); return; }
       await obs.setScene(run.from);
