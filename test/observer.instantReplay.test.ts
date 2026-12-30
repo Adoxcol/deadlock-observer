@@ -23,6 +23,7 @@ async function desk(set: Partial<FakeObs> = {}, ready = true, page: ReplayPage |
   if (ready) { await r.setup(); await vi.waitFor(() => expect(r.view(Date.now()).ready).toBe(true)); }
   return { o, c, r, logs };
 }
+const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
 const live = (r: ReplayDesk) => vi.waitFor(() => expect(r.view(Date.now()).playing).toBeNull(), { timeout: 4000 });
 
 describe('replays (instantReplay.ts)', () => {
@@ -66,6 +67,21 @@ describe('replays (instantReplay.ts)', () => {
     }
     expect(logs.filter((l) => /over, back to/.test(l))).toHaveLength(10);
   }, 30_000);
+
+  it('goes to the game first when someone chose the replay scene by hand, and back there after', async () => {
+    const { o, r, logs } = await desk({ clipMs: 1000 });
+    o.switchTo('Break'); await wait(60); o.switchTo(REPLAY_SCENE); await wait(60);
+    const at: string[] = [];
+    await r.play({ ...CLIP, fightSec: -2.2 }, async () => { at.push(o.scene); }); // on Break while the clip opens
+    expect(at).toEqual(['Break']); expect(o.scene).toBe(REPLAY_SCENE);
+    await live(r); expect(o.scene).toBe('Break'); expect(logs.join()).toContain('then back to "Break"');
+  });
+
+  it('asks for the game scene when OBS showed nothing but the replay scene', async () => {
+    const { o, r } = await desk(); o.switchTo(REPLAY_SCENE); await wait(60); r.forget(); // as after a new connection
+    await expect(r.play(CLIP)).rejects.toThrow(/Choose the scene with your game/);
+    expect(o.scene).toBe(REPLAY_SCENE); expect(r.view(Date.now()).playing).toBeNull();
+  });
 
   it('plays to the end from the keyframe OBS picks, and starts the next one where it should', async () => {
     const { o, r } = await desk({ clipMs: 9000, keyframeMs: 7000 });

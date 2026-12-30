@@ -1,6 +1,7 @@
 // The stream overlay: a browser source in OBS on the observer PC. It draws what /api/overlay says, which holds only what
 // the picture has already reached. It goes on stream, so it never shows an error: without a fresh answer it shows nothing.
 
+import { keepFresh } from './fresh.js';
 import { breakable, overStage, plated, sceneStage, turning, unit, wear } from './scenes.js';
 
 const POLL_MS = 250;
@@ -378,6 +379,7 @@ function showBrand(on) { $('brand').hidden = !on; turn?.(); }
 let freshAt = 0;
 async function get(path) {
   const res = await fetch(path, { headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(1500) });
+  keepFresh(res);
   if (!res.ok) throw new Error(String(res.status));
   return res.json();
 }

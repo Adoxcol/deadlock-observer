@@ -4,6 +4,7 @@ import { tmpdir, networkInterfaces } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { keepFresh } from '../web/control/fresh.js';
 import { CONTROL_ROOM, ControlServer } from '../src/observer/control.js';
 import { DEFAULT_PROFILE } from '../src/observer/profiles.js';
 import { type RunSummary, runSpectate } from '../src/observer/spectate.js';
@@ -327,6 +328,28 @@ describe('observer control API (control.ts)', () => {
     expect((await call(bare.port, { path: '/', auth: null })).status).toBe(401);
     // The repository's own page is there to serve.
     for (const f of ['index.html', 'app.js', 'qr.js', 'auto.js', 'style.css']) expect(existsSync(join(CONTROL_ROOM, f))).toBe(true);
+  });
+
+  it('says which page files it has: the same after a restart, another after an update', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'observer-room-')); dirs.push(dir); writeFileSync(join(dir, 'app.js'), 'old');
+    const id = async (pages: string | null) => {
+      const s = new ControlServer({ port: 0, token: TOKEN, pages, handlers: { state: () => ({}), command: () => [] } }); servers.push(s); await s.start();
+      const of = (path: string) => fetch(`${s.url}${path}`, { headers: { Authorization: `Bearer ${TOKEN}` } }).then((r) => r.headers.get('X-Castlock-Pages'));
+      const [page, state] = [await of('/app.js'), await of('/api/state')]; expect(page).toBe(state); return page;
+    };
+    const first = await id(dir); expect(first).toMatch(/^[\w-]{16}$/); expect(await id(dir)).toBe(first);
+    writeFileSync(join(dir, 'app.js'), 'new'); expect(await id(dir)).not.toBe(first); expect(await id(null)).toBeNull();
+  });
+
+  it('has an open page load itself again after an update, once nobody is typing in it', () => {
+    vi.useFakeTimers();
+    try {
+      let typing = true; const done: string[] = [];
+      const answer = (id: string | null) => keepFresh(new Response('', { headers: id ? { 'X-Castlock-Pages': id } : {} }), { busy: () => typing, said: () => done.push('said'), reload: () => done.push('reload') });
+      answer(null); answer('a'); answer('a'); answer(null); vi.advanceTimersByTime(5000); expect(done).toEqual([]);
+      answer('b'); answer('b'); vi.advanceTimersByTime(5000); expect(done).toEqual(['said']);
+      typing = false; vi.advanceTimersByTime(1000); expect(done).toEqual(['said', 'reload']);
+    } finally { vi.useRealTimers(); }
   });
 
   it('serves hero portraits without the token, for this host only, and nothing else under /hero', async () => {

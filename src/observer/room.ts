@@ -192,7 +192,12 @@ export class Room {
   /** A fight replay's scene is on stream. */
   get recapOn(): boolean { return !!this.recap && this.recap.stage === this.stage; }
   /** When the fight between these two kills of this match began, once the Team fight scene has it; null before that and without one. */
-  fightOf(kills: readonly [number, number] | null): number | null { return kills && this.seen?.from === this.match ? fightIn(this.seen.score.fights ?? [], kills)?.t ?? null : null; }
+  fightOf(kills: readonly [number, number] | null): number | null {
+    if (!kills || this.seen?.from !== this.match) return null;
+    const { fights = [], fighting = null } = this.seen.score;
+    // One in the clip isn't over: wait for its numbers, and don't show an earlier one in its place.
+    return fighting !== null && fighting <= kills[1] + 0.5 ? null : fightIn(fights, kills)?.t ?? null;
+  }
   /** Puts that fight's scene on for a few seconds, then the live match again. Not kept: after a restart the match is on. */
   async showFight(fight: number) {
     if (this.stage.scene !== 'live') throw new Error(`${SCENE_NAMES[this.stage.scene]} is on stream.`);
@@ -306,7 +311,7 @@ export class Room {
 
   private games() {
     const lineup = this.lineup();
-    return { show: withoutReports(this.show), lineup, pool: this.pool(), builds: this.buildsNow(), fights: this.fightsNow(), seen: this.seen && { ...this.seen.score, builds: undefined, fights: undefined, form: undefined, recorded: this.seen.recorded } };
+    return { show: withoutReports(this.show), lineup, pool: this.pool(), builds: this.buildsNow(), fights: this.fightsNow(), seen: this.seen && { ...this.seen.score, builds: undefined, fights: undefined, fighting: undefined, form: undefined, recorded: this.seen.recorded } };
   }
 
   /**

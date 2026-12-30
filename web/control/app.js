@@ -6,6 +6,7 @@ import { autoLength, autoView, autoWhen } from './auto.js';
 import { bestPlayer, camSpaces, countdown, gameNumber, mmss, overStage, readable, sceneStage, seriesWinner } from './scenes.js';
 import { colourField, colourNotes, yourLook } from './look.js';
 import { matchReport } from './report.js';
+import { keepFresh } from './fresh.js';
 import { heroPictures } from './heroes.js';
 import { sampleMatch, tour, tourSeen, tourSteps } from './tour.js';
 
@@ -340,6 +341,7 @@ async function pollRemote() {
     const path = remoteSession?.approved ? `/api/poll?after=${remoteCursor}` : '/api/session';
     const response = await fetch(path, { headers: { Authorization: `Bearer ${auth}` }, signal: AbortSignal.timeout(8000) });
     if (token !== auth) return;
+    keepFresh(response, UPDATED);
     if (response.status === 401 || response.status === 403) {
       token = null; sessionStorage.removeItem(TOKEN_KEY); remoteSession = null;
       $('room').hidden = true; $('remote-people').replaceChildren(); remoteBanner('You were disconnected. Ask the host for a new invite.', 'bad');
@@ -380,6 +382,12 @@ async function command(line) {
   } catch (e) { addLog(`not sent: ${e.message}`, 'bad'); }
 }
 
+/** Castlock was updated while this page was open: it loads again, but not over something half typed or an open window. */
+const UPDATED = {
+  busy: () => typedWords || typedCasters || typedTime || typedStats || !!document.querySelector('dialog[open]') || !!document.activeElement?.matches('input, textarea, select'),
+  said: () => say('Castlock was updated. This page loads again when you have finished here.', '', 8000),
+};
+
 /** Reads the server-sent events with fetch, which can send the token (EventSource can't). Reconnects on its own. */
 async function connect() {
   if (!token) { setStatus(localRoom ? 'No token' : 'Not joined', 'bad'); askToken(); return; }
@@ -389,6 +397,7 @@ async function connect() {
   const open = new AbortController();
   try {
     const res = await fetch('/api/events', { headers: { Authorization: `Bearer ${token}` }, signal: open.signal });
+    keepFresh(res, UPDATED);
     if (res.status === 401) { setStatus('Wrong token', 'bad'); stale(); askToken(); return; }
     if (!res.ok || !res.body) throw new Error(`events: ${res.status}`);
     streamOk = true;

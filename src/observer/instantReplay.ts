@@ -125,6 +125,8 @@ export class ReplayDesk {
   private building = false;
   /** The page didn't answer, so the label shows in its place until the replay is over. */
   private plain = false;
+  /** The last scene in OBS that wasn't the replay scene. */
+  private live: string | null = null;
   /** Until when a replay was on stream, in ms since 1970. */
   private shownUntil: number | null = null;
 
@@ -146,8 +148,10 @@ export class ReplayDesk {
   /** Seconds since the last replay left the stream; null when there was none. */
   sinceSec(now: number): number | null { return this.shownUntil === null ? null : Math.max(0, (now - this.shownUntil) / 1000); }
 
+  private see(scene: unknown) { if (typeof scene === 'string' && scene && scene !== REPLAY_SCENE) this.live = scene; }
+
   view(now: number) {
-    const r = this.run;
+    const r = this.run; this.see(this.o.obs()?.status.scene);
     return {
       scene: REPLAY_SCENE, ready: this.o.obs()?.status.scenes.includes(REPLAY_SCENE) ?? false,
       playing: r && { id: r.id, title: r.title, slow: r.slow, opening: r.phase === 'opening', left: r.phase === 'air' ? Math.max(0, Math.round((r.endsAt - now) / 1000)) : null, reel: r.of > 1 ? { at: r.at, of: r.of } : null, fight: !!r.after },
@@ -178,7 +182,12 @@ export class ReplayDesk {
       // Puts back a part someone deleted.
       await this.build(obs, run.of > 1);
       run.from = await this.programScene(obs);
-      if (run.from === REPLAY_SCENE) throw new Error('OBS is on the replay scene already. Switch to the game first.');
+      if (run.from === REPLAY_SCENE) {
+        // Someone chose the replay scene by hand. Back to the game first: a replay comes and goes from there.
+        if (this.live === null || !obs.status.scenes.includes(this.live)) throw new Error(`OBS shows the scene "${REPLAY_SCENE}". Choose the scene with your game in OBS, then try again: replays switch scenes by themselves.`);
+        if (cancelled()) { if (this.run === run) this.run = null; return; }
+        run.from = this.live; await obs.setScene(run.from);
+      }
       // Asked while OBS opens the clip, so it takes no time of its own when all is well.
       const first = c; const titled = this.cover(obs, first, run).catch(() => false);
       await this.show(obs, CLIP);
@@ -228,6 +237,7 @@ export class ReplayDesk {
 
   /** What OBS said (obs.ts passes its events on). */
   event(type: string, d: Json) {
+    if (type === 'CurrentProgramSceneChanged') this.see(d.sceneName);
     const run = this.run;
     if (!run || run.phase !== 'air' || run.backAt === Infinity) return;
     // Someone chose another scene: it stays.
@@ -237,6 +247,7 @@ export class ReplayDesk {
 
   /** Goes back when the clip is over, also when OBS never says so or was gone meanwhile. */
   tick(now: number) {
+    this.see(this.o.obs()?.status.scene);
     const run = this.run;
     if (!run || run.phase !== 'air' || run.leaving || (run.turning && !run.ending)) return;
     if (now >= run.backAt) void this.next(run);
@@ -252,7 +263,7 @@ export class ReplayDesk {
   }
 
   /** Another OBS, or none: this one's replay is no longer ours to end. */
-  forget() { if (this.run) this.over(this.run); }
+  forget() { this.live = null; if (this.run) this.over(this.run); }
 
   private obs(): ReplayObs {
     const obs = this.o.obs();

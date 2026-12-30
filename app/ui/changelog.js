@@ -2,6 +2,18 @@
 // Updates window, what opens after an update, and the notes in the update feed (app/scripts/setup.mjs).
 export const CHANGELOG = [
   {
+    version: '0.2.4', date: '30 December 2026', title: 'Caster page, fight replays and pauses',
+    changes: [
+      'New "Caster page" in the Menu: facts to talk about, every player\'s numbers and builds, and the souls lead, timed to your picture. Casters can open it on their own device while the Remote room is open.',
+      'New "Fight replay": one button plays the clip of a fight, shows its Team fight scene and goes back to the live match.',
+      'Game pauses show on stream: a small Paused sign at once, and a panel with stats after 20 seconds. The caster page shows them too.',
+      'The match clock stands still during a pause, and ultimates no longer show as ready too early after one.',
+      'Easier start: after OBS is set up you move on to the Stream tab, clips are together with the camera, and a short tour shows new users around. You can take it again from the Menu.',
+      'Pages left open during an update now load themselves again. This starts after this version, so this time reload the control room once, and refresh the overlay in OBS.',
+      'All of this was tried with recorded matches, not yet during a live match. Try them off stream first.',
+    ],
+  },
+  {
     version: '0.2.3', date: '30 December 2026', title: 'Your look and match reports',
     changes: [
       'New "Your look" in the Menu: a colour for each team, your tournament\'s logo and up to four sponsor logos, on every scene and the live overlay. You see it in a preview before it goes on stream.',

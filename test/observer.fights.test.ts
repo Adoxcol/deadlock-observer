@@ -154,6 +154,14 @@ describe('a fight replay', () => {
     await room.close();
   });
 
+  it('waits for the fight in the clip, and never shows an earlier one in its place', async () => {
+    const { room, at } = await setup(); // fights at 100 to 110 and at 200 to 209
+    at(150); expect(room.fightOf([105, 209])).toBe(100);
+    at(212); expect(room.fightOf([105, 209])).toBeNull(); expect(room.fightOf([100, 110])).toBe(100); // that clip has nothing of the one going on
+    at(209 + RECAP_WAIT_SEC); expect(room.fightOf([105, 209])).toBe(200);
+    await room.close();
+  });
+
   it('goes back early when asked, and leaves another scene someone put on', async () => {
     const { room, r, at, press, scene } = await setup(); at(300);
     void room.showFight(100); expect(press(':replay 2')).toMatch(/Team fight is on stream/);

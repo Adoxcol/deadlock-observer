@@ -87,6 +87,7 @@ const PAGES: Record<string, { file: string; type: string }> = {
   '/': { file: 'index.html', type: 'text/html; charset=utf-8' },
   '/app.js': { file: 'app.js', type: 'text/javascript; charset=utf-8' },
   '/qr.js': { file: 'qr.js', type: 'text/javascript; charset=utf-8' },
+  '/fresh.js': { file: 'fresh.js', type: 'text/javascript; charset=utf-8' },
   '/auto.js': { file: 'auto.js', type: 'text/javascript; charset=utf-8' },
   '/look.js': { file: 'look.js', type: 'text/javascript; charset=utf-8' },
   '/report.js': { file: 'report.js', type: 'text/javascript; charset=utf-8' },
@@ -106,6 +107,15 @@ const PAGES: Record<string, { file: string; type: string }> = {
   '/scenes.js': { file: 'scenes.js', type: 'text/javascript; charset=utf-8' },
   '/scenes.css': { file: 'scenes.css', type: 'text/css; charset=utf-8' },
 };
+/** Which page files a server has: another after an update, the same after a restart. A page left open loads itself again by it (fresh.js). */
+function pagesId(dir: string): string {
+  const all = createHash('sha256');
+  for (const { file } of Object.values(PAGES)) {
+    all.update(`${file}\0`);
+    try { all.update(readFileSync(join(dir, file))); } catch { /* a missing file counts as an empty one */ }
+  }
+  return all.digest('base64url').slice(0, 16);
+}
 /** The page loads only its own files and talks only to this server. */
 const PAGE_POLICY = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 /** A hero's portrait: `/hero/<hero id>/icon`, `card`, `gloat` or `render`. */
@@ -289,7 +299,10 @@ export class ControlServer {
     finally { this.remoteBusy = false; }
   }
 
+  private readonly pagesId: string | null;
+
   constructor(private o: ControlOptions) {
+    this.pagesId = o.pages ? pagesId(o.pages) : null;
     this.token = o.token ?? randomBytes(24).toString('base64url');
     if (this.token.length < 16) throw new Error('control token: at least 16 characters');
     this.overlayKey = o.overlayKey ?? randomBytes(24).toString('base64url');
@@ -344,6 +357,7 @@ export class ControlServer {
     if (remote) this.remoteAnswers.add(res);
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
+    if (this.pagesId) res.setHeader('X-Castlock-Pages', this.pagesId);
     const local = remote === 'internet' ? [TUNNEL_HOST] : remote ? this.remoteHosts : [`${CONTROL_HOST}:${this.boundPort}`, `localhost:${this.boundPort}`];
     const peer = req.socket.remoteAddress ?? '';
     if (remote === 'internet' && peer !== CONTROL_HOST) return this.json(res, 403, { error: 'local tunnel only' });
