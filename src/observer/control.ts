@@ -23,6 +23,8 @@ export interface ControlHandlers {
   command(line: string): string[];
   /** Connects OBS (`address` null disconnects it); throws what's wrong with the input. Only the PC's own screen can ask. */
   obs?(login: { address: string | null; password: string | null }): void;
+  /** The still of a clip (clips.ts), as a JPEG. Host only. */
+  clipPicture?(id: number): Buffer | null;
   /** Makes in OBS what a broadcast needs (obsSetup.ts); an empty login uses the one kept, or this PC's own OBS. Host only. */
   obsSetup?(login: { address: string | null; password: string | null }): Promise<unknown>;
   /** What the stream overlay draws (overlay.ts): only what the picture has already reached, since it goes on stream. */
@@ -120,6 +122,9 @@ function pagesId(dir: string): string {
 const PAGE_POLICY = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 /** A hero's portrait: `/hero/<hero id>/icon`, `card`, `gloat` or `render`. */
 const PORTRAIT_PATH = /^\/hero\/(\d{1,4})\/(icon|card|gloat|render)$/;
+
+/** A clip's still: `/api/obs/clips/<clip number>/picture`. */
+const CLIP_PICTURE = /^\/api\/obs\/clips\/(\d{1,6})\/picture$/;
 
 /** One hero's large picture: `/api/renders/<hero id>`, and `/remove` after it. */
 const RENDER_PATH = /^\/api\/renders\/(\d{1,4})(\/remove)?$/;
@@ -477,6 +482,12 @@ export class ControlServer {
       try { this.o.handlers.obs({ address, password: password ?? null }); this.json(res, 200, { ok: true }); }
       catch (e) { this.json(res, 400, { error: (e as Error).message }); }
     });
+    const still = remote ? null : CLIP_PICTURE.exec(path);
+    if (still && req.method === 'GET') {
+      const body = this.o.handlers.clipPicture?.(Number(still[1])) ?? null;
+      // Clip numbers start again with each match, so the browser keeps none.
+      return this.picture(res, Promise.resolve(body && { type: 'image/jpeg', body }), `picture for clip ${still[1]}`, '');
+    }
     if (!remote && path === '/api/obs/setup' && this.o.handlers.obsSetup) {
       if (req.method !== 'POST') return this.json(res, 405, { error: `not with ${req.method}` });
       return this.readJson(req, res, ({ address, password }) => {

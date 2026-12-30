@@ -199,6 +199,7 @@ day the observer's client (`obs.ts`) ran against OBS 32.2.1 on Windows; rows mar
 | `SaveReplayBuffer` succeeding means OBS was asked. The file is named by the `ReplayBufferSaved` event (`savedReplayPath`) | ✅ documentation, source, live (four saves) | A clip is "saved" only on the event |
 | A save while an earlier one is being written is put off, and only one is remembered; a save can also produce no event (a paused encoder) | ✅ source | One save at a time, with a 20 s limit |
 | A browser source loads its page while hidden unless `shutdown` is set, and `PressInputPropertiesButton` with `refreshnocache` loads it again | ✅ source (obs-browser, obs-websocket, 2026-12-29). ⚠️ Not tried | The replay's title and transition |
+| `GetSourceScreenshot` of the program scene (`jpg`, width 640, quality 75) answers with a data URL of what OBS shows then | ✅ documentation; live (OBS 33.0.3, pictures of the program scene every 12 s through a match, 2026-12-31). ⚠️ The clip pictures themselves only against a stand-in | The picture on each clip |
 | `GetReplayBufferStatus` fails with 604 when the replay buffer is turned off in OBS's settings | ✅ source | Telling "turned off" from "stopped" |
 | `CreateScene`, `CreateInput` (`ffmpeg_source`, `text_gdiplus_v3`) and `SetSceneItemTransform` make a scene with a player and a label | ✅ tried, OBS 33.0.3 | The replay scene |
 | `SetMediaInputCursor` starts at the video keyframe before the place asked for: 37.4 s asked, about 33.3 s played | ✅ tried, OBS 33.0.3 | Where a replay starts, and when it ends |

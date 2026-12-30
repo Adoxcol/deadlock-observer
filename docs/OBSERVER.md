@@ -1088,8 +1088,8 @@ The spectator can save OBS's replay buffer after each fight the camera showed. I
 and later (`obs.ts`; what was checked is in [API_FEASIBILITY.md](API_FEASIBILITY.md) §9). **Tested with a real
 OBS on a made-up match (32.2.1) and during one live match (33.0.3).**
 
-**Set up OBS** (`obsSetup.ts`), in the control room's **Menu**, on the waiting page, on the Stream screen and in the clips line, does the steps below for you.
-Once everything is ready the control room goes on to **Stream** by itself. If something is left for you to do, it says what, with **Go to Stream** beside it.
+**Set up OBS** (`obsSetup.ts`), the first step under **Set up** in the control room (also on Scenes and beside the players while OBS is missing), does the steps below for you.
+Once everything is ready the control room goes on to the next step by itself. If something is left for you to do, it says what.
 It works between matches too. Open OBS first, with its server on (Tools > WebSocket Server Settings > Enable WebSocket server). It then:
 
 - connects, with the login kept from before or the port and password in this PC's own OBS settings
@@ -1114,7 +1114,7 @@ By hand:
    A keyframe interval of 1 or 2 s (Settings > Output, Advanced mode) keeps it close to the full length. The spectator starts the buffer when it connects. Stopped in OBS afterwards, it stays stopped.
    A new length counts only once the buffer is stopped and started in OBS. Until then the spectator goes on with the old one, and the
    clips line says so. If the length was changed before the spectator connected, it can't tell: restart the buffer to be sure.
-3. In the control room: **Connect OBS**, on the Camera screen under **All clips**. Or `"obsAddress"` and `"obsPassword"` in the launcher's settings, or
+3. In the control room, **Set up**: **Connect OBS** under **OBS by hand, or on another PC**. Or `"obsAddress"` and `"obsPassword"` in the launcher's settings, or
    `--obs <host:port>` with the password in `OBS_PASSWORD`. OBS may be on another PC; the connection isn't encrypted, so keep it
    on your own network.
 
@@ -1129,38 +1129,41 @@ saved if at least 2 kills were on camera (`"clipKills"`, `--clip-kills`). When a
 - Nothing is saved by itself while the delay is unknown or assumed (a dry run), on a lobby spectator slot, while the camera is
   paused, or before the roster check passes. The clips line says which.
 - When telemetry ends, the clock carries on for 5 s only, so unless the client's own playback lines place the picture, a fight in
-  the match's last seconds can be missed. Use **Clip that**.
-- **Clip that** (C, or `:clip [title]`) saves the buffer now, whatever is on screen. A guest with camera control can use it. Its kills
+  the match's last seconds can be missed. Use **Save a clip**.
+- **Save a clip** (C, or `:clip [title]`) saves the buffer now, whatever is on screen. A guest with camera control can use it. Its kills
   don't make an automatic clip too.
 - Titles are suggestions from the kills on camera ("Cy: 2 kills", "3v3 fight, Amber 2–1"). OBS names the files; they aren't
   renamed. Each saved clip is a line in `match-<id>-clips-<stamp>.ndjson` beside the recordings, with its title, heroes, file and
   where in the clip the fight starts.
 - **Scenes:** the card's buttons and `:scene <name>` switch OBS's program scene. Host only.
 - **Replays** (`instantReplay.ts`): **Set up replays** (`:replay setup`) adds one scene to OBS, **Observer Replay**, with a player and a
-  REPLAY label, and changes no other scene. **Play replay** on a clip (`:replay <n>`) or **Play last** (`:replay last`) then shows it on
-  stream, without sound, and goes back to the scene before it. **Back to live** (`:replay back`) ends it early. Host only, unless Phone replays is on; nothing plays by itself.
+  REPLAY label, and changes no other scene. **Play clip** on a clip (`:replay <n>`; the newest is `:replay last`) then shows it on
+  stream, without sound, and goes back to the scene before it. **Back to live match** (`:replay back`) ends it early. Host only, unless Phone replays is on; nothing plays by itself.
   - You never choose **Observer Replay** in OBS yourself. If you did, the replay goes to the last other scene first and returns there. When OBS has shown
     no other scene since Castlock connected, it asks you to choose the one with your game.
   - It starts about 3 s before the fight, or up to 8 s earlier than that, because OBS starts at a video keyframe.
-  - **Fight replay** beside it (`:replay <n> fight`), or in the clips line for the newest one (`:replay last fight`), plays the clip, shows
+  - **Fight replay: clip, then stats** above it (`:replay <n> fight`; the newest is `:replay last fight`) plays the clip, shows
     that fight's Team fight scene for 12 seconds and goes back to the live match. The scene goes on while the clip still hides the game.
     It is there for a saved clip of a fight of three kills or more, from 12 s after the fight's last kill on stream, when its
     numbers are known. The clip's own kills say which fight it is; while one of the clip's
     fights isn't over yet, it waits instead of showing an earlier one. **Back to live** ends it at any point, and during the clip
     leaves the scene out. It needs Live match on stream. Another scene put on meanwhile stays, the automatic show waits for it, and no
     clip is made of it. Host only. Tried in a real OBS on 2026-12-30 with a recorded match: clip, scene and back, also
-    with Observer Replay chosen by hand before. Not yet during a live match.
-  - **Slow** beside it (`:replay <n> slow`) plays it at half speed. It takes twice as long, and from a 30 fps clip it shows 15 new
+    with Observer Replay chosen by hand before. During a live match (2026-12-31) the clip came on and Back to live ended it; the scene after
+    the clip and the return by itself were not seen there.
+  - **New clip** (host only): for two minutes after a fight is saved by itself, a bar over the players offers its replay, and says whether it is quiet enough for one now.
+    **Not now** puts it aside; the clip stays in the list. It never plays anything by itself.
+  - **Slow motion** beside it (`:replay <n> slow`) plays it at half speed. It takes twice as long, and from a 30 fps clip it shows 15 new
     pictures a second.
   - The line above the clips says whether a fight comes meanwhile ("Fight in 9 s. The newest replay takes up to 23 s, or 46 s slow.").
-    It knows the same fights as the coming fights on the Camera tab, so only as far as telemetry runs ahead of the picture. It only advises, and says nothing
+    It knows the same fights as the coming fights on the Live match screen, so only as far as telemetry runs ahead of the picture. It only advises, and says nothing
     with an unknown delay, a lobby slot, or once telemetry stops.
-  - **Phone replays** in the Remote room window lets the guest with camera control use Play last and Back to live, and nothing else of
+  - **Phone replays** under **Invite a helper** lets the guest with camera control use Play last and Back to live, and nothing else of
     replays. It is off at first, and again after sharing stops or the match ends.
   - Choose another scene in OBS meanwhile and that scene stays. If the clip can't be opened, the stream stays on the game. If OBS doesn't
     say the clip ended, or was closed meanwhile, it still goes back, trying until OBS answers.
   - Clips hold no replays: a fight on camera is saved before the replay takes the stream, and a fight after it is saved once the
-    replay has left the replay buffer (45 s with a 45 s buffer). What happens during a replay isn't clipped. A **Clip that** soon
+    replay has left the replay buffer (45 s with a 45 s buffer). What happens during a replay isn't clipped. A **Save a clip** soon
     after one still holds its end, and playing that clip starts after it.
   - Not while a full-screen scene is on stream. The reel works there too.
   - **Title and transition** (`replayPage.ts`): Set up replays also adds **Observer Replay title**, a browser source over the clip. It shows
@@ -1178,7 +1181,7 @@ saved if at least 2 kills were on camera (`"clipKills"`, `--clip-kills`). When a
   - **After a match**, while the observer follows a client, the room keeps OBS, the clips and the reel until the next match starts. Then a
     reel still playing ends, the stream goes back, and the list is empty; the files stay. A start for one typed match ends with that match,
     so it has no reel afterwards. Nothing is kept when this PC turns out to be playing in the match.
-- **Pre-show check** (`check.ts`), in the control room's **Menu**, looks at Deadlock's console, the picture delay, OBS, the overlay
+- **Test everything** (`check.ts`), under **Set up**, looks at Deadlock's console, the picture delay, OBS, the overlay
   in OBS, the replay buffer, fight clips and the replay scene, and says how to fix what isn't ready. It changes nothing. Between matches it
   connects to OBS for a moment, and asks Deadlock's console for an `echo` unless the client is in a match or joining one: this PC might be
   playing in it. Host only (`POST /api/check`).
@@ -1247,16 +1250,16 @@ deadlock-api ([evidence](API_FEASIBILITY.md)); without them there is no minimap.
 Icons come from deadlock-api while the spectator runs (`portraits.ts`); none are in the repository. Without them the tiles stay dark, and
 without its ability and item lists the card shows the ultimate as text and no items.
 
-**Set up OBS** in the **Menu** does this for you ([what it adds](#obs-fight-clips-and-scenes)). By hand:
+**Set up OBS** does this for you ([what it adds](#obs-fight-clips-and-scenes)). By hand:
 
-1. Control room, **Menu**: **Copy OBS link** (this PC only).
+1. Control room, **Set up**, **OBS by hand, or on another PC**: **Copy OBS link** (this PC only).
 2. OBS on the same PC: add a **Browser** source, paste the link, width 1920, height 1080, above the game capture. Turn on "Refresh browser
    when scene becomes active": a source loaded before the spectator ran stays empty until it's refreshed.
-3. On the **Stream** tab, press a piece on the **On stream now** picture to hide or show it: **Team bar**, **Player card**, **Pop-ups**, **Kill feed**, **Minimap**, **Item pop-ups** and **Fight recap** each lie where they do on stream (`:overlay bar|card|popups|feed|map|items|fights on|off`, host only). The choice is kept.
+3. On the **Scenes** tab, press a piece on the **On stream now** picture to hide or show it: **Team bar**, **Player card**, **Pop-ups**, **Kill feed**, **Minimap**, **Item pop-ups** and **Fight recap** each lie where they do on stream (`:overlay bar|card|popups|feed|map|items|fights on|off`, host only). The choice is kept.
 4. **Hide the game's own display**, below it (`:gamehud off`; off by default, and kept as `hideGameDisplay`), hides Deadlock's own display during a match so
    it doesn't show around the overlay. The minimap, the abilities and the items go too. It comes back when you turn it off and at the end of each run.
 
-**Match setup** (in **Menu**; host only) sets each side's team name, logo and games won, and the series length (best of 1, 3, 5 or 7).
+**Teams and series** (under **Set up**; host only) sets each side's team name, logo and games won, and the series length (best of 1, 3, 5 or 7).
 Nothing changes on stream until **Update stream**. **Swap sides** is for teams that change sides between games. Without a name the side's own
 shows; the score boxes show from a best of 3. The score is yours: type it here, or confirm each winner under **Game result** (below), which
 counts the win too. **Swap sides** moves the games already won along with their teams. **New series** clears the score and the list of games
@@ -1265,16 +1268,16 @@ browser opens; the page makes it a PNG of at most 256 px, and it shows at 46 px 
 suits best. It's all kept in `observer-match.json` beside the settings (not committed), for the next match and start; with `spectate
 --control` it lasts for the run.
 
-**Your look** (in **Menu**; host only) puts your tournament on every scene: a colour for each team, the tournament's logo and up to four sponsors' logos, with a preview
-beside them. The colours replace amber and sapphire on the bar, the cards, the kill feed, the minimap and the scenes; they are in **Match setup** too and move with their team when it
+**Colours and logos** (under **Set up**; host only) puts your tournament on every scene: a colour for each team, the tournament's logo and up to four sponsors' logos, with a preview
+beside them. The colours replace amber and sapphire on the bar, the cards, the kill feed, the minimap and the scenes; they are in **Teams and series** too and move with their team when it
 changes sides. Black text sits on them, so a dark colour is shown lighter, and two that look almost the same get a warning. Starting soon and Break show every sponsor; the other scenes,
 and the badge above the player card in a live match (which can be turned off), show one at a time for 8 s. A logo that is hard to see on its background gets a light or dark plate. All of it is kept in `observer-match.json`.
 
-**Match report** (on the **Stream** tab; host only) makes one picture of a game to post yourself: who won and the series score, the MVP, the teams' kills, damage and souls, the souls
+**Match report** (on the **Scenes** tab; host only) makes one picture of a game to post yourself: who won and the series score, the MVP, the teams' kills, damage and souls, the souls
 lead with up to three key moments, and every player's numbers and items. Choose the game and the MVP, then **Copy picture** or **Save picture** (Downloads folder). It is drawn in the
 control room and sent nowhere. A game needs its players' stats for more than the result, and one confirmed with an older version has no moments or items.
 
-**Scenes** (the **Stream** tab; host only). A scene fills the whole page, in the same OBS source, so OBS needs no change:
+**Scenes** (the **Scenes** tab; host only). A scene fills the whole page, in the same OBS source, so OBS needs no change:
 
 | Scene | Shows |
 |---|---|
@@ -1337,7 +1340,7 @@ until there is more to say. Beside them are both teams' numbers and items (press
   public stream instead is behind it, and would read things early.
 - What telemetry didn't show is left out. Joined late, streaks start after a player's next death and rivals count "since" the time watching began.
 - When the game is paused a bar under the score says so, with the time. The numbers stand still until play goes on.
-- The page only reads. Its key is new each time the observer starts. Casters elsewhere need the **Remote room** open: then the dialog has an internet or Wi-Fi link,
+- The page only reads. Its key is new each time the observer starts. Casters elsewhere need sharing on, under **Invite a helper**: then the dialog has an internet or Wi-Fi link,
   which works until the room closes. Item pictures only show on the host's PC; elsewhere an item has its first letter and its colour.
 - It has been tried on recorded matches, not yet during a live one.
 
@@ -1389,7 +1392,7 @@ These change every few seconds. Where nobody's heroes are known, they are picked
 
 **Hero renders.** The API's largest hero picture is 280×380, soft when it fills a third of the screen. For the teams, the decoration, Key players and MVP put larger
 ones in a folder `observer-renders` beside the settings file: PNG, WebP or JPEG, a clear background, up to 12 MB, named after the hero (`Grey
-Talon.png`, `GreyTalon.webp`) or their ID (`17.png`). They show without a restart; a hero without one keeps the API's picture. **Hero pictures** in **Menu**
+Talon.png`, `GreyTalon.webp`) or their ID (`17.png`). They show without a restart; a hero without one keeps the API's picture. **Hero pictures** under **Set up**
 (host only, `renders.ts`) does this for you: it shows which heroes have one, takes any number of dropped files, finds the hero by the file's name and asks when that isn't clear or the hero
 has one already. It warns about a picture without a clear background or under 700 px tall. Replaced and removed pictures are kept in the folder's `Replaced` folder. The folder is not
 committed: the art is Valve's, so check that you may use what you put there. About 1500 px tall is plenty for a 1080p stream.
@@ -1442,7 +1445,7 @@ display, not to a value you chose yourself. The button was pressed both ways on 
 
 #### Remote room (phone and internet)
 
-Open **Remote room** on the PC and press **Create invite link** (or use your Wi-Fi only, for trusted networks).
+Under **Set up**, open **Invite a helper** on the PC and press **Create invite link** (or use your Wi-Fi only, for trusted networks).
 A guest scans the QR code or opens the link from **Copy invite link**. It carries the join code after `#`, which
 browsers don't send to servers, so guests only enter their name and wait. Their request appears at the top:
 **Let them control** hands over the camera, **Watch only** lets them in as a viewer, **Decline** turns them away.
@@ -1450,7 +1453,7 @@ browsers don't send to servers, so guests only enter their name and wait. Their 
 Names are self-reported, not verified identities. Approve only people you expect. Up to 16 guests can join.
 Approved guests see the match, logs and participant list. File paths reach them as names only, since a folder can name the
 Windows user; the host's screen and the terminal keep the full paths. **Give control** lets one guest tap a hero to show them and use **Follow**,
-**Director**, **Lock**, **Pause/Resume**, **Overview** and **Kill on screen**. Other guests can request control.
+**Auto camera**, **Stay on player**, **Stop camera**, **See whole fight** and **Kill on screen**. Other guests can request control.
 The host can remove guests or take control back; a host camera command also takes control back automatically.
 Existing roster, telemetry-delay and dead-player guards still apply. Overview is experimental and may clip through buildings.
 
@@ -1494,36 +1497,39 @@ A page left open while Castlock is updated loads itself again (`fresh.js`): ever
 files, and another one than at the page's first answer means an update. The control room, the caster page, the overlay and the replay
 page all do so. The control room waits while someone types or has a window open. Pages from before 0.2.4 don't have this yet.
 
-- **Top bar**: the game time on screen, the tabs (**Camera**, and **Stream** for the host), the scene on stream, the
-  picture delay (yellow with "About" while it's only estimated) and **Menu**. When the camera isn't driving, a coloured label
-  says why (paused, holding, disconnected). An answer to a press shows over the bar for a few seconds.
-- **Menu**: **Set up OBS**, **Match setup**, **Your look**, **Hero pictures**, **Pre-show check**, **Remote room** and, under **Add the overlay to OBS by hand**, **Copy OBS link** (host only); **Take the tour**; **Too late** / **Too early**
-  (`:cuts`); what the camera is doing, where the delay came from, how far telemetry runs ahead, the console, the cuts; and
-  **Log and commands**.
-- **Get ready for the show** (host, while no match runs): OBS, the teams' names, a scene on stream and opening a match, with what is done ticked and the
-  next one lit. "Done" for OBS means it was set up or connected before, not that it is open now.
-- **The tour** (`tour.js`): nine short steps for the host and five for a guest, each pointing at the real screen; while no match runs it draws a made-up one,
+- **Top bar**: the game time on screen, the tabs (**1 Set up**, **2 Live match** and **3 Scenes** for the host), the picture delay (yellow with "About" while
+  it's only estimated), the scene on stream, what OBS is doing (press it for Set up) and **Help**. When the camera isn't driving, a coloured label
+  says why (stopped, holding, disconnected). An answer to a press shows over the bar for a few seconds. The host lands on Set up while no match
+  runs and on Live match while one does, and goes from the first to the second as a match opens.
+- **Set up** (host): four steps from top to bottom, with what is done ticked and the next one lit: **OBS**, **Teams and series**, **Test everything**, opening a
+  match. A tick for OBS between matches means it was set up or connected before, not that it is open now. Beside them, only if wanted: **Colours and logos**,
+  **Hero pictures**, **Caster page**, **Invite a helper**, and **OBS by hand, or on another PC** with **Copy OBS link** and **Connect OBS**.
+- **Help**: **Take the tour**; **Kill on screen** (K, `:mark`), **Too late** and **Too early** (`:cuts`) for a camera that changes at the wrong moment; what
+  the camera is doing, where the delay came from, how far telemetry runs ahead, the console, the cuts; and **Log and commands**.
+- **The tour** (`tour.js`): nine short steps for the host and four for a guest, each pointing at the real screen; while no match runs it draws a made-up one,
   marked "Example match". It opens by itself once per browser: for the host between matches or while OBS isn't set up, for a guest once they are in and a match runs.
   Nothing under it can be pressed. The step for OBS runs **Set up OBS** and goes on when it is done.
-- **Camera, heroes** by team, from the newest telemetry: portrait, souls, ultimate ready, health. Each team's strip has its
+- **Live match, heroes** by team, from the newest telemetry: portrait, souls, ultimate ready, health. Each team's strip has its
   souls, its lead, who is alive and how many ultimates are ready. The hero on air fills with the team's colour; a label says
-  On air, Next (the hero the director wants) or Your pick (a take). Telemetry runs ahead of the picture, so a death still to
+  On air, Next (the hero the auto camera wants) or Your pick (a take). Telemetry runs ahead of the picture, so a death still to
   come there reads "Dies in N s", and a hero dead in the picture but back in telemetry reads "Dead, back soon" (from the
-  planner's slot at the picture's moment). Click a hero to take them (`:take`) until Director.
-- **Camera, on air**: who, for how long, who drives and why, who is next, and with a take or lock **Stay when dead** (`:stay`).
-- **Camera, buttons**, each with its key: **Director** (D: the director drives again; ends a take, a cue and the lock),
-  **Lock** (L), **Pause** (P), **Overview** (O), **Kill on screen** (K, `:mark`) and, with OBS, **Clip that** (C). A lit button
-  is on; pressing Lock or Pause again ends it.
-- **Camera, coming fights**: the planner's fights between the picture and the newest telemetry (`upcoming.ts`), on screen
+  planner's slot at the picture's moment). Click a hero to take them (`:take`) until Auto camera.
+- **Live match, on air**: who, for how long, who drives and why, who is next, and with a take or lock **Stay when dead** (`:stay`).
+- **Live match, buttons**, each with its key: **Auto camera** (D: the director drives again; ends a take, a cue and the lock),
+  **Stay on player** (L, `:lock`), **See whole fight** (O, `:overview`), **Stop camera** (P, `:pause`) and, with OBS, **Save a clip** (C, `:clip`). A lit
+  button is on; pressing Stay on player or Stop camera again ends it. **Kill on screen** joins them while the delay isn't measured.
+- **Live match, coming fights**: the planner's fights between the picture and the newest telemetry (`upcoming.ts`), on screen
   first, then by when they reach the picture: the sides, heroes closing in, an objective, kills ahead. The line under a face
-  marks the hero **Follow** shows. **Follow** (`:cue <fight>`) takes the fight's hero worth showing most (the planner's values
+  marks the hero **Follow this fight** shows. It (`:cue <fight>`) takes the fight's hero worth showing most (the planner's values
   where it starts) `plan.leadInSec` (3.5 s) before it reaches the picture, and hands back to the director `plan.aftermathSec`
   (2 s) after the picture last held it. A take, a release, the lock, unlock or pause end a cue, as does `:cue off`.
-- **Camera, clips**: one line under the camera with the newest clip, or what stops the next one, **Play last** and **Clip fights**. **All clips** opens the
-  list, the reel and the OBS connection under it. After a match the list stays open until the next one.
-- **Stream**: what viewers see now beside what comes next, every scene as a small picture by when it's used, what can show for a
+- **Live match, clips**: beside the players, the newest on top with its buttons, the others below, and what stops the next one. **Save fights for me** turns automatic
+  clips on or off. **All clips and best-of reel** opens the whole list with the reel; on a phone that is the tab **Clips**. After a match the list stays until the next one.
+  Each clip has a picture of what OBS showed at its last kill (`GetSourceScreenshot`). The pictures stay in memory for the newest 50 clips, only the host's
+  page gets them (`/api/obs/clips/<n>/picture`), and without one the heroes' faces show.
+- **Scenes**: what viewers see now beside what comes next, every scene as a small picture by when it's used, what can show for a
   moment over the match, and OBS's own scenes.
-- **Log and commands** (Menu, or `/` on any screen): the run's lines, and a box for any command above except raw console
+- **Log and commands** (Help, or `/` on any screen): the run's lines, and a box for any command above except raw console
   commands (`!`). The hero's face goes before each player a line names the way the spectator names one, `name (Hero, Team,
   slot N)`: on-air lines and `:status`, for example. The text stays as it was. A bare name gets no face, since it could match
   an ordinary word.

@@ -27,6 +27,8 @@ export class FakeObs {
   clipMs = 10_000; missing: string[] = []; saysEnded = true;
   /** Settings changed through the client, by `category/name`; they win over the ones above. `busy`: streaming or recording. */
   profile: Record<string, string> = {}; busy: 'stream' | 'record' | null = null;
+  /** What a screenshot of it holds: the start of a JPEG is enough. */
+  still = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
   /** Requests that are refused. */
   refuses: string[] = [];
   cursor = 0; // ms, as last set
@@ -107,6 +109,7 @@ export class FakeObs {
     else if (type === 'StopReplayBuffer') { this.buffer = 'stopped'; answer(); this.event('ReplayBufferStateChanged', { outputActive: false, outputState: 'OBS_WEBSOCKET_OUTPUT_STOPPED' }); }
     else if (type === 'GetProfileParameter') answer({ parameterValue: q.parameterName === 'Mode' ? 'Advanced' : q.parameterCategory === 'AdvOut' ? this.bufferSec : '20', defaultParameterValue: null });
     else if (type === 'GetSceneList') answer({ currentProgramSceneName: this.scene, scenes: this.scenes.map((sceneName) => ({ sceneName })) });
+    else if (type === 'GetSourceScreenshot') answer({ imageData: `data:image/jpg;base64,${this.still.toString('base64')}` });
     else if (type === 'GetReplayBufferStatus') this.buffer === 'unavailable' ? refuse(604, 'Replay buffer is not available.') : answer({ outputActive: this.buffer === 'active' });
     else if (type === 'StartReplayBuffer') { this.buffer = 'active'; answer(); this.event('ReplayBufferStateChanged', { outputActive: true, outputState: 'OBS_WEBSOCKET_OUTPUT_STARTED' }); }
     else if (type === 'SetCurrentProgramScene') { this.scene = q.sceneName; answer(); this.event('CurrentProgramSceneChanged', { sceneName: this.scene }); }
