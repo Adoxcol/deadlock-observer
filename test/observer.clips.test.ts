@@ -225,6 +225,14 @@ describe('top plays', () => {
     desk.now('Mine', { picture: 40, now: 9e9, bufferSec: 30 }, false);
     expect(desk.clips[0]).toMatchObject({ kills: 0, star: null, team: null });
   });
+  it('saves a clip all the same when OBS gives no picture of it', async () => {
+    for (const still of [undefined, async () => null, async () => { throw new Error('refused'); }]) {
+      const desk = new ClipDesk({ minKills: 1, name: String, log: () => {}, save: async () => 'C:/x/Replay 1.mkv', still });
+      const c = desk.now('Mine', { picture: 40, now: 9e9, bufferSec: 30 }, false);
+      await vi.waitFor(() => expect(c.state).toBe('saved'));
+      expect(c.picture).toBe(false); expect(desk.pictureOf(c.id)).toBeNull();
+    }
+  });
 });
 
 describe('clips in the spectator', () => {
@@ -269,6 +277,12 @@ describe('clips in the spectator', () => {
       expect(o.saves).toBe(0);
       await vi.waitFor(async () => expect((await api('/api/state')).body.obs.clips).toMatchObject([{ kind: 'auto', state: 'saved', title: 'Cy kills Ana', kills: 1, file: 'Replay 1.mkv' }]), { timeout: 12_000, interval: 100 });
       const clip = (await api('/api/state')).body.obs.clips[0];
+      // Its picture is what OBS showed at the kill, for this page only.
+      expect(clip).toMatchObject({ picture: true, takes: expect.any(Number) });
+      const still = await fetch(`${url}/api/obs/clips/${clip.id}/picture`, { headers: { authorization: `Bearer ${token}` } });
+      expect([still.status, still.headers.get('content-type')]).toEqual([200, 'image/jpeg']); expect(Buffer.from(await still.arrayBuffer())).toEqual(o.still);
+      expect((await fetch(`${url}/api/obs/clips/${clip.id}/picture`)).status).toBe(401);
+      expect((await fetch(`${url}/api/obs/clips/99/picture`, { headers: { authorization: `Bearer ${token}` } })).status).toBe(404);
       expect(clip.time).toBeGreaterThan(9.7 + DEFAULT_PROFILE.plan.aftermathSec);
       await cmd(':clip Nice one');
       await vi.waitFor(async () => expect((await api('/api/state')).body.obs.clips[0]).toMatchObject({ kind: 'manual', state: 'saved', title: 'Nice one' }));

@@ -10,8 +10,9 @@ const there = (at: string) => { const t = /^\.team\[data-team="2"\]$/.test(at) ?
 describe('the first-time tour (tour.js)', () => {
   it('points only at things the page has, on screens that exist', () => {
     for (const host of [true, false]) for (const obs of [true, false]) for (const s of tourSteps({ host, obs })) {
-      if (s.at) expect(there(s.at), s.at).toBe(true);
-      expect([undefined, 'camera', 'stream']).toContain(s.view);
+      for (const at of s.at?.split(', ') ?? []) expect(there(at), at).toBe(true);
+      expect([undefined, 'setup', 'camera', 'stream']).toContain(s.view);
+      if (s.view && s.view !== 'camera') expect(host).toBe(true);
     }
   });
 
@@ -20,7 +21,7 @@ describe('the first-time tour (tour.js)', () => {
     expect(does({ host: true, obs: false })).toEqual(['obs', 'match']);
     expect(does({ host: true, obs: true })).toEqual(['match']);
     expect(does({ host: false, obs: false })).toEqual([]);
-    expect(tourSteps({ host: false, obs: false }).some((s) => s.view === 'stream' || s.at === '#menu-open')).toBe(false);
+    expect(tourSteps({ host: false, obs: false }).some((s) => s.view === 'stream' || s.view === 'setup')).toBe(false);
   });
 
   it('keeps the card inside the window and off what it points at', () => {
@@ -33,6 +34,9 @@ describe('the first-time tour (tour.js)', () => {
     }
     const at = placeCard({ left: 0, top: 60, right: 1360, bottom: 300, width: 1360, height: 240 }, card, { width: 1360, height: 900 });
     expect(at.top).toBeGreaterThan(300);
+    // Beside a column as tall as the window, not over it.
+    const column = placeCard({ left: 1000, top: 60, right: 1360, bottom: 890, width: 360, height: 830 }, card, { width: 1360, height: 900 });
+    expect(column.left + card.width).toBeLessThan(1000);
     expect(placeCard(null, card, { width: 1360, height: 900 })).toEqual({ left: 430, top: 340 });
   });
 

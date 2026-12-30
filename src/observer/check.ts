@@ -79,16 +79,16 @@ export function checkItems(f: CheckFacts, overlay: OverlaySource, overlayAsked: 
   const needs = (id: string, name: string): CheckItem => ({ id, name, state: 'off', text: 'Needs OBS connected first.' });
   const obs = (): CheckItem => {
     const base = { id: 'obs', name: 'OBS' };
-    if (!s) return { ...base, state: 'bad', text: 'Not set up.', fix: 'Press Set up OBS in the Menu.' };
+    if (!s) return { ...base, state: 'bad', text: 'Not set up.', fix: 'Press Set up OBS under Set up.' };
     if (on) return { ...base, state: 'ok', text: 'Connected.' };
-    if (s.state === 'refused') return { ...base, state: 'bad', text: `${s.note}.`, fix: 'Type the password from OBS under Tools > WebSocket Server Settings into OBS settings here, on the Camera screen under All clips.' };
+    if (s.state === 'refused') return { ...base, state: 'bad', text: `${s.note}.`, fix: 'Type the password from OBS under Tools > WebSocket Server Settings into OBS settings here, under Set up, OBS by hand.' };
     return { ...base, state: 'bad', text: "OBS doesn't answer.", fix: 'Open OBS, and turn on its server under Tools > WebSocket Server Settings.' };
   };
   const buffer = (): CheckItem => {
     const base = { id: 'buffer', name: 'Replay buffer' };
     if (!s || !on) return needs(base.id, base.name);
     if (s.buffer === null) return { ...base, state: 'warn', text: "OBS hasn't said how it is yet.", fix: 'Check again in a few seconds.' };
-    if (s.buffer === 'unavailable') return { ...base, state: 'bad', text: 'Turned off, so no clips can be saved.', fix: 'Press Set up OBS in the Menu, or in OBS turn on Settings > Output > Replay Buffer.' };
+    if (s.buffer === 'unavailable') return { ...base, state: 'bad', text: 'Turned off, so no clips can be saved.', fix: 'Press Set up OBS under Set up, or in OBS turn on Settings > Output > Replay Buffer.' };
     if (s.buffer === 'stopped' && f.match) return { ...base, state: 'bad', text: 'Stopped, so no clips are saved.', fix: 'Press Start Replay Buffer in OBS.' };
     const starts = s.buffer === 'stopped' ? 'Starts with the match. ' : '';
     if (s.bufferNextSec !== null) return { ...base, state: 'warn', text: `Still holds ${s.bufferSec} s; ${s.bufferNextSec} s is set.`, fix: 'Stop and start the replay buffer in OBS.' };
@@ -99,7 +99,7 @@ export function checkItems(f: CheckFacts, overlay: OverlaySource, overlayAsked: 
     const base = { id: 'replays', name: 'Replays' };
     if (!s || !on) return needs(base.id, base.name);
     if (s.scenes.includes(REPLAY_SCENE)) return { ...base, state: 'ok', text: 'The replay scene is in OBS.' };
-    return { ...base, state: 'warn', text: "OBS has no replay scene, so clips can't play on stream.", fix: 'Press Set up OBS in the Menu.' };
+    return { ...base, state: 'warn', text: "OBS has no replay scene, so clips can't play on stream.", fix: 'Press Set up OBS under Set up.' };
   };
   const layer = (): CheckItem => {
     const base = { id: 'overlay', name: 'Overlay' };
@@ -107,7 +107,7 @@ export function checkItems(f: CheckFacts, overlay: OverlaySource, overlayAsked: 
     if (!onThisPc(f.obs.address)) return { ...base, state: 'off', text: 'OBS runs on another PC, which can\'t open the overlay.' };
     if (overlay.found === 'unknown') return { ...base, state: 'warn', text: "OBS didn't say what is in it.", fix: 'Check again.' };
     const link = 'Press Copy OBS link';
-    if (overlay.found === 'no') return { ...base, state: 'bad', text: 'Not in OBS.', fix: `Press Set up OBS in the Menu. Or by hand: ${link}, then add a Browser source with it, 1920 wide and 1080 high.` };
+    if (overlay.found === 'no') return { ...base, state: 'bad', text: 'Not in OBS.', fix: `Press Set up OBS under Set up. Or by hand: ${link}, then add a Browser source with it, 1920 wide and 1080 high.` };
     if (overlay.found === 'other') return { ...base, state: 'bad', text: `"${overlay.name}" has an old address.`, fix: `${link} and paste it into "${overlay.name}" in OBS.` };
     if (overlayAsked === null || now - overlayAsked > SEEN_MS) return { ...base, state: 'bad', text: `"${overlay.name}" is in OBS, but its page isn't loaded.`, fix: `In OBS, open "${overlay.name}" and press Refresh cache of current page.` };
     if (overlay.found === 'hidden') return { ...base, state: 'warn', text: `"${overlay.name}" isn't showing on stream now.`, fix: `In OBS, switch to the scene that has it, or turn it on in${s!.scene ? ` "${s!.scene}"` : ' the scene on stream'}.` };

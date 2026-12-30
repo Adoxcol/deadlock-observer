@@ -484,6 +484,7 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
   const shortName = (c: number) => { const r = agent.hero(c); return r ? r.name ?? heroName(r.heroId) : `#${c}`; };
   const desk = new ClipDesk({
     minKills: o.clipKills ?? 2, name: shortName, log: (s) => log(`${wall()}  ${s}`),
+    still: async () => obs?.still() ?? null,
     save: () => (obs ? obs.saveReplay() : Promise.reject(new Error('OBS is not connected'))),
     onSaved: (c, path) => appendFileSync(clipList, `${JSON.stringify({
       savedAt: new Date().toISOString(), gameTime: c.time, title: c.title, kind: c.kind, file: path, kills: c.kills, fightStartsSecBeforeEnd: c.fightSec,
@@ -625,7 +626,7 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
   };
   const obsState = (now: number) => ({
     ...(obs ? obs.status : { state: 'off' as const, note: '', buffer: null, bufferSec: null, bufferNextSec: null, scene: null, scenes: [] }),
-    address: obsLogin?.address ?? null, autoClips, waiting: clipsWait(now), clips: desk.clips.slice(0, 20).map((c) => ({ ...c, fight: fightOf(c) !== null })), replay: { ...replays.view(now), quiet: keeping ? null : quiet(now) }, reel: reelState(),
+    address: obsLogin?.address ?? null, autoClips, waiting: clipsWait(now), clips: desk.clips.slice(0, 20).map((c) => ({ ...c, fight: fightOf(c) !== null, takes: replayTakes(c, bufferSec()) })), replay: { ...replays.view(now), quiet: keeping ? null : quiet(now) }, reel: reelState(),
   });
   /** What the room keeps between matches: OBS and this match's clips, for a reel in the break. The next match ends it. */
   const keepClips = (room: Room): RoomKept => {
@@ -634,6 +635,7 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
     keeping = room;
     return {
       state: () => ({ roster, obs: { ...obsState(Date.now()), autoClips: false, waiting: null } }),
+      clipPicture: (id) => desk.pictureOf(id),
       command: (line) => {
         const said: string[] = []; const [, name = '', arg = ''] = /^:?(\S*)\s*(.*)$/.exec(line) ?? [];
         return obsCommand(name.toLowerCase(), arg.trim().replace(/\s+/g, ' '), line, (s) => { said.push(s); print(s); }) ? said : ['No match is being observed right now. Only :replay, :reel and :scene work.'];
@@ -1035,7 +1037,7 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
   if (room) {
     room.attach({
       state: controlState,
-      overlay: overlayNow, score: scoreNow,
+      overlay: overlayNow, score: scoreNow, clipPicture: (id) => desk.pictureOf(id),
       check: () => {
         const { lead } = agent.status(Date.now());
         // Before the roster check the console isn't open, and isn't asked.

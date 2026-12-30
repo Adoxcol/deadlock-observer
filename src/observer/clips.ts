@@ -57,6 +57,9 @@ export class ClipTracker {
 
   constructor(private minKills: number) {}
 
+  /** When the newest kill of the fight on camera was seen, in ms since 1970; null without one. */
+  get newestKill(): number | null { return this.ep?.kills.at(-1)?.wall ?? null; }
+
   step(m: ClipMoment): ClipPlan | null {
     if (m.picture !== null && m.slots.length) this.follow(m, m.picture);
     const ep = this.ep;
@@ -233,6 +236,8 @@ export interface Clip {
   file: string | null;
   /** Why it failed. */
   note: string | null;
+  /** There is a still of it (`ClipDesk.pictureOf`). */
+  picture: boolean;
 }
 
 export interface ClipDeskOptions {
@@ -240,6 +245,8 @@ export interface ClipDeskOptions {
   save: () => Promise<string>;
   name: (controller: number) => string;
   log: (line: string) => void;
+  /** What OBS shows now, for a clip's picture; a clip without one is saved all the same. */
+  still?: () => Promise<Buffer | null>;
   /** Each saved clip with its full path, for the list kept next to the recording. */
   onSaved?: (clip: Clip, path: string) => void;
 }
@@ -264,16 +271,25 @@ export class ClipDesk {
   private paths = new Map<number, string>();
   /** A fight that waits until the replay before it has left OBS's replay buffer. */
   private held: ClipPlan | null = null;
+  /** Stills, kept in memory only, and the one taken at the newest kill on camera. */
+  private pictures = new Map<number, Buffer>();
+  private shot: Promise<Buffer | null> | null = null; private shotKill: number | null = null;
 
   constructor(private o: ClipDeskOptions) { this.tracker = new ClipTracker(o.minKills); }
 
   /** Where a saved clip's file is; null while there is none. */
   pathOf(id: number): string | null { return this.paths.get(id) ?? null; }
 
+  /** A clip's still, as a JPEG; null while there is none. */
+  pictureOf(id: number): Buffer | null { return this.pictures.get(id) ?? null; }
+  private shoot(): Promise<Buffer | null> { return Promise.resolve().then(() => this.o.still?.() ?? null).catch(() => null); }
+
   /** Follows the picture. With `auto`, saves each fight that ends in it, or with `hold` (the buffer has a replay in it) once that is over. */
   tick(m: ClipMoment, o: { auto: boolean; estimated: boolean; hold?: boolean }) {
     if (this.held && !o.hold) { const plan = this.held; this.held = null; if (o.auto) this.save('auto', plan, plan.more, m, o.estimated); }
     const plan = this.tracker.step(m);
+    const kill = this.tracker.newestKill;
+    if (kill !== null && kill !== this.shotKill && this.o.still) { this.shotKill = kill; this.shot = this.shoot(); }
     if (!plan || !o.auto) return;
     if (o.hold) this.held = this.held ? joined(this.held, plan) : plan;
     else this.save('auto', plan, plan.more, m, o.estimated);
@@ -308,10 +324,12 @@ export class ClipDesk {
     const fightSec = f.startWall === null ? null : Math.round((m.now - f.startWall) / 1000);
     const clip: Clip = {
       id: this.nextId++, kind, state: 'saving', title: title || clipTitle(f, this.o.name), time: m.picture, kills: f.kills.length, killsAt: f.kills.length ? [Math.min(...f.kills.map((k) => k.time)), Math.max(...f.kills.map((k) => k.time))] : null, sides: f.sides, objective: f.objective, ...standOut(f),
-      estimated, more, fightSec: fightSec !== null && fightSec <= (m.bufferSec ?? DEFAULT_BUFFER_SEC) ? fightSec : null, cleanSec, file: null, note: null,
+      estimated, more, fightSec: fightSec !== null && fightSec <= (m.bufferSec ?? DEFAULT_BUFFER_SEC) ? fightSec : null, cleanSec, file: null, note: null, picture: false,
     };
     this.clips.unshift(clip);
-    if (this.clips.length > MAX_LISTED) this.paths.delete(this.clips.pop()!.id);
+    if (this.clips.length > MAX_LISTED) { const { id } = this.clips.pop()!; this.paths.delete(id); this.pictures.delete(id); }
+    const shot = f.kills.length ? this.shot : kind === 'manual' && this.o.still ? this.shoot() : null; this.shot = null;
+    void shot?.then((jpg) => { if (jpg && this.clips.includes(clip)) { this.pictures.set(clip.id, jpg); clip.picture = true; } });
     const work = this.o.save().then((path) => {
       clip.state = 'saved'; clip.file = path.split(/[\\/]/).pop() || null;
       if (path) this.paths.set(clip.id, path);

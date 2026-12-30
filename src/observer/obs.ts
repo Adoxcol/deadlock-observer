@@ -109,6 +109,15 @@ export class ObsClient {
     this.s.scene = sceneName;
   }
 
+  /** What OBS shows now, as a small JPEG: for the clips' pictures. Null when it has none to give. */
+  async still(width = 640): Promise<Buffer | null> {
+    if (!this.identified || !this.s.scene) return null;
+    const r = await this.request('GetSourceScreenshot', { sourceName: this.s.scene, imageFormat: 'jpg', imageWidth: width, imageCompressionQuality: 75 });
+    const m = /^data:image\/jpe?g;base64,([A-Za-z0-9+/=\s]+)$/.exec(String(r.imageData ?? ''));
+    const body = m ? Buffer.from(m[1]!, 'base64') : null;
+    return body && body[0] === 0xff && body[1] === 0xd8 ? body : null;
+  }
+
   /** Any other request (instantReplay.ts). */
   ask(requestType: string, requestData?: Json): Promise<Json> { return this.request(requestType, requestData); }
 

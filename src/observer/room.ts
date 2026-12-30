@@ -13,14 +13,14 @@ import { ReplayPage } from './replayPage.js';
 import { addGame, bestPlayer, emptyShow, liveStage, other, parseCasters, parseGame, parseShow, parseStage, pickOne, pickVersus, removeGame, sceneProblem, seriesWinner, setMvp, showVersion, stageLeft, swapBuilds, swapFight, swapGame, swapKey, swapSides, swapStory, turnGame, withoutReports, type Builds, type Fight, type Game, type GameTeam, type Scene, type Show, type Side, type Stage, type Story } from './show.js';
 
 /** What a match's spectator adds to the room while it runs. */
-export type RoomSession = Pick<ControlHandlers, 'state' | 'command'> & Required<Pick<ControlHandlers, 'obs' | 'overlay'>> & {
+export type RoomSession = Pick<ControlHandlers, 'state' | 'command' | 'clipPicture'> & Required<Pick<ControlHandlers, 'obs' | 'overlay'>> & {
   /** The score at the moment the picture has reached; null when that isn't known. */
   score?: Score;
   /** What the pre-show check looks at during a match. */
   check?: () => CheckFacts;
 };
 /** What a match leaves behind until the next one starts: OBS and its clips, for replays between matches. */
-export interface RoomKept { state(): object; command(line: string): string[]; close(): Promise<void> }
+export interface RoomKept { state(): object; command(line: string): string[]; clipPicture?(id: number): Buffer | null; close(): Promise<void> }
 export type Score = (now: number) => MatchScore | null;
 
 export interface RoomOptions {
@@ -141,6 +141,7 @@ export class Room {
           if (this.stage.scene !== 'live' && /^:replay\s+(last|#?\d+)(\s+slow)?\s*$/.test(line)) return [`${SCENE_NAMES[this.stage.scene]} is on stream. Put Live match on before a replay.`];
           return this.session.command(line);
         },
+        clipPicture: (id) => (this.session ?? this.kept)?.clipPicture?.(id) ?? null,
         obs: (login) => { if (!this.session) throw new Error('OBS connects once a match is being observed.'); this.session.obs(login); },
         obsSetup: (login) => this.setUpObs(login),
         show: { get: () => withoutReports(this.show), set: (body) => { this.setShow(body); this.say(this.setupLine()); } },

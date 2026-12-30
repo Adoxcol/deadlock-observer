@@ -42,17 +42,22 @@ const localRoom = ['127.0.0.1', 'localhost'].includes(location.hostname);
 // ---------- Screens ----------
 
 const VIEW_KEY = 'observer-control-view';
-/** Camera (with the clips) or Stream by the tabs; the log from the menu or `/`. Kept through a reload. */
+/** Set up, Live match and Scenes by the tabs; Clips by its own tab on a phone; the log from Help or `/`. Kept through a reload. */
 function setView(view) {
   document.body.dataset.view = view; sessionStorage.setItem(VIEW_KEY, view);
-  for (const b of document.querySelectorAll('.tabs button')) { if (b.dataset.view === view) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); }
-  if ($('menu').matches(':popover-open')) $('menu').hidePopover();
+  // All clips belong to the live match where Clips has no tab of its own.
+  const tab = view === 'clips' && getComputedStyle($('tab-clips')).display === 'none' ? 'camera' : view;
+  for (const b of document.querySelectorAll('.tabs button')) { if (b.dataset.view === tab) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); }
+  if ($('help').matches(':popover-open')) $('help').hidePopover();
   scrollTo(0, 0);
   if (view === 'log') { $('log').scrollTop = $('log').scrollHeight; $('cmd-line').focus(); }
 }
-for (const b of document.querySelectorAll('button[data-view]')) b.addEventListener('click', () => setView(b.dataset.view));
-$('tab-stream').hidden = !localRoom; $('menu-host').hidden = !localRoom;
-{ const was = sessionStorage.getItem(VIEW_KEY); if (was === 'log' || (was === 'stream' && localRoom)) setView(was); }
+for (const b of document.querySelectorAll('button[data-view]')) b.addEventListener('click', () => { setView(b.dataset.view); if (state) render(state); });
+for (const id of ['tab-setup', 'tab-stream', 'obs-chip']) $(id).hidden = !localRoom;
+document.body.classList.toggle('guest', !localRoom);
+/** Whether a screen was chosen yet: before that, a host starts at Set up without a match and at the live match with one. */
+let placed = false;
+{ const was = sessionStorage.getItem(VIEW_KEY); if (['log', 'clips'].includes(was) || (localRoom && ['setup', 'camera', 'stream'].includes(was))) { placed = true; setView(was); } }
 
 let saidTimer;
 /** An answer to a press, shown for a few seconds on any screen: the log has its own. */
@@ -182,11 +187,9 @@ function renderHostRoom(body) {
   $('phone-replays').setAttribute('aria-pressed', String(body.replays)); $('phone-replays').textContent = `Phone replays: ${body.replays ? 'on' : 'off'}`;
   const waiting = body.participants.filter((p) => p.connected && (!p.approved || p.wantsControl)).length;
   const open = $('phone-open');
-  open.textContent = waiting ? `Remote room · ${waiting} waiting` : 'Remote room';
-  open.classList.toggle('btn-alert', waiting > 0);
-  const menu = $('menu-open'); const label = waiting ? `Menu · ${waiting} waiting` : 'Menu';
-  if (menu.textContent !== label) menu.textContent = label;
-  menu.classList.toggle('btn-alert', waiting > 0);
+  open.textContent = waiting ? `Let ${waiting === 1 ? 'them' : `${waiting} people`} in` : 'Open'; open.classList.toggle('btn-alert', waiting > 0);
+  $('phone-text').textContent = waiting ? `${waiting} waiting for you` : body.enabled || body.internetEnabled ? 'The room is open' : 'Let someone run the camera from their phone';
+  const badge = $('setup-badge'); badge.hidden = !waiting; const text = `${waiting} waiting`; if (badge.textContent !== text) badge.textContent = text;
 }
 $('phone-open').addEventListener('click', () => { $('phone-dialog').showModal(); phoneAccess(); });
 for (const id of ['phone-enable', 'phone-add']) $(id).addEventListener('click', () => phoneAccess('POST'));
@@ -518,33 +521,34 @@ function render(s) {
   state = s;
   if (s.stage) renderStream(s.stage);
   $('need-obs').hidden = !localRoom || !!s.gate || obsReady(s);
+  $('ready').hidden = !localRoom;
+  if (localRoom) { place(s); renderReady(s); renderObsChip(s); }
   // The tour shows an example match while there is none.
   if (guide.on && (s.idle || s.gate)) { drawExample(); return; }
   if (!s.obs) for (const id of ['replay-row', 'scenes-row', 'overlay-row']) $(id).hidden = true;
-  document.body.classList.toggle('idle', !!s.idle); $('ready').hidden = !localRoom || !s.idle;
+  document.body.classList.toggle('idle', !!s.idle);
   if (s.idle || s.gate || s.error) {
     $('f-clock').textContent = '–:––'; $('f-delay').textContent = '';
     for (const id of ['f-picture', 'f-ahead', 'f-console', 'f-cuts']) $(id).textContent = '–';
   }
   if (s.error) { setStatus(`Spectator error: ${s.error}`, 'bad'); return; }
   if (s.idle) {
-    $('gate').hidden = localRoom; $('gate-h').textContent = 'No match right now';
-    $('gate-text').textContent = 'The camera comes up here by itself when the host opens a match.'; $('gate-more').textContent = '';
-    if (localRoom) renderReady(s);
-    $('room').hidden = !s.obs; setStatus('Waiting for a match', 'wait');
+    $('gate').hidden = false; $('gate-h').textContent = 'No match right now';
+    $('gate-text').textContent = `The players come up here by themselves when ${localRoom ? 'you open a match in Deadlock' : 'the host opens a match'}.`; $('gate-more').textContent = ''; $('gate-setup').hidden = !localRoom;
+    $('room').hidden = !s.obs && document.body.dataset.view !== 'log'; setStatus('Waiting for a match', 'wait');
     // The last match's clips, for a reel until the next one.
-    if (s.obs) renderClips(s);
+    renderClips(s);
     offerTour(s);
     return;
   }
   if (s.gate) {
-    $('gate').hidden = false; $('gate-h').textContent = 'Roster check'; $('gate-text').textContent = `Holding (${s.gate.reason}): ${s.gate.note}`;
+    $('gate').hidden = false; $('gate-setup').hidden = true; $('gate-h').textContent = 'Roster check'; $('gate-text').textContent = `Holding (${s.gate.reason}): ${s.gate.note}`;
     $('gate-more').textContent = "The room opens once the check that this PC doesn't play in the match passes.";
     $('room').hidden = true; setStatus('Roster check', 'warn');
     return;
   }
   $('gate').hidden = true; $('room').hidden = false;
-  if (s.paused) setStatus('Paused', 'warn');
+  if (s.paused) setStatus('Camera stopped', 'warn');
   else if (s.hold) setStatus(`Holding · ${s.hold.reason}`, 'warn');
   else setStatus('Driving the camera', 'ok');
   $('status').title = s.hold ? s.hold.note : '';
@@ -567,38 +571,64 @@ function renderMatch(s) {
 /** Whether OBS has been set up or connected before. During a match its own connection says so. */
 const obsReady = (s) => (!s.idle && s.obs ? s.obs.state !== 'off' : !!s.obsSet);
 
-/** Between matches: what is left to do before the show, the next thing lit. */
-function renderReady(s) {
-  const names = sceneShow && (sceneShow.amber.name || sceneShow.sapphire.name) ? teamNames() : null;
-  const scene = s.stage && s.stage.scene !== 'live' ? SCENES[s.stage.scene] : null;
-  const steps = [
-    ['rd-obs', obsReady(s), 'Done. Open OBS before the show.', 'Adds the scenes, the overlay and clip saving for you.'],
-    ['rd-teams', !!names, names ? `${names.amber} v ${names.sapphire}` : '', 'Names, logos and the series score, shown on every scene.'],
-    ['rd-scene', !!scene, scene ? `${scene} is on stream.` : '', 'Viewers can see Starting soon while they wait.'],
-  ];
-  const next = steps.find(([, done]) => !done)?.[0] ?? 'rd-game';
-  steps.forEach(([id, done, yes, no], i) => {
-    const li = $(id); li.dataset.done = String(done); li.querySelector('.rd-mark').textContent = done ? '✓' : String(i + 1);
-    const text = li.querySelector('.rd-text'); if (text.textContent !== (done ? yes : no)) text.textContent = done ? yes : no;
-    li.querySelector('.btn').classList.toggle('btn-primary', id === next);
-  });
-  for (const li of document.querySelectorAll('.ready-steps li')) li.classList.toggle('next', li.id === next);
+/** A host's first screen, and on to the live match as one opens. Never away from a dialog, or from Scenes. */
+let hadMatch = null;
+function place(s) {
+  const match = !s.idle; const opens = hadMatch === false && match; hadMatch = match;
+  if (guide.on) return;
+  if (!placed) { placed = true; setView(match ? 'camera' : 'setup'); return; }
+  if (opens && document.body.dataset.view === 'setup' && !document.querySelector('dialog[open]')) { setView('camera'); say('A match is open. This is the live match screen.'); }
 }
-$('rd-match').addEventListener('click', () => $('ms-open').click());
+
+/** The last "Test everything" of this page: how many things were not ready, and how many to look at. */
+let checked = null;
+/** What to do before the show, from top to bottom, the next thing lit. */
+function renderReady(s) {
+  const named = sceneShow && (sceneShow.amber.name || sceneShow.sapphire.name) ? teamNames() : null;
+  const o = s.idle ? null : s.obs; const match = !s.idle;
+  const obs = !o || o.state === 'off' ? 'Set up. Open OBS before the show.' : o.state !== 'connected' ? clipsNote(o)[0] : o.buffer !== 'active' ? clipsNote(o)[0] : o.replay?.ready ? 'Connected. Scenes, overlay and clips are ready.' : 'Connected. Press Change to add the replays.';
+  const steps = [
+    ['rd-obs', obsReady(s), obs, 'Adds the scenes, the overlay and clip saving for you.', 'Change', 'Set up OBS'],
+    ['rd-teams', !!named, named ? `${named.amber} v ${named.sapphire}.${sceneShow.amber.logo || sceneShow.sapphire.logo ? '' : ' No logos yet.'}` : '', 'Names, logos and the series score, shown on every scene.', 'Edit teams', 'Name the teams'],
+    ['rd-check', checked?.bad === 0, checked?.warn ? `Nothing is broken. ${checked.warn} to look at.` : 'Everything was ready.', checked?.bad ? `${checked.bad} ${checked.bad === 1 ? 'thing is' : 'things are'} not ready.` : 'Checks the match, OBS, clips and overlay in one go.', 'Check again', 'Run check'],
+    ['rd-game', match, 'A match is open.', 'Castlock joins it by itself. Viewers can see Starting soon meanwhile.', '', 'Show Starting soon'],
+  ];
+  const next = steps.find(([, done]) => !done)?.[0] ?? null; const left = steps.filter(([, done]) => !done).length;
+  steps.forEach(([id, done, yes, no, after, before], i) => {
+    const li = $(id); li.dataset.done = String(done); li.classList.toggle('next', id === next);
+    const mark = done ? '✓' : String(i + 1); const m = li.querySelector('.rd-mark'); if (m.textContent !== mark) m.textContent = mark;
+    const text = li.querySelector('.rd-text'); const words = done ? yes : no; if (text.textContent !== words) text.textContent = words;
+    const b = li.querySelector('.btn'); const label = done ? after : before; b.hidden = !label; if (b.textContent !== label) b.textContent = label;
+    b.classList.toggle('btn-primary', id === next);
+  });
+  const sum = !left ? 'Everything is done.' : `Do these from top to bottom. ${left === 4 ? '' : `${4 - left} done, `}${left} to go.`;
+  if ($('ready-sum').textContent !== sum) $('ready-sum').textContent = sum;
+  $('rd-go').hidden = !match;
+}
+$('rd-wait').addEventListener('click', () => pick('soon'));
+
+/** What OBS is doing, in the top bar on every screen. */
+function renderObsChip(s) {
+  const o = s.obs;
+  const [text, kind] = !o || o.state === 'off' ? (s.obsSet ? ['OBS set up', ''] : ['Set up OBS', 'bad'])
+    : o.state === 'connecting' ? ['OBS connecting', 'warn'] : o.state !== 'connected' ? ['OBS not connected', 'bad']
+    : o.buffer !== 'active' ? ['OBS: no clips', 'warn'] : ['OBS ready', 'ok'];
+  $('obs-chip').dataset.kind = kind; if ($('obs-chip-text').textContent !== text) $('obs-chip-text').textContent = text;
+}
 
 function drawExample() {
   document.body.classList.remove('idle');
-  $('ready').hidden = $('gate').hidden = true; $('room').hidden = false; setStatus('Example match', 'wait');
+  $('gate').hidden = true; $('room').hidden = false; setStatus('Example match', 'wait');
   renderMatch(sampleMatch());
 }
 const guide = tour({
   go: (view) => { if (document.body.dataset.view !== view) setView(view); },
   act: (what) => (what === 'obs' ? document.querySelector('.os-open') : $('ms-open')).click(),
-  end: () => { setView('camera'); if (state) render(state); },
+  end: () => { setView(localRoom && state?.idle ? 'setup' : 'camera'); if (state) render(state); },
 });
 function startTour() {
   if (!state) return;
-  if ($('menu').matches(':popover-open')) $('menu').hidePopover();
+  if ($('help').matches(':popover-open')) $('help').hidePopover();
   guide.start(tourSteps({ host: localRoom, obs: obsReady(state) })); render(state);
 }
 let tourOffered = false;
@@ -616,7 +646,7 @@ function renderFacts(s) {
   $('f-delay').textContent = p.delaySec === null ? 'Delay unknown' : `${guess ? 'About ' : ''}${secs(p.delaySec)} delay`;
   $('f-delay').dataset.from = p.delayFrom ?? '';
   $('f-picture').textContent = p.delaySec === null ? 'unknown' : [secs(p.delaySec), DELAY_FROM[p.delayFrom]].filter(Boolean).join(', ');
-  $('delay-hint').hidden = !guess;
+  $('delay-hint').hidden = !guess; $('b-kill').hidden = !guess;
   $('f-ahead').textContent = p.showing === null || p.telemetry === null ? '–' : secs(p.telemetry - p.showing);
   $('f-console').textContent = s.console.state;
   $('f-console').title = s.console.note ?? '';
@@ -626,7 +656,7 @@ function renderFacts(s) {
 /** Who is on air, who drives the camera, and who the director wants next. */
 function renderProgram(s) {
   const air = s.onAir; const r = air ? rowOf(s, air.controller) : null; const d = s.director;
-  const [mode, label] = s.paused ? ['paused', 'Paused'] : s.hold ? ['hold', 'Holding'] : !air ? ['idle', 'Standby'] : air.view === 'overview' ? ['overview', 'Overview'] : ['live', 'On air'];
+  const [mode, label] = s.paused ? ['paused', 'Camera stopped'] : s.hold ? ['hold', 'Holding'] : !air ? ['idle', 'Standby'] : air.view === 'overview' ? ['overview', 'Whole fight'] : ['live', 'On air'];
   const card = $('program'); card.dataset.state = mode;
   if (r) card.dataset.team = String(r.team); else delete card.dataset.team;
   $('tally-text').textContent = label;
@@ -638,10 +668,10 @@ function renderProgram(s) {
   const why = d ? human(d.why) : '';
   $('drive').textContent = (s.paused ? 'You have the camera'
     : s.cue ? `${s.cue.taken === null ? 'Waiting for' : 'Following'} fight #${s.cue.fight}`
-    : s.pin?.away ? `${nameOf(s, s.pin.target)} is dead: director`
+    : s.pin?.away ? `${nameOf(s, s.pin.target)} is dead: auto camera`
     : s.manual !== null ? 'Your pick'
     : !air && !s.cuts ? 'Waiting for a hero worth showing'
-    : `Director${why ? `: ${why}` : ''}`) + (s.locked ? ', locked' : '');
+    : `Auto camera${why ? `: ${why}` : ''}`) + (s.locked ? ', staying' : '');
   const note = $('hold-note');
   note.hidden = !s.hold; note.textContent = s.hold ? s.hold.note : '';
 
@@ -658,9 +688,9 @@ function setButton(id, label, iconName, cmd, pressed) {
   if (pressed !== undefined) b.setAttribute('aria-pressed', String(pressed));
 }
 function renderControls(s) {
-  setButton('b-director', 'Director', null, null, s.manual === null && !s.cue && !s.locked && !s.paused);
-  setButton('b-lock', s.locked ? 'Locked' : 'Lock', null, s.locked ? ':unlock' : ':lock', s.locked);
-  setButton('b-pause', s.paused ? 'Paused' : 'Pause', s.paused ? 'play' : 'pause', s.paused ? ':resume' : ':pause', s.paused);
+  setButton('b-director', 'Auto camera', null, null, s.manual === null && !s.cue && !s.locked && !s.paused);
+  setButton('b-lock', 'Stay on player', null, s.locked ? ':unlock' : ':lock', s.locked);
+  setButton('b-pause', s.paused ? 'Camera stopped' : 'Stop camera', s.paused ? 'play' : 'pause', s.paused ? ':resume' : ':pause', s.paused);
   const trim = s.picture.delayTrim; const t = $('b-trim');
   t.hidden = !trim; if (trim) t.textContent = `Now ${Math.abs(trim)} s ${trim < 0 ? 'earlier' : 'later'}: reset`;
   const stay = $('b-stay');
@@ -695,12 +725,12 @@ function makeTile() {
       const air = s.onAir?.controller === r.controller; const mine = s.manual === r.controller;
       const dd = deathOf(s, r, h);
       b.dataset.cmd = takeLine(s, r.controller);
-      b.title = `${r.hero}. Show ${name} until you press Director (${b.dataset.cmd})`;
+      b.title = `${r.hero}. Show ${name} until you press Auto camera (${b.dataset.cmd})`;
       setMono(mono, r, dd?.kind === 'dead');
       pname.textContent = name; hname.textContent = `, ${r.hero}, `;
       slot.textContent = r.slot === null ? '' : String(r.slot);
       // The most pressing first: one flag has room.
-      const [kind, text] = dd?.kind === 'dying' ? ['dying', dd.text] : air ? ['air', s.onAir.view === 'overview' ? 'Overview' : 'On air']
+      const [kind, text] = dd?.kind === 'dying' ? ['dying', dd.text] : air ? ['air', s.onAir.view === 'overview' ? 'Whole fight' : 'On air']
         : mine ? ['yours', s.cue ? 'Your fight' : 'Your pick'] : s.director?.wants === r.controller ? ['next', 'Next'] : ['', ''];
       flag.dataset.kind = kind; flag.textContent = text;
       for (const [cls, on] of [['on-air', air], ['yours', mine], ['dead', dd?.kind === 'dead']]) li.classList.toggle(cls, on);
@@ -748,7 +778,7 @@ function makeFight() {
       const cued = s.cue?.fight === f.id; const n = f.onScreen ? null : secs(f.startsIn).split(' ');
       li.classList.toggle('now', f.onScreen); li.classList.toggle('lit', cued || (first && !s.cue));
       when.replaceChildren(...(n ? [n[0], el('small', '', ' s')] : ['Now']));
-      what.textContent = [`#${f.id}`, f.kills ? `${f.kills} kill${f.kills === 1 ? '' : 's'}` : null, f.objective ? 'objective' : null, f.imminent ? 'closing in' : null].filter(Boolean).join(' · ');
+      what.textContent = [f.kills ? `${f.kills} kill${f.kills === 1 ? '' : 's'}` : null, f.objective ? 'objective' : null, f.imminent ? 'closing in' : null].filter(Boolean).join(' · ');
       li.title = `Fight ${f.id}, ${f.ongoing ? 'at least ' : ''}${secs(f.runsFor)} long`;
       for (const [node, team] of [[left, 2], [right, 3]]) {
         const side = f.sides[team] ?? []; node.classList.toggle('many', side.length > 3);
@@ -757,16 +787,16 @@ function makeFight() {
           const m = el('span', 'mono'); m.setAttribute('role', 'img');
           return { el: m, update({ s, f, c }) {
             setMono(m, rowOf(s, c), s.picture.dead.includes(c));
-            const who = `${nameOf(s, c)}${c === f.focus ? ', the one Follow shows' : ''}`;
+            const who = `${nameOf(s, c)}${c === f.focus ? ', the one the camera follows' : ''}`;
             m.classList.toggle('focus', c === f.focus); m.title = who; m.setAttribute('aria-label', who);
           } };
         });
       }
-      const go = cued ? (s.cue.taken === null ? 'Waiting for it' : 'Following') : 'Follow';
+      const go = cued ? (s.cue.taken === null ? 'Waiting for it' : 'Following') : 'Follow this fight';
       if (follow.textContent !== go) follow.textContent = go;
       follow.dataset.cmd = cued ? ':cue off' : `:cue ${f.id}`;
       follow.setAttribute('aria-pressed', String(cued)); follow.setAttribute('aria-label', `${go}, fight ${f.id}`);
-      follow.title = cued ? 'Stop following (:cue off)' : `Cut to it as it reaches the picture, then back to the director (:cue ${f.id})`;
+      follow.title = cued ? 'Stop following (:cue off)' : `Cut to it as it reaches the picture, then back to the auto camera (:cue ${f.id})`;
     },
   };
 }
@@ -806,27 +836,72 @@ function quietNote(r) {
 /** A clip is on stream, or the Team fight scene after it. */
 const replayBusy = (s) => !!s.obs?.replay?.playing || typeof s.stage?.recap === 'number';
 
+/** Stills of the clips from OBS, asked for once each. They need the token, so they can't be plain picture addresses. */
+const stills = new Map();
+const stillKey = (c) => `${c.id}|${c.time}|${c.title}`;
+function stillOf(c) {
+  if (!localRoom || !c.picture || !token) return null;
+  const key = stillKey(c); if (stills.has(key)) return stills.get(key);
+  stills.set(key, null);
+  void (async () => {
+    try {
+      const res = await fetch(`/api/obs/clips/${c.id}/picture`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(8000) });
+      if (!res.ok) return;
+      const blob = await res.blob();
+      const url = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(blob); });
+      if (stills.has(key)) { stills.set(key, url); if (state) render(state); }
+    } catch { /* its heroes stay */ }
+  })();
+  return null;
+}
+/** A clip's picture; without one, the heroes that were in it. */
+function drawClipPic(box, s, c) {
+  const url = stillOf(c) ?? c.example ?? null; let img = box.querySelector(':scope > img');
+  if (url && !img) { img = el('img'); img.alt = ''; box.prepend(img); }
+  if (img) { img.hidden = !url; if (url && img.getAttribute('src') !== url) img.src = url; }
+  let faces = box.querySelector('.cp-faces'); if (!faces) { faces = el('span', 'cp-faces'); box.append(faces); }
+  faces.hidden = !!url;
+  const pickOf = (t) => [...(c.sides[t] ?? [])].sort((a, b) => Number(b === c.star) - Number(a === c.star)).slice(0, 1);
+  sync(faces, url ? [] : TEAMS.flatMap(pickOf).map((id) => ({ s, id })), (x) => x.id, () => { const m = el('span', 'mono'); return { el: m, update({ s, id }) { setMono(m, rowOf(s, id)); } }; });
+}
+
+/** The newest clip that was played or put aside: later ones are new. Clip numbers start again with each match. */
+const SEEN_KEY = 'observer-control-clip-seen';
+let clipSeen = Number(sessionStorage.getItem(SEEN_KEY)) || 0;
+function clipDone(id) { if (id > clipSeen) { clipSeen = id; sessionStorage.setItem(SEEN_KEY, String(id)); } }
+const playable = (c) => c.state === 'saved' && !!c.file;
+/** How long a new clip is offered above the players, in ms. */
+const OFFER_MS = 120_000;
+let offered = null; // { id, at }
+
 function makeClip() {
   const li = el('li', 'clip');
-  const when = el('span', 'clip-when'); const main = el('div', 'clip-main'); const title = el('span', 'clip-title');
+  const pic = el('span', 'clip-pic'); const fresh = el('span', 'clip-new'); const when = el('span', 'clip-when'); pic.append(fresh, when);
+  const main = el('div', 'clip-main'); const title = el('span', 'clip-title'); const sub = el('span', 'clip-sub');
   const who = el('span', 'clip-who'); const file = el('span', 'clip-file'); const tags = el('div', 'clip-tags');
-  const play = el('button', 'chip-btn clip-play', 'Play replay'); play.type = 'button';
-  const fight = el('button', 'chip-btn', 'Fight replay'); fight.type = 'button';
-  const slow = el('button', 'chip-btn', 'Slow'); slow.type = 'button'; const pick = el('button', 'chip-btn'); pick.type = 'button'; const plays = el('div', 'clip-plays'); plays.append(play, fight, slow, pick);
-  main.append(title, who, file); li.append(when, main, tags, plays);
+  const button = (cls, text) => { const b = el('button', cls, text); b.type = 'button'; return b; };
+  const fight = button('btn btn-go clip-fight', 'Fight replay: clip, then stats'); const play = button('btn clip-play'); const slow = button('btn clip-slow', 'Slow motion'); const pick = button('btn clip-pick');
+  play.append(el('span', 'long', 'Play clip'), el('span', 'short', 'Play'));
+  const plays = el('div', 'clip-plays'); plays.append(fight, play, slow, pick);
+  main.append(title, sub, who, tags, file); li.append(pic, main, plays);
   return {
     el: li,
     update({ s, c }) {
-      li.dataset.state = c.state;
+      li.dataset.state = c.state; if (c.team) li.dataset.team = String(c.team); else delete li.dataset.team;
       const r = s.obs.replay;
-      plays.hidden = !localRoom || !r?.ready || c.state !== 'saved' || !c.file; play.disabled = fight.disabled = slow.disabled = replayBusy(s);
-      fight.hidden = !c.fight; fight.dataset.cmd = `:replay ${c.id} fight`; fight.title = `Play this clip, then its Team fight scene for 12 seconds, then go back to the live match (:replay ${c.id} fight)`; fight.setAttribute('aria-label', `Fight replay: ${c.title}`);
-      slow.dataset.cmd = `:replay ${c.id} slow`; slow.title = `The same at half speed, which takes twice as long (:replay ${c.id} slow)`; slow.setAttribute('aria-label', `Play slow replay: ${c.title}`);
-      play.dataset.cmd = `:replay ${c.id}`; play.title = `Play this clip on stream, without sound, then go back to the scene before it (:replay ${c.id})`; play.setAttribute('aria-label', `Play replay: ${c.title}`);
+      drawClipPic(pic, s, c);
+      plays.hidden = !localRoom || !r?.ready || !playable(c); play.disabled = fight.disabled = slow.disabled = replayBusy(s);
+      fight.hidden = !c.fight; fight.dataset.cmd = `:replay ${c.id} fight`; fight.title = `Play this clip, then its Team fight scene for 12 seconds, then go back to the live match (:replay ${c.id} fight)`; fight.setAttribute('aria-label', `Fight replay, clip then stats: ${c.title}`);
+      slow.dataset.cmd = `:replay ${c.id} slow`; slow.title = `The same at half speed, which takes twice as long (:replay ${c.id} slow)`; slow.setAttribute('aria-label', `Slow motion: ${c.title}`);
+      play.dataset.cmd = `:replay ${c.id}`; play.title = `Play this clip on stream, without sound, then go back to the scene before it (:replay ${c.id})`; play.setAttribute('aria-label', `Play clip: ${c.title}`);
       const picked = !!s.obs.reel?.clips.some((x) => x.id === c.id);
       pick.textContent = picked ? 'In reel' : 'Add to reel'; pick.setAttribute('aria-pressed', String(picked)); pick.dataset.cmd = `:reel ${picked ? 'remove' : 'add'} ${c.id}`;
       pick.title = picked ? `Take it out of the reel (:reel remove ${c.id})` : `Play it with other clips in a row (:reel add ${c.id})`;
-      when.textContent = clock(c.time); title.textContent = c.title;
+      const isNew = playable(c) && c.id > clipSeen && !s.idle;
+      const word = c.state === 'saving' ? 'Saving…' : c.state === 'failed' ? 'Not saved' : isNew ? 'New' : ''; fresh.hidden = !word; if (fresh.textContent !== word) fresh.textContent = word;
+      const at = [clock(c.time), c.takes ? `${c.takes} s` : null].filter(Boolean).join(' · '); when.textContent = at;
+      title.textContent = c.title; title.title = c.title;
+      sub.textContent = c.state === 'failed' ? 'Not saved' : c.state === 'saving' ? 'Saving…' : [at, c.kills ? `${c.kills} kill${c.kills === 1 ? '' : 's'}` : null].filter(Boolean).join(' · ');
       sync(who, TEAMS.flatMap((t) => (c.sides[t] ?? []).map((id) => ({ s, id, t }))), (x) => x.id, () => {
         const m = el('span', 'mono mono-xs');
         return { el: m, update({ s, id }) { setMono(m, rowOf(s, id)); m.title = nameOf(s, id); m.setAttribute('role', 'img'); m.setAttribute('aria-label', nameOf(s, id)); } };
@@ -836,59 +911,56 @@ function makeClip() {
       if (c.kills) t.push(el('span', 'tag kill', `${c.kills} kill${c.kills === 1 ? '' : 's'}`));
       if (c.more) t.push(el('span', 'tag dim', 'fight goes on'));
       if (c.estimated && c.kind === 'auto') { const x = el('span', 'tag dim', 'estimated timing'); x.title = 'The picture delay was a guess, so this may start or end a few seconds off.'; t.push(x); }
-      t.push(el('span', `tag clip-${c.state}`, { saving: 'Saving…', saved: 'Saved', failed: 'Not saved' }[c.state]));
-      tags.replaceChildren(...t);
+      tags.replaceChildren(...t); tags.hidden = !t.length;
     },
   };
 }
 
-/** The newest clip, or what stops the next one: the clips' line under the camera. */
-function clipLine(s, note, kind) {
-  const c = s.obs.clips[0];
-  if (kind === 'bad' || kind === 'warn' || s.obs.state !== 'connected' || !c) return [note, kind];
-  if (c.state === 'saving') return [`Saving: ${c.title}`, ''];
-  return [`${c.state === 'failed' ? 'Not saved' : 'Newest'}: ${c.title}${c.kills ? `, ${c.kills} kill${c.kills === 1 ? '' : 's'}` : ''}`, c.state === 'failed' ? 'bad' : ''];
+/** A new clip is offered once above the players, with whether now is a good moment. It stays put meanwhile, so nothing jumps. */
+function renderNewClip(s, on) {
+  const o = s.obs; const r = o?.replay; const c = o?.clips.find(playable) ?? null;
+  if (r?.playing) clipDone(r.playing.id);
+  if (c && c.id > clipSeen && offered?.id !== c.id) offered = { id: c.id, at: Date.now() };
+  const show = on && !s.idle && !!r?.ready && !replayBusy(s) && !!c && c.kind === 'auto' && c.id > clipSeen && offered?.id === c.id && Date.now() - offered.at < OFFER_MS && (s.stage?.scene ?? 'live') === 'live';
+  $('new-clip').hidden = !show;
+  if (!show) return;
+  const title = `New clip: ${c.title}`; if ($('nc-title').textContent !== title) $('nc-title').textContent = title;
+  const q = r.quiet; const about = q?.estimated ? 'about ' : ''; const wait = !!q?.fight && c.takes > q.sec;
+  $('nc-when').textContent = !q ? 'Show it when nothing is happening.' : !wait ? 'Things are quiet now. A good moment to show it.' : q.sec > 0 ? `A fight starts in ${about}${q.sec} s. Better wait.` : 'A fight is on screen. Better wait.';
+  $('new-clip').dataset.kind = wait ? 'wait' : 'go';
+  drawClipPic($('nc-pic'), s, c);
+  const go = $('nc-show'); go.dataset.cmd = `:replay ${c.id}${c.fight ? ' fight' : ''}`; const label = c.fight ? 'Show fight replay' : 'Show clip'; if (go.textContent !== label) go.textContent = label;
+  $('nc-no').dataset.clip = String(c.id);
 }
-const CLIPS_KEY = 'observer-control-clips';
-let clipsOpen = sessionStorage.getItem(CLIPS_KEY) === '1';
-$('b-clips-all').addEventListener('click', () => {
-  clipsOpen = !clipsOpen; sessionStorage.setItem(CLIPS_KEY, clipsOpen ? '1' : '0');
-  if (state) render(state);
-  if (clipsOpen) $('clips-card').scrollIntoView({ block: 'start' }); else scrollTo(0, 0);
-});
+$('nc-no').addEventListener('click', (e) => { clipDone(Number(e.currentTarget.dataset.clip)); if (state) render(state); });
 
 function renderClips(s) {
   const o = s.obs;
   const none = !o || (!localRoom && o.state === 'off');
-  $('clips-card').hidden = none;
+  $('clips-card').hidden = $('tab-clips').hidden = none; document.body.classList.toggle('no-clips', none);
   $('b-clip').hidden = !o || o.state === 'off';
-  if (!o) return;
+  $('obs-open').hidden = !o || !!s.idle; if (o) $('obs-open').textContent = o.state === 'off' ? 'Connect OBS' : 'OBS settings';
+  if (!o) { $('new-clip').hidden = true; return; }
+  if (clipSeen > (o.clips[0]?.id ?? 0)) { clipSeen = 0; sessionStorage.removeItem(SEEN_KEY); }
+  for (const key of stills.keys()) if (!o.clips.some((c) => stillKey(c) === key)) stills.delete(key);
   const [note, kind] = s.idle && o.state === 'connected' ? ['The clips of the last match. They leave this list when the next one starts; the files stay.', ''] : clipsNote(o);
   const n = $('clips-note'); if (n.textContent !== note) n.textContent = note;
   n.dataset.kind = kind;
   n.hidden = !kind && !s.idle && o.clips.length > 0; // all is well: the room goes to the clips
-  // After a match the clips are all there is on this screen, so they are open.
-  const open = clipsOpen || !!s.idle; const count = o.clips.length; const all = $('b-clips-all');
-  $('clips-more').hidden = !open; document.body.classList.toggle('clips-open', open && !s.idle);
-  all.hidden = !!s.idle; all.setAttribute('aria-expanded', String(open)); all.textContent = open ? 'Hide clips' : count ? `All clips (${count})` : 'All clips';
-  const [line, look] = open ? ['', ''] : clipLine(s, note, kind);
-  if ($('clip-now').textContent !== line) $('clip-now').textContent = line;
-  $('clip-now').dataset.kind = look; $('clip-now').title = line;
-  $('obs-open').hidden = !localRoom || !!s.idle; $('obs-open').textContent = o.state === 'off' ? 'Connect OBS' : 'OBS settings';
+  const count = o.clips.length; $('b-clips-all').hidden = !count; if (!localRoom) $('b-clips-all').textContent = 'All clips';
   $('os-clips').hidden = !localRoom || o.state === 'connected' || !!s.idle;
   const auto = $('b-autoclips');
   auto.hidden = !localRoom || o.state === 'off' || !!s.idle; auto.setAttribute('aria-pressed', String(o.autoClips)); auto.dataset.cmd = `:clips auto ${o.autoClips ? 'off' : 'on'}`;
   const r = o.replay; const on = localRoom && o.state === 'connected';
   $('b-replay-setup').hidden = !on || !r || r.ready;
-  // A guest: only while they have the camera and the host allows it.
+  // A guest plays the newest clip: only while they have the camera and the host allows it.
   const guest = !localRoom && o.state === 'connected' && !!remoteSession?.replays && remoteSession.controller === remoteSession.self;
-  $('b-replay-last').hidden = !(on || guest) || !r?.ready || !o.clips.some((c) => c.state === 'saved' && c.file); $('b-replay-last').disabled = replayBusy(s);
-  $('b-replay-fight').hidden = !on || !r?.ready || !o.clips.some((c) => c.fight); $('b-replay-fight').disabled = replayBusy(s);
+  $('b-replay-last').hidden = !guest || !r?.ready || !o.clips.some(playable); $('b-replay-last').disabled = replayBusy(s);
   renderReel(o, on, replayBusy(s));
   $('replay-row').hidden = !replayBusy(s); $('b-replay-back').hidden = !localRoom && !guest;
-  const quiet = localRoom ? quietNote(r) : null; $('replay-quiet').hidden = !quiet;
+  const quiet = localRoom && !s.idle ? quietNote(r) : null; $('replay-quiet').hidden = !quiet;
   if (quiet) { if ($('replay-quiet').textContent !== quiet[0]) $('replay-quiet').textContent = quiet[0]; $('replay-quiet').dataset.kind = quiet[1]; }
-  if (r?.playing) $('replay-what').textContent = `${r.playing.reel ? `Reel ${r.playing.reel.at} of ${r.playing.reel.of} · ` : ''}${r.playing.opening ? 'opening' : r.playing.left === null ? 'starting' : r.playing.left > 0 ? `${r.playing.left} s left` : r.playing.reel && r.playing.reel.at < r.playing.reel.of ? 'next clip' : 'going back'}${r.playing.slow ? ' · half speed' : ''} · ${r.playing.title}${r.playing.fight ? ' · then its Team fight scene' : ''}`;
+  if (r?.playing) $('replay-what').textContent = `${r.playing.reel ? `Reel ${r.playing.reel.at} of ${r.playing.reel.of}` : r.playing.fight ? 'Fight replay' : 'Replay'} · ${r.playing.opening ? 'opening' : r.playing.left === null ? 'starting' : r.playing.left > 0 ? `${r.playing.left} s left` : r.playing.reel && r.playing.reel.at < r.playing.reel.of ? 'next clip' : 'going back'}${r.playing.slow ? ' · half speed' : ''} · ${r.playing.title}${r.playing.fight ? ' · then its Team fight scene' : ''}`;
   else if (typeof s.stage?.recap === 'number') $('replay-what').textContent = `Team fight scene · ${s.stage.recap} s left, then the live match`;
   // The replay scene has its own buttons: picked by hand it would only show the last clip's end.
   const scenes = o.scenes.filter((name) => name !== r?.scene);
@@ -897,6 +969,10 @@ function renderClips(s) {
     const b = el('button', 'chip-btn'); b.type = 'button';
     return { el: b, update({ name, on }) { b.textContent = name; b.dataset.cmd = `:scene ${name}`; b.setAttribute('aria-pressed', String(on)); b.title = `Switch OBS to ${name}`; } };
   });
+  renderNewClip(s, on);
+  if (!$('new-clip').hidden) $('replay-quiet').hidden = true; // it says the same
+  const fresh = s.idle ? 0 : o.clips.filter((c) => playable(c) && c.id > clipSeen).length;
+  $('clips-badge').hidden = !fresh; const badge = String(fresh); if ($('clips-badge').textContent !== badge) $('clips-badge').textContent = badge;
   sync($('clips'), o.clips.map((c) => ({ s, c })), (x) => x.c.id, makeClip);
   renderOverlay(s.overlay, s.gameDisplay);
 }
@@ -928,7 +1004,7 @@ function overlayNote(o) {
   if (state.stage?.scene !== 'live') return ['A full-screen scene is on stream, so the pieces over the match are hidden.', ''];
   if (!o.teamBar && !o.card && !o.popups && !o.items && !o.fights && !o.feed && !o.map) return ['Every piece is off. Press one on the picture to show it.', ''];
   if (o.hidden) return [`Hidden on stream: ${o.hidden}.`, 'warn'];
-  if (o.estimated) return ['Timed on an estimated delay, so it can run ahead of the picture. Press Kill on screen at the next kill.', 'warn'];
+  if (o.estimated) return ['Timed on an estimated delay, so it can run ahead of the picture. At the next kill, press Kill on screen under Help, or K.', 'warn'];
   return ['Press a piece on the picture to hide or show it.', ''];
 }
 function renderOverlay(o, display) {
@@ -970,12 +1046,12 @@ async function casterLinks() {
   copies($('cp-copy'), 'Copy link', links?.url ?? ''); $('cp-copy').disabled = !links;
   const buttons = far.map(([name, url]) => copies(el('button', 'btn'), name, url));
   if (!buttons.length) {
-    const b = el('button', 'btn', 'Open the Remote room'); b.type = 'button';
+    const b = el('button', 'btn', 'Invite a helper'); b.type = 'button';
     b.addEventListener('click', () => { $('cp-dialog').close(); $('phone-open').click(); }); buttons.push(b);
   }
   $('cp-far').replaceChildren(el('b', '', 'Somewhere else'), ...buttons);
-  $('cp-note').textContent = far.length ? 'Anyone with the link can read the page until the match ends or you close the Remote room. Then send a new one.'
-    : 'For a phone, a tablet or a caster at home, open the Remote room first. Then their link is here.';
+  $('cp-note').textContent = far.length ? 'Anyone with the link can read the page until the match ends or you stop sharing. Then send a new one.'
+    : 'For a phone, a tablet or a caster at home, press Invite a helper and start sharing. Then their link is here.';
 }
 for (const b of document.querySelectorAll('.cp-open')) b.addEventListener('click', () => { void casterLinks(); $('cp-dialog').showModal(); });
 $('cp-close').addEventListener('click', () => $('cp-dialog').close());
@@ -1007,6 +1083,7 @@ async function check() {
     const bad = items.filter((i) => i.state === 'bad').length; const warn = items.filter((i) => i.state === 'warn').length;
     $('ck-sum').textContent = bad ? `${bad} ${bad === 1 ? 'thing is' : 'things are'} not ready${warn ? `, and ${warn} more to look at` : ''}.` : warn ? `Nothing is broken. ${warn} ${warn === 1 ? 'thing' : 'things'} to look at.` : 'Ready for the show.';
     $('ck-sum').dataset.kind = bad ? 'bad' : warn ? 'warn' : 'ok';
+    checked = { bad, warn }; if (state) render(state);
   } catch (e) { $('ck-sum').textContent = e.message; $('ck-sum').dataset.kind = 'bad'; }
   finally { again.disabled = false; }
 }
@@ -1018,15 +1095,18 @@ $('ck-close').addEventListener('click', () => $('check-dialog').close());
 
 /** Once connected, going on is the next step; before that, setting up is. */
 function osButtons(connected) {
-  $('os-next').hidden = !connected; $('os-next').textContent = guide.at('obs') ? 'Go on' : 'Go to Stream';
+  $('os-next').hidden = !connected;
   $('os-go').textContent = connected ? 'Check again' : 'Set up OBS'; $('os-go').classList.toggle('btn-primary', !connected);
 }
-/** OBS is ready: on to the Stream screen, or to the tour's next step, which is there too. */
+/** OBS is ready: on to the next thing under Get ready, or to the tour's next step. */
 function afterObs(text) {
   $('os-dialog').close();
-  if (state?.idle) render({ ...state, obsSet: true }); // before the next state says so
-  if (guide.at('obs')) { guide.next(`${text} `); return; }
-  setView('stream'); $('tab-stream').focus(); say(`${text} Choose a scene, then press Put on stream.`, '', 7000);
+  if (state?.idle) state = { ...state, obsSet: true }; // before the next state says so
+  if (guide.at('obs')) { render(state); guide.next(`${text} `); return; }
+  if (document.body.dataset.view !== 'setup') { if (state) render(state); say(text); return; }
+  if (state) render(state);
+  const next = document.querySelector('#ready li.next'); next?.querySelector('.btn')?.focus();
+  say(next ? `${text} Next: ${next.querySelector('b').textContent}.` : text, '', 7000);
 }
 function sayObsSetup(text, kind) { $('os-sum').textContent = text; $('os-sum').dataset.kind = kind; }
 for (const b of document.querySelectorAll('.os-open')) b.addEventListener('click', () => {
@@ -1077,7 +1157,7 @@ $('obs-off').addEventListener('click', () => setObs({ address: null }));
 $('obs-close').addEventListener('click', () => $('obs-dialog').close());
 $('obs-dialog').addEventListener('close', () => { $('obs-password').value = ''; });
 
-// ---------- Match setup ----------
+// ---------- Teams and series ----------
 
 const SIDES = ['amber', 'sapphire'];
 /** The logos in the form, as PNG data URLs; the other fields hold their own values. */
@@ -1167,7 +1247,7 @@ const NEXT = { ...SCENES, duel: 'Head to head', build: "Player's build" };
 const TIMED = ['soon', 'break'];
 const HINTS = {
   live: 'The game, with the pieces that are on.', result: 'Say who won first. Putting it on stream is a separate press.',
-  soon: 'Team names, logos and the score come from Match setup.', break: 'The score comes from Match setup, the games from Game result.',
+  soon: 'Team names, logos and the score come from Teams and series under Set up.', break: 'The score comes from Teams and series, the games from Game result.',
   matchup: 'The players fill in once a match has loaded on stream.', winner: 'The games come from Game result.',
   mvp: "From the last game under Game result. The first choice is a suggestion from its stats.", key: 'Their numbers stay as they are when you press Put on stream.',
   builds: "Everyone's items as they are when you press Put on stream.", versus: 'Two players\' items, as they are when you press Put on stream.',
@@ -1180,8 +1260,11 @@ let onStream = { scene: 'live', strip: null, match: false, endsAt: null };
 const streamLeft = () => (onStream.endsAt === null ? null : Math.max(0, (onStream.endsAt - Date.now()) / 1000));
 function renderStream(stage) {
   onStream = { scene: stage.scene, strip: stage.strip ?? null, match: !!stage.match, endsAt: stage.left === null ? null : Date.now() + stage.left * 1000 };
-  $('stream-bar').hidden = !localRoom; $('on-stream').hidden = !localRoom; $('on-stream').dataset.scene = stage.scene;
-  const name = SCENES[stage.scene] ?? stage.scene; if ($('st-name').textContent !== name) $('st-name').textContent = name;
+  const replay = !!state?.obs?.replay?.playing;
+  $('stream-bar').hidden = !localRoom; $('on-stream').dataset.scene = replay ? 'replay' : stage.scene;
+  // Without OBS or a match nothing is on stream yet.
+  $('on-stream').hidden = !localRoom || (!!state?.idle && !obsReady(state) && stage.scene === 'live');
+  const name = replay ? 'Replay' : SCENES[stage.scene] ?? stage.scene; if ($('st-name').textContent !== name) $('st-name').textContent = name;
   $('st-left').textContent = stage.left === null ? '' : stage.left > 0 ? countdown(stage.left) : 'Time is up';
   $('st-more').hidden = stage.left === null;
   $('st-names').disabled = stage.scene !== 'live'; $('st-names').dataset.casters = stage.casters; $('st-names').setAttribute('aria-pressed', String(!!stage.names));
@@ -1206,7 +1289,7 @@ const storyNow = () => (seen ? seen.story : sceneShow?.story);
 // ---------- Automatic show (autoShow.ts) ----------
 
 let auto = null; let autoAt = 0; let allScenes = false; let autoWait = false;
-/** The Stream tab shows the running order. All scenes brings the usual page back while the show goes on. */
+/** Scenes shows the running order. All scenes brings the usual page back while the show goes on. */
 const showView = () => !!auto?.on && !allScenes;
 const teamNames = () => Object.fromEntries(SIDES.map((s) => [s, sceneShow?.[s].name ?? (s === 'amber' ? 'Amber' : 'Sapphire')]));
 /** The status with its countdown brought up to this moment. */
@@ -1371,7 +1454,7 @@ function lacks(scene) {
   if (!sceneShow || scene === 'live') return '';
   if (scene === 'casters') return readCasters().some((c) => c.name) ? '' : "Type the casters' names, and they show here.";
   if (scene === 'result') return sceneShow.games.length ? '' : 'Confirm who won, and the result shows here.';
-  if (scene === 'winner') return sceneShow.bestOf === null ? 'Choose the series length in Match setup first.' : seriesWinner(sceneShow) ? '' : 'Nobody has won the series yet.';
+  if (scene === 'winner') return sceneShow.bestOf === null ? 'Choose the series length under Set up, Teams and series, first.' : seriesWinner(sceneShow) ? '' : 'Nobody has won the series yet.';
   if (scene === 'mvp') return mvpGame() ? '' : "Confirm a game with its players' stats under Game result first.";
   if (BUILDS.includes(scene) && !hasBuilds()) return 'Nobody has bought an item in a match shown here yet.';
   if (scene === 'timeline' && !builds[onePick().side][onePick().player]?.items.some((i) => i.known)) return "This player hasn't bought anything since the observer joined the match.";
@@ -1668,7 +1751,7 @@ function addLog(line, kind) {
 
 function press(b) {
   command(b.dataset.cmd);
-  // Director: the director drives freely again, so the lock goes too (on the terminal they're separate commands).
+  // Auto camera: the director drives freely again, so the lock goes too (on the terminal they're separate commands).
   if (b.id === 'b-director' && state?.locked) command(':unlock');
 }
 document.addEventListener('click', (e) => {
@@ -1687,9 +1770,10 @@ $('cmd').addEventListener('submit', (e) => {
 // Keys for the camera controls (shown on the buttons), and / for the command line. Not while typing or in the token dialog.
 document.addEventListener('keydown', (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
-  if (e.target.closest('input, textarea, select, dialog') || $('room').hidden) return;
+  if (e.target.closest('input, textarea, select, dialog') || $('room').hidden || !token) return;
   if (e.key === '/') { e.preventDefault(); setView('log'); return; }
-  const b = document.querySelector(`.controls button[data-key="${CSS.escape(e.key.toLowerCase())}"]`);
+  if (state?.idle || guide.on) return;
+  const b = document.querySelector(`button[data-key="${CSS.escape(e.key.toLowerCase())}"]`);
   if (b && !b.hidden && !b.disabled) { e.preventDefault(); press(b); }
 });
 

@@ -1,24 +1,24 @@
-// The first-time tour: a few steps that point at the real screens. Shown once by itself, and from the menu afterwards.
+// The first-time tour: a few steps that point at the real screens. Shown once by itself, and from Help afterwards.
 
-/** The steps, by who looks: the host also gets OBS, the stream and the menu. `at` is what a step points at, `do` a button it offers. */
+/** The steps, by who looks: the host also gets Set up and the scenes. `at` is what a step points at, `do` a button it offers. */
 export function tourSteps({ host, obs }) {
   const watch = [
     { view: 'camera', at: '.team[data-team="2"]', title: 'Both teams, live', text: host
       ? 'The camera moves by itself, to the fights that matter. To show someone yourself, press their picture.'
       : 'The camera moves by itself, to the fights that matter. When the host gives you control, press a picture to show that player.' },
-    { view: 'camera', at: '#controls', title: 'Take over, or hand back', text: 'Director gives the camera back to Castlock. Lock keeps it on one player. Each button also has a key on your keyboard.' },
-    { view: 'camera', at: '.coming', title: 'Fights before they happen', text: 'Castlock knows a fight is coming before it is on screen. Press Follow to be there when it starts.' },
-    { view: 'camera', at: '#clips-card', title: 'Clips save themselves', text: 'Fights shown on camera are saved here once they end. Play one on stream as a replay, or open All clips.' },
+    { view: 'camera', at: '#controls', title: 'Take over, or hand back', text: 'Auto camera lets Castlock move the camera again. Stay on player keeps it on one player. Each button also has a key on your keyboard.' },
+    { view: 'camera', at: '.coming', title: 'Fights before they happen', text: 'Castlock knows a fight is coming before it is on screen. Press Follow this fight to be there when it starts.' },
+    ...(host ? [{ view: 'camera', at: '#clips-card, #tab-clips', title: 'Clips save themselves', text: 'Fights shown on camera come here once they end, the newest on top. Fight replay shows your viewers the clip, then the stats of that fight.' }] : []),
   ];
-  if (!host) return [{ title: 'Welcome to the control room', text: 'You help run the camera for a match. Four short steps show you how.' }, ...watch];
+  if (!host) return [{ title: 'Welcome to the control room', text: 'You help run the camera for a match. Three short steps show you how.' }, ...watch];
   return [
     { title: 'Welcome to Castlock', text: 'It films a Deadlock match for you, and puts the scores and scenes on your stream. This tour takes about a minute.' },
     ...watch,
-    obs ? { title: 'OBS is set up', text: 'Castlock has added its scenes, the overlay and clip saving to OBS. Next: what your viewers see.' }
-      : { do: 'obs', title: 'Connect OBS', text: 'Open OBS, then press the button. Castlock adds the scenes, the overlay and clip saving. You can also do this later.' },
+    obs ? { title: 'OBS is set up', view: 'setup', at: '#rd-obs', text: 'Castlock has added its scenes, the overlay and clip saving to OBS. Next: what your viewers see.' }
+      : { do: 'obs', view: 'setup', at: '#rd-obs', title: 'Connect OBS', text: 'Open OBS, then press the button. Castlock adds the scenes, the overlay and clip saving. You can also do this later.' },
     { view: 'stream', at: '.strip', title: 'Choose a scene', text: 'Starting soon, Match-up, Break, the result and more. Pressing one shows it to you first, not to your viewers.' },
     { view: 'stream', at: '.screens', title: 'Then put it on stream', text: 'On stream now is what viewers see. Next is what you chose. Press Put on stream to show it, and Back to live match for the game.' },
-    { at: '#menu-open', do: 'match', title: 'Make it yours', text: 'Team names, logos, colours and everything else are in the Menu. So is this tour.' },
+    { view: 'setup', at: '#ready', do: 'match', title: 'Before each show: Set up', text: 'Do these from top to bottom, and you are ready. Colours, logos and helpers are beside them. This tour is under Help.' },
   ];
 }
 
@@ -30,6 +30,9 @@ export function placeCard(target, card, win, gap = 18) {
   const left = inside(target.left + target.width / 2 - card.width / 2, card.width, win.width);
   if (target.bottom + gap + card.height + 12 <= win.height) return { left, top: Math.max(12, target.bottom + gap) };
   if (target.top - gap - card.height >= 12) return { left, top: Math.min(target.top - gap, win.height - 12) - card.height };
+  // As tall as the window: beside it.
+  const side = target.left - gap - card.width;
+  if (side >= 12) return { left: side, top: inside(target.top + (target.bottom - target.top - card.height) / 2, card.height, win.height) };
   // Too tall for either: over its lower edge, or the upper one when it runs off the window's end.
   return { left, top: inside(target.top > win.height - target.bottom ? 12 : win.height, card.height, win.height) };
 }
@@ -64,8 +67,9 @@ export function tour({ go, act, end }) {
   const dialog = $('tour'); const hole = $('tour-hole'); const card = $('tour-card');
   let steps = []; let i = 0; let timer = null;
   const target = () => {
-    const node = steps[i]?.at ? document.querySelector(steps[i].at) : null;
-    const r = node?.getBoundingClientRect(); if (!r || !r.width || !r.height) return null;
+    // The first that shows: on a phone the clips have a tab in place of their column.
+    const node = steps[i]?.at ? [...document.querySelectorAll(steps[i].at)].find((x) => x.getBoundingClientRect().height) : null;
+    const r = node?.getBoundingClientRect(); if (!r) return null;
     // On a small screen the camera buttons and the tabs lie over the page's lower end: what they cover isn't pointed at.
     const over = ['#controls', '.tabs'].map((q) => document.querySelector(q)).filter((x) => x && x !== node && ['sticky', 'fixed'].includes(getComputedStyle(x).position))
       .map((x) => x.getBoundingClientRect()).filter((x) => x.height && x.top > r.top + 40).map((x) => x.top - 10);

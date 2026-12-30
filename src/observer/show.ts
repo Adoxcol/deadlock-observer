@@ -136,7 +136,7 @@ export function seriesWinner(s: Show): Side | null {
 /** The show with one more game, and its win counted. Without a series only the last game is kept. */
 export function addGame(s: Show, g: Game): Show {
   if (s.bestOf === null) return { ...s, games: [g] };
-  if (seriesWinner(s)) throw new Error('This series is already won. Press New series in Match setup first.');
+  if (seriesWinner(s)) throw new Error('This series is already won. Press New series in Teams and series first.');
   return { ...s, games: [...s.games, g], [g.winner]: { ...s[g.winner], wins: s[g.winner].wins + 1 } };
 }
 /** Takes game `i` off the list, and its win off the score. */
@@ -355,7 +355,7 @@ export function sceneProblem(scene: Scene, s: Show): string | null {
     if (!one) return 'Build timeline: choose a player, once their items are known.';
     if (!s.builds![one.side][one.player]!.items.some((i) => i.known)) return "Build timeline: this player hasn't bought anything since the observer joined the match.";
   }
-  if (scene === 'winner' && !seriesWinner(s)) return s.bestOf === null ? 'Series winner: choose the series length in Match setup first.' : "Series winner: nobody has won the series yet.";
+  if (scene === 'winner' && !seriesWinner(s)) return s.bestOf === null ? 'Series winner: choose the series length in Teams and series first.' : "Series winner: nobody has won the series yet.";
   return null;
 }
 /** The scene on stream since `at`; its countdown runs to `endsAt` (null: none). Both in ms since 1970. */
