@@ -2,6 +2,17 @@
 // Updates window, what opens after an update, and the notes in the update feed (app/scripts/setup.mjs).
 export const CHANGELOG = [
   {
+    version: '0.2.2', date: '30 December 2026', title: 'Winning team line-ups',
+    changes: [
+      'Game result now shows the winning team\'s six heroes standing together, with the score under the team name.',
+      'Series winner shows the six winners across the screen, each with their player name and hero.',
+      'Break shows heroes the last winners played. Starting soon and Casters show the heroes each team last played.',
+      'Turning points shows the teams\' own heroes once that game is in the list of games.',
+      'For the large pictures, put your own hero renders in the observer-renders folder. A hero without one shows the smaller official picture.',
+      'The new screens were checked with made-up teams, not yet in OBS or after a live match. Try them off stream first.',
+    ],
+  },
+  {
     version: '0.2.1', date: '30 December 2026', title: 'Automatic show',
     changes: [
       'New "Automatic show" button on the Stream tab: the scenes follow each other by themselves, from Starting soon and the match-up to the result, the break and the series winner.',
