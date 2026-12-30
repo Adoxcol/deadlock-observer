@@ -3,7 +3,7 @@ import type { RecordedLine } from '../live/recording.js';
 import { gameClock } from './analyze.js';
 import { plannedCommands } from './camera.js';
 import type { Decision } from './director.js';
-import { StreamStartFix } from './frames.js';
+import { MatchTime } from './frames.js';
 import { AFTERMATH_SEC, ARRIVE_DEATH_SEC, BAD_CUT_SEC, LEAD_IN_SEC, LOPSIDED_SHARE, PING_PONG_SEC, SHORT_LEAD_SEC, SHORT_SHOT_SEC, TEAM_WINDOW_SEC, type ReplayMetrics, type TeamMetrics, type TimingMetrics } from './metrics.js';
 import { planReplay, type PlannedRun } from './planner.js';
 import { DEFAULT_PROFILE, type DirectorConfig } from './profiles.js';
@@ -30,7 +30,7 @@ export async function replayRecording(lines: AsyncIterable<RecordedLine>, profil
   const lead = opts.planLeadSec;
   if (lead !== undefined && !(lead > profile.plan.marginSec)) throw new Error(`The planner needs a lead of more than ${profile.plan.marginSec} s (plan.marginSec)`);
   const run = new ShadowRun(profile, lead !== undefined ? { slots: 'all' } : {});
-  const fix = new StreamStartFix();
+  const fix = new MatchTime();
   for await (const l of lines) for (const [n, d, t] of fix.push(l.e, obj(l.d), l.t)) run.event(n, d, t);
   for (const [n, d, t] of fix.flush()) run.event(n, d, t);
   run.finish();

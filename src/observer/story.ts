@@ -120,8 +120,11 @@ function groups(kills: readonly Kill[]): KillGroup[] {
 /** The groups that are fights and not pick-offs. */
 export const fightGroups = (kills: readonly Kill[]) => groups(kills).filter((g) => g.kills.length >= FIGHT_KILLS);
 
+/** The game time of a tick (`PlaybackClock.timeOfTick`): ticks count on through a pause, game time doesn't. */
+export type TimeOf = (tick: number) => number | null;
+
 /** The match up to game time `time`, which is the broadcast's `tick`. Null until the lead has been known for a while. */
-export function matchStory(log: StoryLog, wins: ObjectiveLog, now: { time: number; tick: number; souls: Record<Side, number | null>; winner: Side | null; players: StoryPlayer[] }): Story | null {
+export function matchStory(log: StoryLog, wins: ObjectiveLog, now: { time: number; tick: number; souls: Record<Side, number | null>; winner: Side | null; players: StoryPlayer[]; timeOf?: TimeOf }): Story | null {
   const { time, tick, players } = now; const { amber, sapphire } = now.souls;
   if (amber === null || sapphire === null) return null;
   const kept = log.leads(time);
@@ -165,7 +168,7 @@ export function matchStory(log: StoryLog, wins: ObjectiveLog, now: { time: numbe
     const team = count.amber > count.sapphire ? 2 : 3; const who = star(team, f.kills);
     push(mark(f.from, team, { kind: 'fight', count: 1, kills: count, player: person(who), playerKills: f.kills.filter((k) => k.attacker === who).length }));
   }
-  const timeOf = (at: number) => time - (tick - at) / TICKS_PER_SECOND;
+  const timeOf = (at: number) => now.timeOf?.(at) ?? time - (tick - at) / TICKS_PER_SECOND;
   for (const w of wins.won(tick, (c) => known.get(c)?.team ?? null)) {
     if (w.team === null || !KINDS.includes(w.kind)) continue;
     const at = timeOf(w.tick);

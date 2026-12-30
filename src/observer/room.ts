@@ -58,7 +58,7 @@ const STRIP_MS = 20_000;
 const FIGHT_MS = 12_000;
 const DRAW_MS = 900;
 const mmss = (sec: number) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
-const NOTHING = { bar: null, card: null, popups: [], items: [], fight: null, feed: [], map: null, mapBase: null, strip: null };
+const NOTHING = { pause: null, bar: null, card: null, popups: [], items: [], fight: null, feed: [], map: null, mapBase: null, strip: null };
 /** Over the live match for a while: the souls lead so far, two players side by side, or one player's items. */
 type Strip = { kind: 'lead' } | { kind: 'build'; one: unknown } | ({ kind: 'duel' } & Record<Side, number>);
 
@@ -324,7 +324,8 @@ export class Room {
     const side = (x: Side) => ({ souls: s[x].souls, kills: s[x].kills, players: s[x].players.map((p, i) => ({ ...p, ...(s.form?.[x][i] ?? { alive: true, ult: false, streak: null }), victim: undefined, items: s.builds?.[x][i]?.items ?? [] })) });
     return {
       ...base, state: s.ended || !this.session && !this.score ? 'over' : now - this.seenAt < 4 * LOOK_MS ? 'live' : 'waiting',
-      match: { id: seen.from, time: s.time, winner: s.winner, amber: side('amber'), sapphire: side('sapphire'), story: s.story ?? null, facts: casterFacts(s, this.show, games) },
+      // `paused`: how long the game has been paused, by the picture.
+      match: { id: seen.from, time: s.time, paused: s.pausedSec == null || s.ended || now - this.seenAt >= 4 * LOOK_MS ? null : s.pausedSec + (now - this.seenAt) / 1000, winner: s.winner, amber: side('amber'), sapphire: side('sapphire'), story: s.story ?? null, facts: casterFacts(s, this.show, games) },
     };
   }
 

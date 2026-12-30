@@ -11,7 +11,7 @@ import type { KillEvent, WorldFrame } from './frames.js';
 /** A stretch of time on one target (or with automation suspended). `team` is the target's team. */
 export interface Segment {
   from: number; to: number; target: number | null; team: number | null; why: Why; suspended: boolean;
-  /** Game time inside the segment with the game paused (game time runs on, nothing is played). */
+  /** Game time inside the segment with the game paused (only where the source's game time ran on; the match clock stands still). */
   pausedSec: number;
 }
 

@@ -66,6 +66,33 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: transparent;
 
 /* Objectives just won. Below the Rejuvenator's marker, so they never cover it. */
 .popups { position: absolute; left: 0; right: 0; top: 128px; display: grid; justify-items: center; gap: 6px; }
+/* The game is paused: a small sign under the clock, and after a while the numbers to talk about. Below a Rejuvenator's marker. */
+.pause { position: absolute; left: 0; right: 0; top: 104px; display: grid; justify-items: center; }
+.pause.low { top: 130px; }
+.pause > div { animation: pop .25s ease-out; }
+.pause-mark { flex: none; display: inline-flex; gap: 6px; }
+.pause-mark i { width: 7px; height: 21px; background: currentColor; }
+.pause-sign { display: flex; align-items: center; gap: 12px; height: 44px; padding: 0 16px; background: var(--dark); color: #fff; font: 900 23px/1 var(--display); }
+/* Set in the middle by eye: these numbers sit high in their line. */
+.pause-time { padding-top: 4px; font: 700 28px/1 var(--num); }
+.pause:not(.low) .pause-stats { margin-top: 20px; }
+.pause-stats { width: 760px; background: var(--dark); color: #fff; }
+.pause-head { display: flex; align-items: center; gap: 14px; height: 56px; margin-bottom: 6px; padding: 0 18px; background: #fff; color: var(--ink); font: 900 28px/1 var(--display); }
+.pause-head .pause-time { margin-left: auto; font-size: 36px; }
+.pause-row { display: grid; grid-template-columns: 130px 1fr 130px; align-items: center; height: 50px; padding: 0 18px; }
+.pause-row > b { padding-top: 5px; color: var(--team); font: 700 34px/1 var(--num); }
+.pause-row > b:last-child { text-align: right; }
+.pause-row span > small { display: block; color: #d8d0c0; font: 600 17px/1.2 var(--sans); text-align: center; }
+.pause-bars { display: flex; gap: 4px; height: 9px; margin-top: 3px; }
+.pause-bars i { min-width: 3px; height: 100%; background: var(--team); }
+.pause-best { display: grid; grid-template-columns: 1fr 1fr; margin-top: 8px; }
+.pause-best > div { min-width: 0; display: flex; align-items: center; gap: 12px; height: 74px; background: var(--team, var(--dark)); color: var(--ink); }
+.pause-best > .sapphire { flex-direction: row-reverse; text-align: right; }
+.pause-best .badge { width: 74px; height: 74px; }
+.pause-best p { flex: 1; min-width: 0; margin: 0; }
+.pause-best p > b { display: block; max-height: 48px; overflow: hidden; font: 900 23px/1.15 var(--display); text-overflow: ellipsis; white-space: nowrap; }
+.pause-best p > span { display: block; padding-top: 2px; font: 700 23px/1.05 var(--num); }
+
 /* The widest that never reaches the widest line of the kill feed. */
 .popup { max-width: 650px; display: flex; animation: pop .25s ease-out; font: 900 26px/46px var(--display); white-space: nowrap; }
 .popup b { min-width: 0; align-content: center; padding: 0 16px; overflow: hidden; text-overflow: ellipsis; background: var(--team); font-weight: 900; }

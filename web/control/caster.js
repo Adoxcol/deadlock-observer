@@ -136,6 +136,8 @@ function draw() {
     text($(`wins-${side}`), last.bestOf > 1 ? `${last[side].wins} won` : '');
   }
   text($('clock'), m ? mmss(m.time) : '–:––');
+  const paused = !wrong && last.state === 'live' && m && m.paused !== null && m.paused !== undefined;
+  $('paused').hidden = !paused; if (paused) text($('paused-for'), mmss(m.paused));
   const by = m && m.amber.souls !== null && m.sapphire.souls !== null ? m.amber.souls - m.sapphire.souls : null;
   $('lead').className = `lead ${by > 0 ? 'sc-of-amber' : by < 0 ? 'sc-of-sapphire' : ''}`; text($('lead'), by === null || m.winner ? '' : by === 0 ? 'Level' : `${by > 0 ? '◀ ' : ''}+${souls(Math.abs(by))}${by < 0 ? ' ▶' : ''}`);
   const on = stage.live ? '' : ` On stream: ${stage.scene}${stage.left ? `, ${mmss(stage.left)} left` : ''}.`;

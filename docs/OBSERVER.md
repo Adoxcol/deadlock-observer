@@ -72,6 +72,10 @@ and only then the real clock. `StreamStartFix` (`frames.ts`) passes the tick-0 m
 ticks, and times them back from the first real clock. It does this again at each reconnect. Without it the director froze on
 the raw time for minutes, and replays counted from 0:00.
 
+**Pauses.** `game_time` runs on while the game is paused and jumps back when play resumes. `MatchTime` (`frames.ts`) takes the pause out, so for the director,
+replays, the overlay and the caster page the match clock stands still, and `PlaybackClock` (`sync.ts`) keeps the picture's delay through it in ticks,
+which do count on. `PauseWatch` (`overlay.ts`) keeps the sign from going on and off while an unmeasured delay wavers around a pause's start or end.
+
 **World model** (`frames.ts`). Uses only fields the stream provides; anything missing stays null:
 
 | Signal | Source |
@@ -84,7 +88,7 @@ the raw time for minutes, and replays counted from 0:00.
 | Who, slot, name, team | The `player_controller`'s `entity_index` (the number `spec_player` takes, G4), `player_slot`, `steam_name`, `team` (teams 2 and 3 only) |
 | Objectives | The entity types listed in `analyze.ts` (`OBJECTIVE_TYPES`): health drops near a fight |
 | Kills | `hero_killed`; pawn indices resolved to players through the pawn's `controller` field or the controller's `pawn` |
-| Ultimate ready, cast (P2) | The controller's `ultimate_trained` and `ultimate_cooldown_end`. The end is on the server clock (tick / 64), not game time: read on game time, 104 of 234 casts in three recordings seemed to come before the previous end, on the server clock 8 did. Ready: trained and past the end. A cast: the end jumps forward by more than `ULT_CAST_MIN_SEC` (10 s) from a ready state |
+| Ultimate ready, cast (P2) | The controller's `ultimate_trained` and `ultimate_cooldown_end`. The end is on the server clock without the pauses (tick / 64 less the paused time; game time plus the match's start), not game time: read on game time, 104 of 234 casts in three recordings seemed to come before the previous end, on the server clock 8 did. Ready: trained and past the end. A cast: the end jumps forward by more than `ULT_CAST_MIN_SEC` (10 s) from a ready state |
 | Mid-Boss (P2) | The `mid_boss` entity: its position is the pit, its health reaching 0 a kill. The next spawn is 7, 6, then 5 minutes after each kill (`MID_BOSS_RESPAWN_SEC`; the three recordings matched to the second) |
 | Urn and Rift (P2) | No entity: only the game's `music_queue` events (`queue_name`). `idol_announce` came at each Urn and `koth_announce` at each Rift on the schedule in three recordings; **which cue is which objective is inferred, not documented**, and the telemetry doesn't say where either is |
 
@@ -215,7 +219,7 @@ client once (§7, the fourth run); everything else about it is measured on repla
 | Objectives, ultimate casts (P2) | Seconds with an objective under attack and a hero near it, and the share with such a hero on camera; ultimate casts with the caster or their fight on camera |
 | Planned camera (`--plan`) | The same metrics for the lookahead planner's camera, and how often a new plan lost to the one before (`replanMargin`) |
 | Time by mode | Share of game time per mode |
-| Suspended, game paused | Time with automation off (stale telemetry, no positions), and time with the game paused. Pauses are left out of the hold, team and rhythm figures |
+| Suspended, game paused | Time with automation off (stale telemetry, no positions), and time with the game paused (0 since pauses are taken out of the match clock). Pauses are left out of the hold, team and rhythm figures |
 
 Kills whose victim can't be tied to a hero are listed separately and not counted. These metrics compare the camera with the telemetry;
 they don't measure what viewers think. That needs human review of the same match.
@@ -1199,6 +1203,11 @@ A long team or player name gets smaller, then goes over two lines; it's cut shor
 In the team bar the dead are struck out, a small bar under each hero is their health, and a red diamond on one means their ultimate is ready.
 A team's kills are its heroes' kills added up. The souls lead is in the colour of the team that's ahead.
 
+When the game is paused the match clock stands still and a **Paused** sign with the time comes up under the bar. After 20 s a panel takes its place: kills in the last fight,
+each team's biggest souls lead, damage to heroes, and each team's top player by damage. The panel is left out when telemetry already knows play goes on within 5 s of it.
+Pop-ups go at once, the kill feed and item pop-ups after 8 s. Both signs belong to the team bar: hide it and they go too. Who paused, and when play goes on, isn't in the telemetry, so
+neither is shown. Seen in a real OBS on a recorded match with a real pause, not yet during a live one.
+
 The kill feed shows up to five kills, newest first, for 8 s of game time each: the killer, small portraits of who assisted, and the victim, each in
 their team's colour. The first blood is named. "DIED" means no player is known to have got the kill. A kill shows together with its death on the bar.
 
@@ -1323,6 +1332,7 @@ until there is more to say. Beside them are both teams' numbers and items (press
 - Like the overlay it only knows what the picture has reached, so it can't spoil a fight for a caster who watches **your** picture. Someone who watches the
   public stream instead is behind it, and would read things early.
 - What telemetry didn't show is left out. Joined late, streaks start after a player's next death and rivals count "since" the time watching began.
+- When the game is paused a bar under the score says so, with the time. The numbers stand still until play goes on.
 - The page only reads. Its key is new each time the observer starts. Casters elsewhere need the **Remote room** open: then the dialog has an internet or Wi-Fi link,
   which works until the room closes. Item pictures only show on the host's PC; elsewhere an item has its first letter and its colour.
 - It has been tried on recorded matches, not yet during a live one.

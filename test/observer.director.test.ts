@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { NullController, plannedCommands } from '../src/observer/camera.js';
 import { initialState, step, teamBalance, type Decision, type DirectorCommand, type DirectorState } from '../src/observer/director.js';
 import { detectEngagements, emptyTracker, timeToContact, trackEngagements } from '../src/observer/engagements.js';
-import { noStats, StreamStartFix, WorldModel, type HeroFrame, type ObjectiveFrame, type WorldFrame } from '../src/observer/frames.js';
+import { MatchTime, noStats, StreamStartFix, WorldModel, type HeroFrame, type ObjectiveFrame, type WorldFrame } from '../src/observer/frames.js';
 import { computeMetrics, teamMetrics, type Segment } from '../src/observer/metrics.js';
 import { DEFAULT_PROFILE, resolveProfile, type DirectorConfig } from '../src/observer/profiles.js';
 import { formatReplay, replayRecording } from '../src/observer/replay.js';
@@ -535,6 +535,60 @@ describe('observer shadow replay (synthetic recording)', () => {
     expect(p.teamSec).toEqual({ 2: 20, 3: 14 });
     expect(p.runSec!.max).toBe(14);
     expect(p.shotLengths.find((b) => b.fromSec === 8)!.shots).toBe(3);
+  });
+});
+
+describe('observer match clock across a pause (synthetic streams)', () => {
+  // The shape live-events sent in November and December 2026: game_time runs on through a pause, also in the payload that ends it, and
+  // the next one has gone back by the pause's length.
+  type In = [tick: number, gameTime: number, rules?: Record<string, unknown>];
+  const feed = (m: MatchTime, events: In[]) => events.flatMap(([tick, game_time, rules]) => m.push(rules ? 'game_rules_proxy_entity_update' : 'tick_end', { tick, game_time, ...rules }))
+    .map(([, d, , pausedAt]) => [d.tick, d.game_time, pausedAt]);
+  const START: In[] = [[0, 0], [6400, 80], [6401, 80 + 1 / 64]]; // 20 s of ticks before the match began
+  const MARK = [undefined, undefined, undefined];
+
+  it('stands still from the first paused tick, and goes on where it stood', () => {
+    expect(feed(new MatchTime(), [...START, [6464, 81], [6528, 82, { game_paused: true, pause_start_tick: 6528 }], [6592, 83], [7168, 92],
+      [7168, 92, { game_paused: false, pause_start_tick: 0 }], [7168, 82], [7169, 82 + 1 / 64], [7232, 83]])).toEqual([
+      MARK, [6400, 80, undefined], [6401, 80 + 1 / 64, undefined], [6464, 81, undefined], [6528, 82, 6528], [6592, 82, 6528], [7168, 82, 6528],
+      [7168, 82, undefined], [7168, 82, undefined], [7169, 82 + 1 / 64, undefined], [7232, 83, undefined],
+    ]);
+  });
+
+  it('corrects what still carries the time that ran on right after the resume', () => {
+    const got = feed(new MatchTime(), [...START, [6528, 82, { game_paused: true, pause_start_tick: 6528 }], [7168, 92, { game_paused: false }], [7168, 92], [7170, 92 + 2 / 64], [7171, 82 + 3 / 64], [7400, 82 + 232 / 64]]);
+    expect(got.slice(-4).map(([, t]) => t)).toEqual([82, 82 + 2 / 64, 82 + 3 / 64, 82 + 232 / 64]);
+  });
+
+  it('knows how long it stood when the stream is joined during a pause', () => {
+    const m = new MatchTime();
+    // The first tick's payloads wait for the one that says so.
+    const got = feed(m, [[0, 0], [7000, 89.375], [7000, 89.375], [7000, 89.375, { game_paused: true, pause_start_tick: 6528 }], [7001, 89.375 + 1 / 64]]);
+    expect(got).toEqual([MARK, [7000, 82, 6528], [7000, 82, 6528], [7000, 82, 6528], [7001, 82, 6528]]);
+  });
+
+  it('forgets a pause when the stream starts again, and holds nothing back for long', () => {
+    const m = new MatchTime();
+    feed(m, [...START, [6528, 82, { game_paused: true, pause_start_tick: 6528 }]]);
+    expect(feed(m, [[0, 0], [7300, 84], [7301, 84 + 1 / 64]])).toEqual([MARK, [7300, 84, undefined], [7301, 84 + 1 / 64, undefined]]);
+    const last = new MatchTime(); feed(last, [[0, 0], [6400, 80]]);
+    expect(last.flush().map(([, d]) => d.game_time)).toEqual([80]);
+  });
+
+  it('counts an ultimate on the clock that stands still in a pause, not on ticks', () => {
+    const m = new MatchTime(); const w = new WorldModel(P.world);
+    const send = (name: string, tick: number, game_time: number, d: object = {}) => { for (const [n, x, at] of m.push(name, { tick, game_time, ...d }, tick)) w.apply(n, x, at); };
+    const ctl = 'player_controller_entity_update'; const rules = 'game_rules_proxy_entity_update'; const cd = () => { const h = w.frame()!.heroes[0]!; return [h.ultReady, h.stats.ultIn]; };
+    send('tick_end', 0, 0); send(rules, 6400, 80, { game_start_time: 20, game_paused: false }); send('tick_end', 6401, 80 + 1 / 64);
+    // Cast at 81 s, ready 30 s later: at 131 s of the server's clock.
+    send(ctl, 6464, 81, { entity_index: 1, team: 2, pawn: 101, ultimate_trained: true, ultimate_cooldown_end: 131 }); send('player_pawn_entity_update', 6464, 81, { entity_index: 101, controller: 1, health: 500 });
+    expect(cd()).toEqual([false, 30]);
+    send(rules, 6528, 82, { game_paused: true, pause_start_tick: 6528 }); send('tick_end', 12928, 182);
+    expect(cd()).toEqual([false, 29]);
+    send(rules, 12928, 182, { game_paused: false }); send('tick_end', 12928, 82); send('tick_end', 12992, 83);
+    expect(cd()).toEqual([false, 28]);
+    send('tick_end', 12928 + 29 * 64, 111);
+    expect(cd()).toEqual([true, 0]);
   });
 });
 

@@ -1,7 +1,7 @@
 import { PLAYCAST_TICK_RE } from './analyze.js';
 import { targetCommand, type Targeting } from './camera.js';
 import { pinnedHero, type Decision, type DirectorCommand } from './director.js';
-import { StreamStartFix, type WorldFrame } from './frames.js';
+import { MatchTime, type WorldFrame } from './frames.js';
 import { fightOf, framingCommand, overviewEnds, planOverview, reframeTo, viewFor, wantsOverview, type AirView, type FightAhead, type FightShape, type OverviewPose, type View } from './framing.js';
 import { Planner, type PlanSlot, type PlanStep } from './planner.js';
 import type { DirectorConfig } from './profiles.js';
@@ -154,7 +154,7 @@ export class SpectatorAgent {
   private lastSentAt = -Infinity;
   /** When the last overview went out (ms), for `camera.overview.cooldownSec`. */
   private lastOverviewAt = -Infinity;
-  private streamFix = new StreamStartFix();
+  private matchTime = new MatchTime();
   /** While the broadcast check holds: how far telemetry trails the broadcast's start point, in seconds. */
   private trailing: number | null = null;
   private shownGap: number | null = null;
@@ -198,16 +198,16 @@ export class SpectatorAgent {
 
   /** One live-events payload, received at `at`. */
   event(name: string, data: Record<string, unknown>, at = this.now()) {
-    for (const [n, d, r] of this.streamFix.push(name, data, at)) this.apply(n, d, r ?? at);
+    for (const [n, d, r, pausedAt] of this.matchTime.push(name, data, at)) this.apply(n, d, r ?? at, pausedAt);
   }
 
-  private apply(name: string, data: Record<string, unknown>, at: number) {
+  private apply(name: string, data: Record<string, unknown>, at: number, pausedAt?: number) {
     if (!name.startsWith('_')) {
       const tick = typeof data.tick === 'number' ? data.tick : null;
       const gt = typeof data.game_time === 'number' ? data.game_time : null;
-      this.clock.telemetry(tick, gt, at);
+      this.clock.telemetry(tick, gt, at, pausedAt);
       const killAt = gt ?? (tick === null ? null : this.clock.timeOfTick(tick));
-      if (name === 'hero_killed' && killAt !== null) this.clock.kill(killAt, at);
+      if (name === 'hero_killed' && killAt !== null) this.clock.kill(killAt, at, tick);
     }
     const d = this.run.event(name, data, at);
     if (d) this.decided(d);
@@ -281,7 +281,7 @@ export class SpectatorAgent {
         }
       }
     }
-    if (this.planning && ct! >= this.nextPlanAt) this.planStep(ct!, ahead!.sec, now);
+    if (this.planning && ct! >= this.nextPlanAt) this.planStep(ct!, Math.min(ahead!.sec, this.clock.edge(now)! - ct!), now);
 
     const forced = take !== null && this.wanted?.controller === take.target;
     let hold = this.linkHold() ?? (forced ? null : this.timingHold(now));
@@ -458,7 +458,7 @@ export class SpectatorAgent {
     return true;
   }
 
-  /** Plans over the slots from the picture (`ct`) to what telemetry already says, and takes a cut due now. */
+  /** Plans over the slots from the picture (`ct`) to what telemetry already says (`leadSec` of game time), and takes a cut due now. */
   private planStep(ct: number, leadSec: number, now: number) {
     const p = this.o.profile.plan;
     this.nextPlanAt = ct + p.slotSec;
