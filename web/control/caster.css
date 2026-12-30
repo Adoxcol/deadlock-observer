@@ -26,6 +26,12 @@ ul { margin: 0; padding: 0; list-style: none; }
 .mid { min-width: 172px; display: grid; align-content: center; justify-items: center; font-family: var(--num); font-weight: 700; }
 .clock { font-size: 36px; line-height: 1; }
 .lead { font-size: 21px; color: var(--side, var(--text)); }
+.paused { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 14px; padding: 10px 20px; background: var(--text); color: var(--ink); font: 900 24px/1.1 var(--display); font-synthesis: none; }
+.paused[hidden] { display: none; }
+.paused b { font: 700 32px/1 var(--num); }
+.paused-mark { display: inline-flex; gap: 6px; }
+.paused-mark i { width: 7px; height: 22px; background: currentColor; }
+.paused-say { margin-left: auto; font: 600 17px/1.2 "Segoe UI", system-ui, sans-serif; }
 .said { margin: 0; padding: 12px 20px; font-size: 18px; font-weight: 600; background: var(--raised); }
 .said:empty { display: none; }
 .old main, .old .score { opacity: .55; }

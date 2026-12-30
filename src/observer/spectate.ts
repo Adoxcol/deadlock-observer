@@ -14,9 +14,9 @@ import { NetconLink, type NetconState } from './netcon.js';
 import { ObsClient, obsAddress } from './obs.js';
 import { ReplayDesk, quietFor, replayTakes } from './instantReplay.js';
 import { ObjectiveLog, readObjectives } from './objectives.js';
-import { OverlayHistory, overlayHidden, overlayMoment, overlayTime, overlayView, matchScore, type OverlayInput, type OverlaySwitches } from './overlay.js';
+import { OverlayHistory, overlayHidden, overlayMoment, overlayShown, overlayTime, overlayView, matchScore, pauseStats, PauseWatch, PAUSE_READ_SEC, PAUSE_STATS_SEC, type OverlayInput, type OverlaySwitches, type PauseStats } from './overlay.js';
 import type { HeroFrame } from './frames.js';
-import { FightLog } from './fights.js';
+import { FightLog, fightsAt } from './fights.js';
 import { ItemLog } from './items.js';
 import { StoryLog } from './story.js';
 import { Room, type RoomKept } from './room.js';
@@ -618,7 +618,9 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
   /** Before a replay: how long nothing happens in the picture, and how long the newest replay takes. */
   const quiet = (now: number) => {
     const s = agent.status(now); const last = lastClip();
-    const q = agent.picture === 'lobby' ? null : quietFor(upcomingFights(agent.run.slots, s.clientTime), s.clientTime, s.edge, s.lead?.source ?? null);
+    // In a game pause game time stands still: what telemetry knows of the rest of it is quiet as well.
+    const still = s.lead && s.edge !== null && s.clientTime !== null && agent.clock.shown(now)!.pausedSec !== null ? Math.max(0, s.lead.sec - (s.edge - s.clientTime)) : 0;
+    const q = agent.picture === 'lobby' ? null : quietFor(upcomingFights(agent.run.slots, s.clientTime).map((f) => ({ startsIn: f.startsIn + still })), s.clientTime, s.edge === null ? null : s.edge + still, s.lead?.source ?? null);
     return q && { ...q, takes: last ? replayTakes(last, bufferSec()) : null };
   };
   const obsState = (now: number) => ({
@@ -647,7 +649,7 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
     // The card needs to know whose view it is: not while a person has the camera, in free cam, or with the console gone.
     const known = !s.paused && !agent.freeCam && s.hold?.reason !== 'link' && s.onAir?.view !== 'overview';
     return {
-      gated: agent.gate !== null, lobby: agent.picture === 'lobby', clientTime: s.clientTime, source: s.lead?.source ?? null,
+      gated: agent.gate !== null, lobby: agent.picture === 'lobby', clientTime: s.clientTime, source: s.lead?.source ?? null, shown: (back) => agent.clock.shown(now, back),
       unsure: agent.clock.pictureUnsure(now) || agent.clock.trimmed(now) !== 0,
       coarse: s.lead?.source === 'playback' && agent.clock.pictureCoarse,
       stopped: agent.pictureStopped(now), stale: agent.run.isStale(now), onAir: known ? s.onAir?.controller ?? null : null,
@@ -655,17 +657,38 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
   };
   const art = o.room?.art ?? gameArt(o.stream.apiUrl);
   // Every item's picture is fetched while an overlay is open, before a screen needs it.
-  const overlayNow = () => { for (const h of held) art.warm(h.stats.items); const i = overlayInput(Date.now()); return overlayView(overlayMoment(history, i), i.onAir, pieces, heroName, art, wins, bought, fights); };
+  const scoreAt = (t: number) => matchScore(history, wins, t, heroName, story, { log: bought, catalog: art }, fights, (tick) => agent.clock.timeOfTick(tick));
+  const pauses = new PauseWatch(); const shownNow = (i: OverlayInput) => { const s = overlayShown(i); return s && pauses.see(s); };
+  /** A pause's numbers stand still, so they are made once. */
+  let paused: { at: number; stats: PauseStats | null } | null = null;
+  const pausedStats = (t: number) => {
+    if (paused?.at === t) return paused.stats;
+    // As if the match were over: a fight that the pause interrupted counts.
+    const s = scoreAt(t); const m = s && history.at(t);
+    const last = m && fightsAt(fights, { time: m.time, ended: true, players: m.heroes.map((h) => ({ controller: h.controller, team: h.team, name: h.name, heroId: h.heroId, hero: h.heroId === null ? null : heroName(h.heroId) })) }).at(-1);
+    paused = { at: t, stats: s && pauseStats(s, last ?? null) };
+    return paused.stats;
+  };
+  /** Whether the pause goes on for long enough to read its numbers, as far as telemetry knows: it runs ahead of the picture. */
+  const lasts = (i: OverlayInput, sec: number) => {
+    const more = PAUSE_STATS_SEC + PAUSE_READ_SEC - sec;
+    return more <= 0 || overlayShown({ ...i, shown: (back) => i.shown!(back - more) })?.pausedSec != null;
+  };
+  const overlayNow = () => {
+    for (const h of held) art.warm(h.stats.items);
+    const i = overlayInput(Date.now()); const at = shownNow(i);
+    return overlayView(at && history.at(at.time), i.onAir, pieces, heroName, art, wins, bought, fights, at && at.pausedSec !== null ? { sec: at.pausedSec, stats: () => (lasts(i, at.pausedSec!) ? pausedStats(at.time) : null) } : null);
+  };
   // The score the picture has reached. Not hidden once telemetry stops: at a match's end the picture is still behind it.
   const scoreInput = (now: number) => ({ ...overlayInput(now), stale: false });
-  const scoreNow = (now: number) => { const t = overlayTime(scoreInput(now)); return t === null ? null : matchScore(history, wins, t, heroName, story, { log: bought, catalog: art }, fights); };
+  const scoreNow = (now: number) => { const at = shownNow(scoreInput(now)); const s = at && scoreAt(at.time); return s && { ...s, pausedSec: at.pausedSec }; };
   /** After the match: the score as the picture plays on to the end, timed from here, as its clock is gone by then. */
   const scoreAfter = () => {
     const end = history.end; const i = scoreInput(Date.now()); const from = overlayTime(i); const at = Date.now();
     if (end === null || i.gated) return null;
     return (now: number) => {
       const t = from === null ? end : Math.min(end, from + (now - at) / 1000);
-      const s = matchScore(history, wins, t, heroName, story, { log: bought, catalog: art }, fights);
+      const s = scoreAt(t);
       // Where the picture is isn't known: the score is there, but no winner is suggested.
       return s && { ...s, ended: s.ended || t >= end, winner: from === null && !i.lobby ? null : s.winner };
     };

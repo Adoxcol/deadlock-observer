@@ -4,8 +4,9 @@ import { TICKS_PER_SECOND } from './frames.js';
  * Where the observer client's picture is, in telemetry game time (feasibility §5, gate G5).
  *
  * The client plays the broadcast, and live-events parses the same broadcast, so telemetry runs ahead of the picture
- * by a "lead" L that stays steady until the client stalls. The client shows game time `edge(now) − L`, where `edge` is
- * the newest telemetry game time, carried forward in real time for a few seconds between bursts.
+ * by a "lead" L that stays steady until the client stalls. The client shows the moment `edge(now) − L`, where `edge` is
+ * the newest telemetry, carried forward in real time for a few seconds between bursts. Both are counted in ticks, which go on
+ * through a game pause like the picture, and only then turned into game time, which stands still in one.
  *
  * L comes from, best first:
  *  - console: "Tick: N. playcast:" lines the client prints (may need `tv_debug 1`; unverified). Measured all the time.
@@ -103,13 +104,14 @@ export interface BroadcastGap {
 }
 
 export class PlaybackClock {
-  /** Tick → game-time offsets as telemetry sent them (they change when the game pauses). */
-  private offsets: Array<{ tick: number; offset: number }> = [];
-  private newest: { time: number; at: number } | null = null;
+  /** Tick → game-time offsets as telemetry sent them: a new one after each pause. `stands`: the game is paused from this tick, at that time. */
+  private offsets: Array<{ tick: number; offset: number; stands: number | null }> = [];
+  /** `run`: the newest telemetry in seconds of ticks, which count on through a pause as the picture does. Leads are measured in them. */
+  private newest: { run: number; at: number } | null = null;
   private newestTick: { tick: number; at: number } | null = null;
   private syncs: Array<{ joinSec: number; newestSec: number | null; at: number }> = [];
   private assumed: number | null;
-  private kills: Array<{ time: number; at: number }> = [];
+  private kills: Array<{ time: number; run: number; at: number }> = [];
   private consoleLeads: number[] = [];
   private markLeads: number[] = [];
   private fixed: number | null;
@@ -140,16 +142,20 @@ export class PlaybackClock {
     this.assumed = o.assumedLeadSec ?? null;
   }
 
-  /** One telemetry payload's tick and game time, received at `at`. */
-  telemetry(tick: number | null, time: number | null, at: number) {
+  /** One telemetry payload's tick and game time (`MatchTime`'s), received at `at`. `pausedAt`: the game is paused, since that tick. */
+  telemetry(tick: number | null, time: number | null, at: number, pausedAt?: number) {
     if (tick !== null && time !== null) {
       const offset = time - tick / TICKS_PER_SECOND;
       const last = this.offsets[this.offsets.length - 1];
-      if (!last || (tick > last.tick && Math.abs(offset - last.offset) > 0.05)) this.offsets.push({ tick, offset });
+      if (pausedAt !== undefined) {
+        if (!last || (last.stands === null && tick > last.tick)) this.offsets.push({ tick: Math.max(pausedAt, last?.tick ?? pausedAt), offset, stands: time });
+      } else if (!last || (tick > last.tick && (last.stands !== null || Math.abs(offset - last.offset) > 0.05))) this.offsets.push({ tick, offset, stands: null });
       if (this.offsets.length > 5000) this.offsets.splice(0, 1000);
     }
     if (tick !== null && (!this.newestTick || tick >= this.newestTick.tick)) this.newestTick = { tick, at };
-    if (time !== null && (!this.newest || time >= this.newest.time)) this.newest = { time, at };
+    if (time === null) return;
+    const run = this.runOf(time, tick);
+    if (!this.newest || run >= this.newest.run) this.newest = { run, at };
   }
 
   /**
@@ -235,10 +241,8 @@ export class PlaybackClock {
 
   /** The lead by the client's playback lines, or null without one (or without telemetry to compare it with). */
   private playbackLead(now: number): number | null {
-    const tick = this.pictureTick(now);
-    const time = tick === null ? null : this.timeOfTick(tick);
-    const edge = this.edge(now);
-    return time === null || edge === null ? null : edge - time;
+    const tick = this.pictureTick(now); const edge = this.edgeRun(now);
+    return tick === null || edge === null || !this.offsets.length ? null : edge - tick / TICKS_PER_SECOND;
   }
 
   /** The estimated lead and what it rests on, or null with `estimate` off (see the module comment). */
@@ -263,32 +267,48 @@ export class PlaybackClock {
     return { joinSec: median(fresh.map((s) => s.joinSec)), newestSec: newest.length ? median(newest) : null, samples: fresh.length };
   }
 
+  /** Seconds of ticks: a moment's own, or by its game time and the newest offset without one. */
+  private runOf(time: number, tick: number | null): number { return tick !== null ? tick / TICKS_PER_SECOND : time - (this.offsets[this.offsets.length - 1]?.offset ?? 0); }
+  private timeOfRun(run: number): number { return this.timeOfTick(run * TICKS_PER_SECOND) ?? run; }
+  /** Seconds of ticks at the newest telemetry, carried forward in real time for up to `maxExtrapolateSec`. */
+  private edgeRun(now: number): number | null {
+    return this.newest && this.newest.run + Math.min(this.o.maxExtrapolateSec ?? 5, Math.max(0, (now - this.newest.at) / 1000));
+  }
+
   /** A kill telemetry reported, for matching marks. */
-  kill(time: number, at: number) {
-    this.kills.push({ time, at });
+  kill(time: number, at: number, tick: number | null = null) {
+    this.kills.push({ time, run: this.runOf(time, tick), at });
     if (this.kills.length > 200) this.kills.shift();
   }
 
   /** The newest telemetry game time, carried forward in real time for up to `maxExtrapolateSec`. */
-  edge(now: number): number | null {
-    if (!this.newest) return null;
-    return this.newest.time + Math.min(this.o.maxExtrapolateSec ?? 5, Math.max(0, (now - this.newest.at) / 1000));
+  edge(now: number): number | null { const run = this.edgeRun(now); return run === null ? null : this.timeOfRun(run); }
+
+  private offsetAt(tick: number) {
+    let lo = 0; let hi = this.offsets.length - 1;
+    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (this.offsets[mid]!.tick <= tick) lo = mid; else hi = mid - 1; }
+    return this.offsets[lo];
   }
 
-  /** Game time of a tick, with the offset in force at that tick (the newest one for ticks past the telemetry). */
+  /** Game time of a tick, with the offset in force at that tick (the newest one for ticks past the telemetry). It stands still in a pause. */
   timeOfTick(tick: number): number | null {
-    if (!this.offsets.length) return null;
-    let lo = 0; let hi = this.offsets.length - 1;
-    if (tick < this.offsets[0]!.tick) return tick / TICKS_PER_SECOND + this.offsets[0]!.offset;
-    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (this.offsets[mid]!.tick <= tick) lo = mid; else hi = mid - 1; }
-    return tick / TICKS_PER_SECOND + this.offsets[lo]!.offset;
+    const o = this.offsetAt(tick);
+    if (!o) return null;
+    // Before the pause the stream was joined in, too.
+    return o.stands !== null && tick >= o.tick ? o.stands : o.stands !== null ? o.stands - (o.tick - tick) / TICKS_PER_SECOND : tick / TICKS_PER_SECOND + o.offset;
+  }
+
+  /** How long the game has been paused at a tick, in seconds; null while it's being played. */
+  pausedAt(tick: number): number | null {
+    const o = this.offsetAt(tick);
+    return o && o.stands !== null && tick >= o.tick ? (tick - o.tick) / TICKS_PER_SECOND : null;
   }
 
   /** A "Tick: N. playcast:" line the client printed at `at`. Returns the lead it implies, in seconds. */
   consoleTick(tick: number, at: number): number | null {
-    const time = this.timeOfTick(tick); const edge = this.edge(at);
-    if (time === null || edge === null) return null;
-    const lead = edge - time;
+    const edge = this.edgeRun(at);
+    if (edge === null || !this.offsets.length) return null;
+    const lead = edge - tick / TICKS_PER_SECOND;
     this.consoleLeads.push(lead);
     if (this.consoleLeads.length > (this.o.samples ?? 5)) this.consoleLeads.shift();
     this.lastConsoleAt = at; this.lastConsoleTick = tick;
@@ -301,14 +321,14 @@ export class PlaybackClock {
    * no kill was received in the window.
    */
   mark(at: number): { leadSec: number; killTime: number } | null {
-    const edge = this.edge(at);
+    const edge = this.edgeRun(at);
     if (edge === null) return null;
     const windowMs = (this.o.markWindowSec ?? 30) * 1000;
     const near = this.kills.filter((k) => k.at <= at && at - k.at <= windowMs);
     if (!near.length) return null;
     const known = this.lead(at)?.sec;
-    const k = known === undefined ? near[near.length - 1]! : near.reduce((a, b) => (Math.abs(edge - b.time - known) < Math.abs(edge - a.time - known) ? b : a));
-    const leadSec = edge - k.time;
+    const k = known === undefined ? near[near.length - 1]! : near.reduce((a, b) => (Math.abs(edge - b.run - known) < Math.abs(edge - a.run - known) ? b : a));
+    const leadSec = edge - k.run;
     this.markLeads.push(leadSec);
     if (this.markLeads.length > (this.o.samples ?? 5)) this.markLeads.shift();
     this.manual = 'marks'; this.manualAt = at; this.trim = null;
@@ -367,8 +387,13 @@ export class PlaybackClock {
   }
 
   /** The game time the client is showing now, or null when the lead or the telemetry is unknown. */
-  clientTime(now: number): number | null {
-    const lead = this.lead(now); const edge = this.edge(now);
-    return lead === null || edge === null ? null : edge - lead.sec;
+  clientTime(now: number): number | null { return this.shown(now)?.time ?? null; }
+
+  /** What the client showed `backSec` ago: its game time, and how long the game had been paused by then (null: it was being played). */
+  shown(now: number, backSec = 0): { time: number; pausedSec: number | null } | null {
+    const lead = this.lead(now); const edge = this.edgeRun(now);
+    if (lead === null || edge === null) return null;
+    const run = edge - lead.sec - backSec;
+    return { time: this.timeOfRun(run), pausedSec: this.pausedAt(run * TICKS_PER_SECOND) };
   }
 }

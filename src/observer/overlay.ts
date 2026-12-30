@@ -4,7 +4,7 @@ import { buildsAt, itemPops, type ItemLog, type ItemPop } from './items.js';
 import type { ObjectiveLog, Popup, Rejuv } from './objectives.js';
 import type { AbilityKit, ItemKind, LanePath } from './portraits.js';
 import type { Builds, Fight, GamePlayer, GameTeam, Side, Story } from './show.js';
-import { matchStory, playerForm, type PlayerForm, type StoryLog } from './story.js';
+import { matchStory, playerForm, type PlayerForm, type StoryLog, type TimeOf } from './story.js';
 import type { SyncSource } from './sync.js';
 
 /**
@@ -29,6 +29,13 @@ const MAX_FEED = 5;
 export const BEHIND_ESTIMATED_SEC = 5;
 export const BEHIND_UNSURE_SEC = 3;
 export const BEHIND_LOG_SEC = 1.5;
+
+/** A game pause that goes on this long gets the numbers to talk about in place of the small sign. */
+export const PAUSE_STATS_SEC = 20;
+/** They need this long to be read: with less of the pause left by then, the sign stays. */
+export const PAUSE_READ_SEC = 5;
+/** A lead known from this early on is the match's, not one since joining. */
+const LEAD_FROM_SEC = 60;
 
 export interface OverlayHero {
   controller: number; slot: number | null; name: string | null; team: number; heroId: number | null;
@@ -78,10 +85,13 @@ export class OverlayHistory {
     let lo = 0; let hi = this.kept.length;
     while (lo < hi) { const mid = (lo + hi) >> 1; if (this.kept[mid]!.time <= t) lo = mid + 1; else hi = mid; }
     const m = this.kept[lo - 1];
-    // Kills up to the same moment, so one shows together with its death on the bar.
-    return m && t - m.time <= MAX_AGE_SEC ? { ...m, kills: this.kills.filter((k) => k.time <= m.time && m.time - k.time <= FEED_SEC) } : null;
+    // Kills up to the same moment, so one shows together with its death on the bar. By ticks too: after a pause, the ones before it are old.
+    return m && t - m.time <= MAX_AGE_SEC ? { ...m, kills: this.kills.filter((k) => k.time <= m.time && m.time - k.time <= FEED_SEC && m.tick - k.tick <= FEED_SEC * TICKS_PER_SECOND) } : null;
   }
 }
+
+/** A moment of the picture. `pausedSec`: how long the game had been paused by then; null while it's played. */
+export interface Shown { time: number; pausedSec: number | null }
 
 /** What the session knows about the picture now. */
 export interface OverlayInput {
@@ -91,6 +101,8 @@ export interface OverlayInput {
   lobby: boolean;
   /** The game time the picture shows, by its clock, and where that clock comes from. */
   clientTime: number | null; source: SyncSource | null;
+  /** What the picture showed `backSec` ago (`PlaybackClock.shown`). Without it no pause is known. */
+  shown?: (backSec: number) => Shown | null;
   /** The clock may be a few seconds off; it is placed by the client's log file (whole seconds). */
   unsure: boolean; coarse: boolean;
   /** The client's picture has stopped, so its clock runs on without it. */
@@ -138,7 +150,19 @@ const TOWERS: Record<string, TowerKind | undefined> = { trooper_boss: 'guardian'
 export interface OverlayTower { kind: TowerKind; team: 2 | 3; x: number; y: number }
 /** What stands on the map besides heroes, in the map picture's shares. A lane's stretch is `team`'s up to its furthest standing tower, nobody's (null) between. */
 export interface MapBase { camps: Array<{ x: number; y: number; size: CampFrame['size'] }>; midBoss: { x: number; y: number } | null; towers: OverlayTower[]; lanes: Array<{ team: 2 | 3 | null; points: LanePath }> }
+/** What there is to say while the game is paused: numbers that stand still. */
+export interface PauseStats {
+  /** Kills in the last fight; null before the first. */
+  fight: Record<Side, number> | null;
+  /** Each team's biggest lead in souls (0: never ahead). `since`: the match was joined then, so it's not the whole match. */
+  lead: (Record<Side, number> & { since: number | null }) | null;
+  damage: Record<Side, number | null>;
+  /** Who did the most damage to heroes. */
+  best: Record<Side, GamePlayer | null>;
+}
 export interface OverlayView {
+  /** The game is paused in the picture, for `sec` seconds so far. `stats`: only once it goes on (`PAUSE_STATS_SEC`). */
+  pause: { sec: number; stats: PauseStats | null } | null;
   bar: { time: number; amber: OverlayTeam; sapphire: OverlayTeam } | null;
   card: OverlayCard | null;
   /** Objectives just won, newest first. */
@@ -164,11 +188,40 @@ export function overlayHidden(i: OverlayInput): string | null {
   return null;
 }
 
-/** The game time to show: the picture's, less a margin for how sure its clock is. Null when nothing may be shown. */
-export function overlayTime(i: OverlayInput): number | null {
+/** The moment to show: the picture's, less a margin for how sure its clock is. Null when nothing may be shown. */
+export function overlayShown(i: OverlayInput): Shown | null {
   if (overlayHidden(i) !== null) return null;
-  return i.clientTime! - (i.source === 'estimated' ? BEHIND_ESTIMATED_SEC : i.unsure ? BEHIND_UNSURE_SEC : i.coarse ? BEHIND_LOG_SEC : 0);
+  const behind = i.source === 'estimated' ? BEHIND_ESTIMATED_SEC : i.unsure ? BEHIND_UNSURE_SEC : i.coarse ? BEHIND_LOG_SEC : 0;
+  return i.shown ? i.shown(behind) : { time: i.clientTime! - behind, pausedSec: null };
 }
+export function overlayTime(i: OverlayInput): number | null { return overlayShown(i)?.time ?? null; }
+/** The picture's clock can step back this far between telemetry's bursts while its delay isn't measured (4.9 s at most in three recordings, with 5 s of carrying forward). */
+const STEP_BACK_SEC = 10;
+/**
+ * Keeps to one pause: a clock that steps back around its start or its end would put the sign on and off again. It starts once,
+ * its seconds only go up, and once play has gone on it's over.
+ */
+export class PauseWatch {
+  private at: number | null = null;
+  private sec = 0;
+  private over: number | null = null;
+
+  see(s: Shown): Shown {
+    // Further back than the clock steps: another match on the same stream.
+    if (this.over !== null && s.time < this.over - STEP_BACK_SEC) this.over = null;
+    if (this.at !== null && s.time < this.at - STEP_BACK_SEC) this.at = null;
+    if (s.pausedSec !== null) {
+      if (s.time === this.over) return { time: s.time, pausedSec: null };
+      if (this.at !== s.time) { this.at = s.time; this.sec = 0; }
+      this.sec = Math.max(this.sec, s.pausedSec);
+    } else if (this.at === null || s.time >= this.at) {
+      if (this.at !== null) { this.over = this.at; this.at = null; }
+      return s;
+    }
+    return { time: this.at, pausedSec: this.sec };
+  }
+}
+
 /** The state to show. */
 export function overlayMoment(history: OverlayHistory, i: OverlayInput): OverlayMoment | null {
   const t = overlayTime(i);
@@ -176,18 +229,19 @@ export function overlayMoment(history: OverlayHistory, i: OverlayInput): Overlay
 }
 
 /** How the match stands at a moment, for the match-up and the game's result. `ended`: the Patron has fallen, to `winner`. `story`: how it got there. `builds`: what everyone has bought. `fights`: the ones that are over, oldest first. `form`: how each player is doing, in the teams' order. */
-export interface MatchScore extends Record<Side, GameTeam> { time: number; ended: boolean; winner: Side | null; story?: Story | null; builds?: Builds | null; fights?: Fight[]; form?: Record<Side, PlayerForm[]> }
+export interface MatchScore extends Record<Side, GameTeam> { time: number; ended: boolean; winner: Side | null; story?: Story | null; builds?: Builds | null; fights?: Fight[]; form?: Record<Side, PlayerForm[]>; /** The game is paused at this moment, for so long. */ pausedSec?: number | null }
 
 /**
  * The score at game time `t`. Telemetry goes on for about 40 s after the Patron falls, so from then on it's the score at
- * the fall: in two recorded matches its kills, deaths and assists were the official ones for all 24 players.
+ * the fall: in two recorded matches its kills, deaths and assists were the official ones for all 24 players. `timeOf`: without it, no pause is
+ * expected between two ticks.
  */
-export function matchScore(history: OverlayHistory, wins: ObjectiveLog, t: number, heroName: (id: number) => string, log: StoryLog | null = null, bought: { log: ItemLog; catalog: OverlayCatalog } | null = null, fights: FightLog | null = null): MatchScore | null {
+export function matchScore(history: OverlayHistory, wins: ObjectiveLog, t: number, heroName: (id: number) => string, log: StoryLog | null = null, bought: { log: ItemLog; catalog: OverlayCatalog } | null = null, fights: FightLog | null = null, timeOf?: TimeOf): MatchScore | null {
   const now = history.at(t);
   if (!now?.heroes.length) return null;
   const fell = wins.patron(now.tick);
   // To a tenth, as a tick is 0.016 s: 25:00 must not read as 24:59.
-  const time = fell ? Math.round((now.time - (now.tick - fell.tick) / TICKS_PER_SECOND) * 10) / 10 : now.time;
+  const time = fell ? Math.round((timeOf?.(fell.tick) ?? now.time - (now.tick - fell.tick) / TICKS_PER_SECOND) * 10) / 10 : now.time;
   const m = fell ? history.at(time) ?? now : now;
   const ofTeam = (n: number) => m.heroes.filter((h) => h.team === n).sort((a, b) => (a.slot ?? 99) - (b.slot ?? 99) || a.controller - b.controller);
   const player = (h: OverlayHero): GamePlayer => ({
@@ -205,15 +259,28 @@ export function matchScore(history: OverlayHistory, wins: ObjectiveLog, t: numbe
   if (!log) return score;
   const form = (n: number) => { const foes = ofTeam(5 - n).map((h) => h.controller); return ofTeam(n).map((h) => playerForm(log, time, { controller: h.controller, alive: h.alive, ult: ultUp(h), kills: h.stats.kills, deaths: h.stats.deaths }, foes)); };
   score.form = { amber: form(2), sapphire: form(3) };
-  return { ...score, story: matchStory(log, wins, { time, tick: fell?.tick ?? m.tick, souls: { amber: score.amber.souls, sapphire: score.sapphire.souls }, winner: score.winner, players }) };
+  return { ...score, story: matchStory(log, wins, { time, tick: fell?.tick ?? m.tick, souls: { amber: score.amber.souls, sapphire: score.sapphire.souls }, winner: score.winner, players, timeOf }) };
+}
+
+/** The numbers for a pause. The last fight may still be going on: its kills so far. */
+export function pauseStats(s: MatchScore, last: Fight | null): PauseStats {
+  const kills = (side: Side) => last!.kills.filter((k) => k.killer.side === side).length;
+  const damage = (side: Side) => s[side].players.reduce<number | null>((a, p) => (a === null || p.heroDamage === null ? null : a + p.heroDamage), s[side].players.length ? 0 : null);
+  const best = (side: Side) => s[side].players.filter((p) => p.heroDamage).sort((a, b) => b.heroDamage! - a.heroDamage!)[0] ?? null;
+  const from = s.story?.points[0]?.[0] ?? 0;
+  return {
+    fight: last && { amber: kills('amber'), sapphire: kills('sapphire') },
+    lead: s.story ? { amber: s.story.best.amber?.lead ?? 0, sapphire: s.story.best.sapphire?.lead ?? 0, since: from > LEAD_FROM_SEC ? from : null } : null,
+    damage: { amber: damage('amber'), sapphire: damage('sapphire') }, best: { amber: best('amber'), sapphire: best('sapphire') },
+  };
 }
 
 /** A team's sum. With a hero missing it would be a wrong number, not an old one: null then. */
 const total = (heroes: OverlayHero[], of: (h: OverlayHero) => number | null) => heroes.reduce<number | null>((a, h) => { const v = of(h); return a === null || v === null ? null : a + v; }, heroes.length ? 0 : null);
 
-/** What the overlay page draws. `heroName`: a hero's name by id. `wins`: the objectives (objectives.ts), when they're read. `bought`: the purchases (items.ts). `fights`: the fights (fights.ts). */
-export function overlayView(m: OverlayMoment | null, onAir: number | null, on: OverlaySwitches, heroName: (id: number) => string, catalog: OverlayCatalog, wins: ObjectiveLog | null = null, bought: ItemLog | null = null, fights: FightLog | null = null): OverlayView {
-  if (!m) return { bar: null, card: null, popups: [], items: [], fight: null, feed: [], map: null, mapBase: null };
+/** What the overlay page draws. `heroName`: a hero's name by id. `wins`: the objectives (objectives.ts), when they're read. `bought`: the purchases (items.ts). `fights`: the fights (fights.ts). `pause`: the game is paused in the picture; its numbers are made only when they're shown, null when it ends too soon for them. */
+export function overlayView(m: OverlayMoment | null, onAir: number | null, on: OverlaySwitches, heroName: (id: number) => string, catalog: OverlayCatalog, wins: ObjectiveLog | null = null, bought: ItemLog | null = null, fights: FightLog | null = null, pause: { sec: number; stats: () => PauseStats | null } | null = null): OverlayView {
+  if (!m) return { pause: null, bar: null, card: null, popups: [], items: [], fight: null, feed: [], map: null, mapBase: null };
   const rejuv = wins?.rejuv(m.tick, m.time);
   const named = (id: number | null) => (id === null ? null : heroName(id));
   const team = (n: number, rejuv: Rejuv | null): OverlayTeam => {
@@ -223,14 +290,18 @@ export function overlayView(m: OverlayMoment | null, onAir: number | null, on: O
       heroes: heroes.map((h) => ({ controller: h.controller, heroId: h.heroId, hero: named(h.heroId), alive: h.alive, hpRatio: life(h).hpRatio, ultReady: ultUp(h) })),
     };
   };
+  // What was news when the game stopped goes as it always does. The pop-ups go at once: the sign takes their place.
+  const old = pause !== null && pause.sec > FEED_SEC;
   const h = on.card && onAir !== null ? m.heroes.find((x) => x.controller === onAir) : undefined;
   return {
+    // It hangs under the bar's clock and says why that stands still.
+    pause: pause && on.teamBar && m.heroes.length ? { sec: pause.sec, stats: pause.sec >= PAUSE_STATS_SEC ? pause.stats() : null } : null,
     bar: on.teamBar && m.heroes.length ? { time: m.time, amber: team(2, rejuv?.amber ?? null), sapphire: team(3, rejuv?.sapphire ?? null) } : null,
     card: h ? card(h, named(h.heroId), catalog) : null,
-    popups: on.popups && wins ? wins.popups(m.tick, (c) => m.heroes.find((x) => x.controller === c)?.team ?? null) : [],
-    items: on.items && bought ? itemPops(bought, m, catalog, feedHero(m, named)) : [],
-    fight: on.fights && fights ? fightRecap(fights, { time: m.time, ended: false, players: m.heroes.map((x) => ({ controller: x.controller, team: x.team, name: x.name, heroId: x.heroId, hero: named(x.heroId) })) }) : null,
-    feed: on.feed ? feed(m, named) : [],
+    popups: on.popups && wins && !pause ? wins.popups(m.tick, (c) => m.heroes.find((x) => x.controller === c)?.team ?? null) : [],
+    items: on.items && bought && !old ? itemPops(bought, m, catalog, feedHero(m, named)) : [],
+    fight: on.fights && fights && !old ? fightRecap(fights, { time: m.time, ended: false, players: m.heroes.map((x) => ({ controller: x.controller, team: x.team, name: x.name, heroId: x.heroId, hero: named(x.heroId) })) }) : null,
+    feed: on.feed && !old ? feed(m, named) : [],
     map: on.map && m.heroes.length ? minimap(m, onAir, named, catalog.mapRadius()) : null,
     mapBase: on.map && m.heroes.length ? mapBase(m, catalog.mapRadius(), catalog.mapLanes()) : null,
   };

@@ -47,12 +47,12 @@ GC broadcast → so it is subject to the live/url spectate quota and to whatever
 
 | Data | Status | Source |
 |---|---|---|
-| Match duration / pauses | ✅ | `game_rules_proxy`: `game_start_time`, `game_paused`, `total_paused_ticks`; each event has `game_time` |
+| Match duration / pauses | ✅ | `game_rules_proxy`: `game_start_time`, `game_paused`, `pause_start_tick`, `total_paused_ticks`; each event has `game_time`. Ticks count on through a pause and so does `game_time`, which goes back once play resumes. The match clock is (tick, or `pause_start_tick` while paused, less `total_paused_ticks`) / 64 less `game_start_time`: within 0.031 s of `game_time` outside pauses in recordings of December 2026. Who paused, and a countdown to resuming, were not seen |
 | Players (steam_id, name, team) | ✅ | `player_controller` |
 | Hero selection | ✅ | `player_controller.hero_id` |
 | Hero bans | ✅ | `banned_heroes` event (`banned_hero_ids`) |
 | K / D / A, net worth, hero damage | ✅ | `player_controller` |
-| Level, last hits, denies, items, abilities with their upgrade tier (0–3), ultimate cooldown end | ✅ (recordings of December 2026) | `player_pawn.level`; `player_controller.last_hits`, `denies`, `upgrades` (item IDs), `ability_upgrades` (`ability_id`, `unlocked`, `tier`), `ultimate_cooldown_end`. An entry with `unlocked` false is a borrowed ability. No cooldown for other abilities or items |
+| Level, last hits, denies, items, abilities with their upgrade tier (0–3), ultimate cooldown end | ✅ (recordings of December 2026) | `player_pawn.level`; `player_controller.last_hits`, `denies`, `upgrades` (item IDs), `ability_upgrades` (`ability_id`, `unlocked`, `tier`), `ultimate_cooldown_end` (on a clock that leaves pauses out: `game_time` + `game_start_time`). An entry with `unlocked` false is a borrowed ability. No cooldown for other abilities or items |
 | Max health | ⚠️ | `player_pawn.max_health` lags: health was above it in 23–95 % of a hero's updates in two recordings |
 | Who won the Rejuvenator, the Rift or the Soul Urn | ❌ | Not in live-events. The live SQL endpoint has it (below) |
 | "Souls" | ⚠️ | net worth is exposed; unspent souls not documented → show net worth, mark souls unavailable |

@@ -131,6 +131,33 @@ function drawPopups(list) {
   });
 }
 
+/** The game is paused: a sign with how long already, and once it goes on, `stats`: numbers that stand still. Everything but the time is drawn once. */
+function drawPause(p, rejuv) {
+  const box = $('pause'); box.hidden = !p;
+  if (!p) { box.dataset.is = ''; box.replaceChildren(); return; }
+  box.classList.toggle('low', rejuv);
+  const s = p.stats; const is = s ? JSON.stringify([s, setupIs]) : 'sign';
+  if (box.dataset.is !== is) {
+    box.dataset.is = is;
+    const head = () => [make('span', 'pause-mark', make('i', ''), make('i', '')), 'Paused', make('span', 'pause-time')];
+    const bars = (a, b) => { const all = a + b; return all > 0 ? [make('span', 'pause-bars', ...[['amber', a], ['sapphire', b]].filter(([, v]) => v > 0).map(([side, v]) => { const i = make('i', side); i.style.flex = `${v / all} 0 0`; return i; }))] : []; };
+    const row = (what, a, b, say) => (a === null || b === null || a + b === 0 ? [] : [make('div', 'pause-row', make('b', 'amber', ...unit(say(a))), make('span', '', make('small', '', what), ...bars(a, b)), make('b', 'sapphire', ...unit(say(b))))]);
+    const best = (side) => {
+      const h = s.best[side]; if (!h) return make('div', side);
+      const face = make('span', 'badge'); badge(face, { ...h, alive: true }, 'icon');
+      return make('div', side, face, make('p', '', make('b', '', h.name ?? h.hero ?? '?'), make('span', '', ...unit(souls(h.heroDamage)), ' damage')));
+    };
+    box.replaceChildren(s ? make('div', 'pause-stats', make('div', 'pause-head', ...head()),
+      ...(s.fight ? row('Kills in the last fight', s.fight.amber, s.fight.sapphire, String) : []),
+      ...(s.lead ? row(s.lead.since === null ? 'Biggest souls lead so far' : `Biggest souls lead since ${clock(s.lead.since)}`, s.lead.amber, s.lead.sapphire, souls) : []),
+      ...row('Damage to heroes', s.damage.amber, s.damage.sapphire, souls),
+      ...(s.best.amber || s.best.sapphire ? [make('div', 'pause-best', best('amber'), best('sapphire'))] : []),
+    ) : make('div', 'pause-sign', ...head()));
+    for (const n of box.querySelectorAll('.pause-best p > b')) fitName(n, n.textContent, 23, 18, 14);
+  }
+  text(box.querySelector('.pause-time'), clock(p.sec));
+}
+
 /** The fight that just ended: who won it, both teams' kills and damage, and everyone who was near. It never changes, so it is drawn once. */
 function drawFight(f) {
   const box = $('fight'); const is = f ? JSON.stringify([f, setupIs]) : '';
@@ -361,11 +388,11 @@ async function poll() {
     if (view.show !== setupIs) { setup = await get('/api/overlay/show'); setupIs = view.show; dressUp(); }
     stage = { scene: view.stage.scene, endsAt: view.stage.left === null ? null : Date.now() + view.stage.left * 1000 };
     const strip = view.strip ?? null;
-    drawBar(view.bar); drawStrip(strip, setup); showBrand(!!view.bar && !strip); drawCard(strip ? null : view.card); drawPopups(view.popups ?? []); drawFight(view.fight ?? null); drawBought(view.items ?? []); drawFeed(view.feed ?? []); drawMap(strip ? null : view.map); drawMapBase(view.mapBase); drawNames(!!view.stage.names);
+    drawBar(view.bar); drawStrip(strip, setup); showBrand(!!view.bar && !strip); drawCard(strip ? null : view.card); drawPause(view.pause ?? null, !!(view.bar?.amber.rejuv || view.bar?.sapphire.rejuv)); drawPopups(view.popups ?? []); drawFight(view.fight ?? null); drawBought(view.items ?? []); drawFeed(view.feed ?? []); drawMap(strip ? null : view.map); drawMapBase(view.mapBase); drawNames(!!view.stage.names);
     freshAt = Date.now();
   } catch {
     // The observer is off, and comes back on the same address.
-    if (Date.now() - freshAt > STALE_MS) { drawBar(null); showBrand(false); drawStrip(null); drawCard(null); drawPopups([]); drawFight(null); drawBought([]); drawFeed([]); drawMap(null); drawNames(false); }
+    if (Date.now() - freshAt > STALE_MS) { drawBar(null); showBrand(false); drawStrip(null); drawCard(null); drawPause(null); drawPopups([]); drawFight(null); drawBought([]); drawFeed([]); drawMap(null); drawNames(false); }
   }
   showScene();
   setTimeout(poll, POLL_MS);

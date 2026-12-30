@@ -110,7 +110,7 @@ interface HeroState {
   deaths: Array<[number, number | null]>;
   netWorth: number | null; heroDamageTotal: number | null;
   damageTaken: number; damageDealt: number; decayAt: number;
-  /** `ultimate_cooldown_end` (server clock: tick / 64, not game time) and `ultimate_trained`; last cast, game time. */
+  /** `ultimate_cooldown_end` (server clock: tick / 64 less the pauses, not game time) and `ultimate_trained`; last cast, game time. */
   ultEnd: number | null; ultTrained: boolean | null; ultCastAt: number | null;
   stats: HeroStats;
 }
@@ -191,7 +191,8 @@ const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFi
 const vec3 = (v: unknown): [number, number, number] | null =>
   (Array.isArray(v) && v.length >= 3 && v.slice(0, 3).every((x) => typeof x === 'number' && Number.isFinite(x)) ? [v[0], v[1], v[2]] as [number, number, number] : null);
 
-export type Payload = [name: string, data: Record<string, unknown>, receiptMs: number | undefined];
+/** `pausedAt`: the game is paused in this payload, since that tick. */
+export type Payload = [name: string, data: Record<string, unknown>, receiptMs: number | undefined, pausedAt?: number];
 
 const MARKER_FIELDS = new Set(['event_type', 'tick', 'game_time']);
 /** A payload at tick 0 with nothing but its type, tick and time. One that carries game data (an entity's) is kept as it is. */
@@ -251,6 +252,84 @@ export class StreamStartFix {
   }
 }
 
+/** After a resume, payloads of the same moment still carry the time that ran on. */
+const RESUME_TICKS = TICKS_PER_SECOND;
+
+/**
+ * Makes game time stand still while the game is paused, as the match clock on screen does. live-events counts `game_time` on
+ * through a pause, and the payload that ends it still has that time; the next one has gone back by the pause's length
+ * (12 pauses in five recorded matches, November and December 2026; API_FEASIBILITY.md). Code that keeps the newest game time would
+ * then wait at the wrong one for as long as the pause was. Ticks count on through a pause and aren't touched.
+ *
+ * A stream joined during a pause says so only after other payloads of its first tick, so those wait for it.
+ */
+export class PauseFix {
+  /** `time`: what the match clock stands at. */
+  private pause: { tick: number; time: number } | null = null;
+  private resumed: { tick: number; time: number } | null = null;
+  private held: Payload[] = [];
+  private opening: { tick: number | null } | null = null;
+
+  /** A stream (re)started: whatever was paused may not be any more. */
+  restart(): Payload[] { const out = this.flush(); this.pause = null; this.resumed = null; this.opening = { tick: null }; return out; }
+
+  push(p: Payload): Payload[] {
+    const tick = num(p[1].tick);
+    if (!this.opening || (tick === null && !this.held.length)) return [this.timed(p)];
+    this.opening.tick ??= tick;
+    if (tick !== null && tick !== this.opening.tick) return [...this.flush(), this.timed(p)];
+    if (pausedBy(p) === null) { this.held.push(p); return []; }
+    const rules = this.timed(p);
+    return [...this.flush(), rules];
+  }
+
+  /** Releases what waits. */
+  flush(): Payload[] { const out = this.held.map((p) => this.timed(p)); this.held = []; this.opening = null; return out; }
+
+  private timed(p: Payload): Payload {
+    const [name, data, at] = p;
+    const tick = num(data.tick); let gt = num(data.game_time);
+    const r = this.resumed;
+    if (r && tick !== null) {
+      const real = r.time + Math.max(0, tick - r.tick) / TICKS_PER_SECOND;
+      if (tick - r.tick > RESUME_TICKS) this.resumed = null;
+      else if (gt !== null && gt > real + 0.25) gt = real;
+    }
+    const paused = pausedBy(p);
+    if (paused && !this.pause && tick !== null && gt !== null) {
+      const since = num(data.pause_start_tick);
+      const from = since !== null && since > 0 && since <= tick ? since : tick;
+      this.pause = { tick: from, time: gt - (tick - from) / TICKS_PER_SECOND };
+    }
+    const now = this.pause;
+    if (now && (tick !== null || gt !== null)) gt = now.time;
+    if (paused === false && now) { this.pause = null; this.resumed = tick === null ? null : { tick, time: now.time }; }
+    const d = gt === num(data.game_time) ? data : { ...data, game_time: gt };
+    return this.pause ? [name, d, at, this.pause.tick] : [name, d, at];
+  }
+}
+
+/** Whether a payload says the game is paused; null when it says nothing about it. */
+const pausedBy = ([name, d]: Payload): boolean | null => (typeof d.game_paused === 'boolean' && parseEntityEventName(name)?.type === 'game_rules_proxy' ? d.game_paused : null);
+
+/** Every payload on the match's own clock: the stream's first ticks and the game's pauses put right. Live and replay both read through it. */
+export class MatchTime {
+  private start = new StreamStartFix();
+  private pauses = new PauseFix();
+
+  /** Feeds one payload; returns the payloads to process now, in order. */
+  push(name: string, data: Record<string, unknown>, receiptMs?: number): Payload[] {
+    const ready = this.start.push(name, data, receiptMs);
+    if (num(data.tick) !== 0) return ready.flatMap((p) => this.pauses.push(p));
+    // The stream's first payload is the last of these; the others are the stream's before it.
+    const first = ready.pop()!;
+    return [...ready.flatMap((p) => this.pauses.push(p)), ...this.pauses.restart(), ...this.pauses.push(first)];
+  }
+
+  /** Releases what is held (the stream ended). */
+  flush(): Payload[] { return [...this.start.flush().flatMap((p) => this.pauses.push(p)), ...this.pauses.flush()]; }
+}
+
 export class WorldModel {
   /** Game seconds of the newest event, null before any timed event. */
   time: number | null = null;
@@ -259,6 +338,8 @@ export class WorldModel {
   /** Wall time (ms) the newest event was received. */
   lastReceiptMs: number | null = null;
   private timeOffset: number | null = null;
+  /** The match's start on the server's clock. */
+  private startTime: number | null = null;
   private heroes = new Map<number, HeroState>();
   private pawnToCtrl = new Map<number, number>();
   private objectives = new Map<string, ObjectiveState>();
@@ -287,13 +368,23 @@ export class WorldModel {
     const ent = parseEntityEventName(name);
     if (!ent) return;
     const idx = num(data.entity_index);
-    if (ent.type === 'game_rules_proxy' && typeof data.game_paused === 'boolean') { this.paused = data.game_paused; return; }
+    if (ent.type === 'game_rules_proxy') {
+      const start = num(data.game_start_time);
+      if (start !== null && start > 0) this.startTime = start;
+      if (typeof data.game_paused === 'boolean') { this.paused = data.game_paused; return; }
+    }
     if (idx === null) return;
-    if (ent.type === 'player_controller') this.controller(idx, data, now, tick);
+    if (ent.type === 'player_controller') this.controller(idx, data, now);
     else if (ent.type === 'player_pawn') this.pawn(idx, data, ent.delta, now);
     else if (ent.type === 'trooper_neutral') this.neutral(idx, data, ent.delta);
     else if (OBJECTIVE_TYPES.has(ent.type)) this.objective(ent.type, idx, data, ent.delta, now);
   }
+
+  /**
+   * The server's clock, which cooldowns end on. It stands still in a pause, as ticks don't: in three recordings a cast's cooldown
+   * after a pause was shorter by exactly the pause when read on ticks (API_FEASIBILITY.md). Ticks until the match's start is known.
+   */
+  private server(): number { return this.startTime !== null && this.time !== null ? this.time + this.startTime : this.tick / TICKS_PER_SECOND; }
 
   private hero(ctrl: number): HeroState {
     let h = this.heroes.get(ctrl);
@@ -310,7 +401,7 @@ export class WorldModel {
     h.damageTaken *= f; h.damageDealt *= f; h.decayAt = t;
   }
 
-  private controller(idx: number, d: Record<string, unknown>, t: number, tick: number | null) {
+  private controller(idx: number, d: Record<string, unknown>, t: number) {
     const h = this.hero(idx);
     // While a hero is dead, the controller's pawn points at an observer pawn: only use it until the hero pawn reports in.
     const pawn = num(d.pawn);
@@ -349,11 +440,11 @@ export class WorldModel {
       if (list.length !== s.abilities.length || list.some((x, i) => x.id !== s.abilities[i]!.id || x.tier !== s.abilities[i]!.tier)) s.abilities = list;
     }
     if (typeof d.ultimate_trained === 'boolean') h.ultTrained = d.ultimate_trained;
-    // The cooldown end is on the server clock (tick / 64): read on game time, 104 of 234 casts in three recordings came
-    // before the previous end; on the server clock 8 did. A cast is a forward jump from a ready state.
+    // The cooldown end is on the server's clock: read on game time, 104 of 234 casts in three recordings came before the
+    // previous end; on the server's clock 8 did. A cast is a forward jump from a ready state.
     const end = num(d.ultimate_cooldown_end);
     if (end !== null) {
-      const server = (tick ?? this.tick) / TICKS_PER_SECOND;
+      const server = this.server();
       if (h.ultEnd !== null && end > h.ultEnd + ULT_CAST_MIN_SEC && h.ultEnd <= server + 1) h.ultCastAt = t;
       h.ultEnd = end;
     }
@@ -505,9 +596,9 @@ export class WorldModel {
         position: h.position, velocity: h.velocity, health: h.health, maxHealth: h.maxHealth,
         hpRatio: h.health !== null && h.maxHealth !== null && h.maxHealth > 0 ? Math.max(0, Math.min(1, h.health / h.maxHealth)) : null,
         damageTaken: h.damageTaken, damageDealt: h.damageDealt, netWorth: h.netWorth,
-        ultReady: h.ultTrained === null || h.ultEnd === null ? null : h.ultTrained && this.tick / TICKS_PER_SECOND >= h.ultEnd,
+        ultReady: h.ultTrained === null || h.ultEnd === null ? null : h.ultTrained && this.server() >= h.ultEnd,
         ultCastAt: h.ultCastAt,
-        stats: { ...h.stats, ultIn: h.ultTrained && h.ultEnd !== null ? Math.max(0, h.ultEnd - this.tick / TICKS_PER_SECOND) : null },
+        stats: { ...h.stats, ultIn: h.ultTrained && h.ultEnd !== null ? Math.max(0, h.ultEnd - this.server()) : null },
       });
     }
     const objectives: ObjectiveFrame[] = [];

@@ -37,6 +37,32 @@ function play(o: { leadSec?: number | null; targeting?: Targeting; link?: FakeLi
 }
 
 describe('observer playback clock (synthetic telemetry)', () => {
+  /** Played to 100 s, paused for 60 s, played on: one payload a second, `ticks` one second apart. The picture is 10 s behind. */
+  const paused = (o: ConstructorParameters<typeof PlaybackClock>[0], until: number) => {
+    const c = new PlaybackClock(o);
+    for (let s = 90; s <= until; s++) c.telemetry(s * 64, s < 100 ? s : Math.max(100, s - 60), s * 1000, s >= 100 && s < 160 ? 6400 : undefined);
+    return c;
+  };
+
+  it('stands still while the picture is in a pause, and says for how long already', () => {
+    expect(paused({ fixedLeadSec: 10 }, 105).shown(105_000)).toEqual({ time: 95, pausedSec: null }); // telemetry is in the pause, the picture not yet
+    expect(paused({ fixedLeadSec: 10 }, 110).shown(110_000)).toEqual({ time: 100, pausedSec: 0 });
+    const c = paused({ fixedLeadSec: 10 }, 165);
+    expect(c.shown(165_000)).toEqual({ time: 100, pausedSec: 55 }); // and the other way round
+    expect(c.shown(165_000, 3)).toEqual({ time: 100, pausedSec: 52 }); // 3 s earlier
+    expect(c.clientTime(165_000)).toBe(100); expect(c.edge(165_000)).toBe(105);
+    expect(paused({ fixedLeadSec: 10 }, 175).shown(175_000)).toEqual({ time: 105, pausedSec: null });
+    expect([c.timeOfTick(99 * 64), c.timeOfTick(130 * 64), c.timeOfTick(161 * 64)]).toEqual([99, 100, 101]);
+  });
+
+  it('keeps the delay the console and marks give through a pause', () => {
+    const c = paused({}, 165);
+    c.consoleTick(155 * 64, 165_000);
+    expect(c.lead(165_000)?.sec).toBeCloseTo(10); expect(c.shown(165_000)).toEqual({ time: 100, pausedSec: 55 });
+    const m = paused({}, 163); m.kill(99, 99_000, 99 * 64); m.kill(103, 163_000, 163 * 64); m.telemetry(170 * 64, 110, 170_000);
+    expect(m.mark(173_000)?.leadSec).toBeCloseTo(10);
+  });
+
   it('maps ticks to game time across a pause and carries the edge forward for a few seconds', () => {
     const c = new PlaybackClock();
     c.telemetry(640, 10, 1000);

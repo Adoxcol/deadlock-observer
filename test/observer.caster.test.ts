@@ -147,6 +147,9 @@ describe('the caster page (control.ts, room.ts)', () => {
     expect(await ask()).toMatchObject({ state: 'waiting', match: null });
     now = score({ time: 1200 }); await get(port, '/api/game', TOKEN); // reads the picture
     const live = await ask(); expect(live).toMatchObject({ state: 'live', match: { time: 1200 } }); expect(JSON.stringify(live)).not.toContain('9999');
+    expect(live.match.paused).toBeNull();
+    now = { ...now, pausedSec: 48 }; await get(port, '/api/game', TOKEN);
+    const still = (await ask()).match; expect(still.paused).toBeGreaterThanOrEqual(48); expect(still.paused).toBeLessThan(50);
     now = { ...now, time: 1500, ended: true, winner: 'amber' }; await get(port, '/api/game', TOKEN);
     expect(await ask()).toMatchObject({ state: 'over', match: { winner: 'amber' } });
     await room.detach(); room.attach({ state: () => ({}), command: () => [], obs: () => {}, overlay: () => ({}), score: () => null });

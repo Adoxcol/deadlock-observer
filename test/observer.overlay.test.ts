@@ -5,7 +5,7 @@ import { PassThrough } from 'node:stream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CONTROL_ROOM, ControlServer } from '../src/observer/control.js';
 import { noStats, WorldModel, type HeroFrame } from '../src/observer/frames.js';
-import { OverlayHistory, matchScore, overlayHidden, overlayMoment, overlayView, type OverlayCatalog, type OverlayInput, type OverlaySwitches } from '../src/observer/overlay.js';
+import { OverlayHistory, matchScore, overlayHidden, overlayMoment, overlayShown, overlayView, pauseStats, PauseWatch, PAUSE_STATS_SEC, type OverlayCatalog, type OverlayInput, type OverlaySwitches } from '../src/observer/overlay.js';
 import { ObjectiveLog } from '../src/observer/objectives.js';
 import { DEFAULT_PROFILE } from '../src/observer/profiles.js';
 import { runSpectate } from '../src/observer/spectate.js';
@@ -149,7 +149,7 @@ describe('overlay state at the picture (overlay.ts)', () => {
     expect(overlayHidden(input())).toBeNull();
     for (const o of [{ gated: true }, { lobby: true }, { clientTime: null, source: null }, { source: 'assumed' as const }, { stopped: true }, { stale: true }]) {
       expect(overlayHidden(input(o))).toEqual(expect.any(String));
-      expect(overlayView(overlayMoment(h, input(o)), 1, both, name, none)).toEqual({ bar: null, card: null, popups: [], items: [], fight: null, feed: [], map: null, mapBase: null });
+      expect(overlayView(overlayMoment(h, input(o)), 1, both, name, none)).toEqual({ pause: null, bar: null, card: null, popups: [], items: [], fight: null, feed: [], map: null, mapBase: null });
     }
   });
 
@@ -177,6 +177,52 @@ describe('overlay state at the picture (overlay.ts)', () => {
     expect(feed(13, { ...both, feed: false })).toEqual([]);
     add(5); add(11); // another match on the stream: the kills after this never happen
     expect(feed(11)).toEqual([]);
+  });
+
+  it('shows a pause with the bar, its numbers once it goes on, and drops the old news', () => {
+    const h = new OverlayHistory(); const heroes = [hero(1, 2), hero(7, 3)];
+    h.add({ time: 60, tick: 3840, heroes, kills: [{ time: 60, tick: 3840, victim: 7, attacker: 1, assisters: [], firstBlood: true }] });
+    let made = 0; const stats = { fight: null, lead: null, damage: { amber: 1, sapphire: 2 }, best: { amber: null, sapphire: null } };
+    const at = (sec: number | null, on = both) => overlayView(h.at(60), 1, on, name, none, null, null, null, sec === null ? null : { sec, stats: () => { made++; return stats; } });
+    expect(at(null)).toMatchObject({ pause: null, feed: [{}] });
+    expect(at(3)).toMatchObject({ pause: { sec: 3, stats: null }, bar: { time: 60 }, card: { controller: 1 }, feed: [{}] });
+    expect(at(PAUSE_STATS_SEC - 0.1)).toMatchObject({ pause: { stats: null }, feed: [] }); expect(made).toBe(0);
+    expect(at(PAUSE_STATS_SEC).pause).toEqual({ sec: PAUSE_STATS_SEC, stats });
+    expect(at(30, { ...both, teamBar: false }).pause).toBeNull();
+    // Two seconds of play later, the kill before a minute's pause is no news.
+    h.add({ time: 62, tick: 3840 + 62 * 64, heroes, kills: [] });
+    expect(overlayView(h.at(62), 1, both, name, none).feed).toEqual([]);
+  });
+
+  it('takes the moment to show from the clock, so a margin reaches back over a pause', () => {
+    const shown = (back: number) => ({ time: 100, pausedSec: 10 - back });
+    expect(overlayShown(input({ shown }))).toEqual({ time: 100, pausedSec: 10 });
+    expect(overlayShown(input({ shown, source: 'estimated' }))).toEqual({ time: 100, pausedSec: 5 });
+    expect(overlayShown(input({ shown, gated: true }))).toBeNull();
+    expect(overlayShown(input())).toEqual({ time: 100, pausedSec: null });
+  });
+
+  it('keeps to one pause while the clock steps back and forth', () => {
+    const w = new PauseWatch(); const see = (time: number, pausedSec: number | null = null) => { const s = w.see({ time, pausedSec }); return [s.time, s.pausedSec]; };
+    expect(see(99)).toEqual([99, null]);
+    expect([see(100, 1), see(98.5), see(100, 0.5), see(100, 3)]).toEqual([[100, 1], [100, 1], [100, 1], [100, 3]]);
+    // Play went on; the clock steps back into the pause, which is over.
+    expect([see(100.5), see(100, 57), see(101)]).toEqual([[100.5, null], [100, null], [101, null]]);
+    expect([see(120, 0), see(121)]).toEqual([[120, 0], [121, null]]); // the next one
+    expect(see(40, 2)).toEqual([40, 2]); // another match
+    expect([see(5), see(40, 1)]).toEqual([[5, null], [40, 1]]);
+  });
+
+  it('puts the pause\'s numbers together, and says when a lead isn\'t the whole match\'s', () => {
+    const player = (n: string, heroDamage: number | null) => ({ name: n, heroId: 1, hero: 'Hero', kills: 1, deaths: 0, assists: 0, heroDamage, souls: 1000 });
+    const team = (...players: ReturnType<typeof player>[]) => ({ souls: 1, kills: 1, players });
+    const story = (from: number) => ({ time: 900, winner: null, souls: { amber: 1, sapphire: 1 }, points: [[from, 0], [900, 2]] as Array<[number, number]>, changes: 0, best: { amber: { lead: 2, t: 900 }, sapphire: null }, rejuv: [], marks: [] });
+    const score = { time: 900, ended: false, winner: null, amber: team(player('a', 500), player('b', 900)), sapphire: team(player('c', null), player('d', 100)) };
+    const kill = (side: 'amber' | 'sapphire') => ({ t: 890, killer: { side, player: 0 }, victim: { side: side === 'amber' ? 'sapphire' as const : 'amber' as const, player: 0 } });
+    const last = { t: 880, winner: 'amber' as const, best: { side: 'amber' as const, player: 0 }, kills: [kill('amber'), kill('sapphire'), kill('amber')], points: [], lead: null, amber: [], sapphire: [] };
+    expect(pauseStats({ ...score, story: story(5) }, last)).toMatchObject({ fight: { amber: 2, sapphire: 1 }, lead: { amber: 2, sapphire: 0, since: null }, damage: { amber: 1400, sapphire: null }, best: { amber: { name: 'b' }, sapphire: { name: 'd' } } });
+    expect(pauseStats({ ...score, story: story(300) }, null)).toMatchObject({ fight: null, lead: { since: 300 } });
+    expect(pauseStats(score, null).lead).toBeNull();
   });
 
   it('puts the hero on camera on the card, and each piece has its own switch', () => {
@@ -359,6 +405,8 @@ describe('the score at the end of a match (overlay.ts)', () => {
     expect(matchScore(h, wins, 100, name)).toMatchObject({ time: 100, ended: true, winner: 'amber' });
     expect(matchScore(h, wins, 130, name)).toMatchObject({ time: 100, ended: true, winner: 'amber', amber: { souls: 100, players: [{ name: 'P1', souls: 100 }] } });
     expect(matchScore(h, wins, 200, name)).toBeNull();
+    // A pause between the fall and now: ticks went on, game time didn't.
+    expect(matchScore(h, wins, 130, name, null, null, null, (tick) => (tick === 6400 ? 110 : null))).toMatchObject({ time: 110, amber: { souls: 110 } });
   });
 });
 
