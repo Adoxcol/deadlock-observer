@@ -1,5 +1,6 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { MAX_RENDER, rasterType, rendersOf } from './renders.js';
 
 // Hero portraits for the control room, and ability and item icons and the map for the stream overlay. They are fetched from deadlock-api while the spectator runs and kept in memory
 // for the run, and only when a screen asks for one. None are in the repository (no Valve artwork). Without them
@@ -66,20 +67,25 @@ export function portraitSource(apiUrl: string, fetchImpl: typeof fetch = fetch, 
   };
 }
 
-/** A render's file is named after the hero ("Grey Talon.png", "GreyTalon.webp", "Doorman.png") or their ID ("17.png"). */
-const plain = (name: string) => name.toLowerCase().replace(/^the /, '').replace(/[^\p{L}\p{N}]/gu, '');
-const MAX_RENDER = 12 << 20;
 async function render(dir: string, heroId: number, name: string): Promise<Portrait | null> {
   try {
-    const wanted = new Set([String(heroId), plain(name)].filter(Boolean));
-    const file = (await readdir(dir)).find((f) => /\.(webp|png|jpe?g)$/i.test(f) && wanted.has(plain(f.replace(/\.\w+$/, ''))));
+    const [file] = rendersOf(await readdir(dir), heroId, name);
     if (!file) return null;
-    const body = await readFile(join(dir, file));
-    // By its content, not its name: only a raster image is served.
-    const type = body.toString('latin1', 0, 4) === 'RIFF' && body.toString('latin1', 8, 12) === 'WEBP' ? 'image/webp'
-      : body.toString('latin1', 0, 4) === '\x89PNG' ? 'image/png' : body[0] === 0xff && body[1] === 0xd8 ? 'image/jpeg' : null;
+    const body = await readFile(join(dir, file)); const type = rasterType(body);
     return type && body.length <= MAX_RENDER ? { type, body } : null;
   } catch { return null; }
+}
+
+/** Every hero that can be played, by ID; null while the list can't be had. Checked 2026-12-30: 44, two of them (Violet and Baba) marked in development. */
+export function playableHeroes(apiUrl: string, fetchImpl: typeof fetch = fetch, now: () => number = Date.now): () => Promise<ReadonlyMap<number, string> | null> {
+  return retrying(async () => {
+    const res = await fetchImpl(`${apiUrl.replace(/\/+$/, '')}/v1/assets/heroes?only_active=true`, { signal: AbortSignal.timeout(15_000) });
+    const raw = res.ok ? (await res.json()) as unknown : null;
+    if (!Array.isArray(raw)) return null;
+    const out = new Map((raw as Array<{ id?: unknown; name?: unknown; disabled?: unknown; player_selectable?: unknown } | null>)
+      .flatMap((h) => (typeof h?.id === 'number' && typeof h.name === 'string' && h.name && !h.disabled && h.player_selectable !== false ? [[h.id, h.name] as const] : [])));
+    return out.size ? out : null;
+  }, now);
 }
 
 async function image(url: string, fetchImpl: typeof fetch): Promise<Portrait | null> {

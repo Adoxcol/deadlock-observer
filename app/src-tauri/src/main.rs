@@ -428,6 +428,8 @@ async fn open_room(window: Window, app: AppHandle, url: String) -> Result<(), St
         .title("Control room · Castlock")
         .inner_size(1440.0, 880.0)
         .min_inner_size(640.0, 480.0)
+        // Files dropped on the window go to the page (Hero pictures); the app would take them otherwise.
+        .disable_drag_drop_handler()
         .background_color(tauri::window::Color(12, 10, 8, 255));
     // The main window's WebView2 options (tauri.conf.json), which windows sharing a data folder must share: software
     // drawing (--disable-gpu: about 240 MB less, and nothing taken from the GPU Deadlock runs on) and reduced motion

@@ -1,0 +1,57 @@
+/* The match report (report.js): one tall picture in the scenes' look, on top of scenes.css. */
+.rp { position: relative; width: 1600px; height: auto; display: flex; flex-direction: column; background: var(--dark); }
+.rp .sc-less { color: #a89d8b; }
+.rp-head { position: relative; height: 560px; overflow: hidden; color: var(--ink); }
+.rp-even { --side: #d8d0c0; background: #d8d0c0; }
+.rp-words { position: absolute; left: 56px; top: 44px; bottom: 44px; width: 780px; display: flex; flex-direction: column; justify-content: space-between; }
+.rp-plain .rp-words { width: 1480px; }
+.rp-over { display: flex; align-items: center; gap: 24px; }
+.rp-over .sc-plated { width: 150px; height: 100px; padding: 10px 14px; }
+.rp-event { flex: 1; min-width: 0; color: inherit; }
+.rp-under { display: flex; align-items: center; gap: 22px; }
+.rp-score { display: flex; align-items: baseline; gap: 16px; margin-right: auto; }
+.rp-score .sc-num { font-size: 84px; }
+.rp-score .sc-line { color: inherit; font-size: 28px; }
+.rp-fact { padding: 12px 24px; background: var(--ink); color: #fff; font-size: 48px; }
+.rp-star { position: absolute; left: 880px; right: 0; top: 0; bottom: 0; overflow: hidden; clip-path: polygon(70px 0, 100% 0, 100% 100%, 0 100%); background: var(--dots), linear-gradient(112deg, transparent 22%, rgb(255 255 255 / .16) 22% 34%, transparent 34% 61%, rgb(255 255 255 / .12) 61% 70%, transparent 70%), linear-gradient(var(--deep), var(--low)); }
+.rp-art { position: absolute; left: 40px; top: 24px; width: 640px; height: 860px; object-fit: contain; object-position: 50% 0; }
+.rp-mvp { position: absolute; left: 0; right: 0; bottom: 0; padding: 30px 40px 22px 70px; color: #fff; background: rgb(10 8 5 / .9); }
+.rp-tag { position: absolute; left: 70px; top: -34px; padding: 8px 26px; background: #fff; color: var(--ink); font-size: 40px; }
+.rp-mvp > .sc-line { font-size: 26px; }
+.rp-did { display: flex; gap: 40px; margin-top: 10px; }
+.rp-did .sc-num { font-size: 44px; }
+.rp-did .sc-line { font-size: 21px; }
+.rp-totals { display: grid; grid-template-columns: repeat(3, 1fr); gap: 48px; padding: 30px 40px 32px; background: var(--ink); }
+.rp-total { display: grid; grid-template-columns: 1fr auto 1fr; align-items: baseline; }
+.rp-total > .sc-num { font-size: 58px; }
+.rp-total > .sc-num:nth-child(3) { text-align: right; }
+.rp-total > .sc-line { font-size: 28px; }
+.rp-share { grid-column: 1 / -1; display: flex; gap: 4px; height: 16px; margin-top: 10px; }
+.rp-share > div { flex: 1 1 0; }
+.rp-how { display: flex; gap: 40px; padding: 34px 40px 20px; }
+.rp-how .sc-best { font-size: 38px; }
+.rp-graph { flex: none; }
+.rp-graph .sc-graph { display: block; margin-top: 14px; }
+.rp-moments { flex: 1; min-width: 0; display: grid; align-content: start; gap: 14px; }
+.rp-moment { display: flex; gap: 20px; min-height: 122px; padding: 12px 18px 12px 0; background: #1b1610; border-left: 10px solid var(--side); }
+.rp-moment > .sc-num { flex: none; width: 74px; text-align: center; font-size: 58px; }
+.rp-moment > div:last-child { flex: 1; min-width: 0; }
+.rp-moment .sc-line { font-size: 24px; }
+.rp-at { display: flex; align-items: baseline; gap: 12px; margin-bottom: 4px; font-size: 32px; }
+.rp-teams { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; padding: 20px 40px 40px; }
+.rp-team { display: grid; align-content: start; gap: 8px; }
+.rp-team-name { display: flex; align-items: center; gap: 16px; height: 72px; padding: 0 20px; }
+.rp-team-name .sc-name { flex: 1; min-width: 0; }
+.rp-team-name .sc-plated { width: 56px; height: 56px; padding: 4px; }
+.rp-player { display: grid; grid-template-columns: 84px minmax(0, 1fr) 168px 92px 92px; align-items: center; column-gap: 16px; padding-right: 14px; background: #1b1610; }
+.rp-player .sc-num { font-size: 34px; }
+.rp-player .sc-line { font-size: 21px; }
+.rp-player > div:nth-child(n+3):nth-child(-n+5) { text-align: right; }
+.rp-best { box-shadow: inset 0 0 0 4px var(--side); }
+.rp-best .rp-who .sc-line { color: var(--side); }
+.rp-face { width: 84px; height: 84px; overflow: hidden; background: var(--side); }
+.rp-face img { display: block; width: 100%; height: 100%; }
+.rp-items { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(12, 1fr); gap: 5px; margin-right: -14px; padding: 6px; min-height: 56px; }
+.rp-foot { display: flex; justify-content: center; gap: 24px; padding: 24px 40px; background: var(--ink); }
+.rp-foot .sc-plated { width: 280px; height: 110px; padding: 14px 20px; }
+.rp-foot .sc-whole { padding: 0; }

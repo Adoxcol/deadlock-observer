@@ -2,7 +2,7 @@
 // overlays) and scripts use to see the session and send it the same commands the terminal takes. Node's own http, no
 // framework. Phone access is an opt-in second listener with separate credentials and short-lived pairing.
 
-import { randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import { networkInterfaces } from 'node:os';
 import { readFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
@@ -10,6 +10,7 @@ import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Portrait, PortraitSize, PortraitSource } from './portraits.js';
+import { MAX_RENDER, RenderError, type HeroRenders } from './renders.js';
 import { hidePaths } from './report.js';
 import { RemoteSessions, type RemoteGuest, type RemoteTransport } from './remoteSessions.js';
 import { startRemoteTunnel, TUNNEL_HOST, type RemoteTunnel, type TunnelFactory } from './tunnel.js';
@@ -30,6 +31,8 @@ export interface ControlHandlers {
   show?: { get(): unknown; set(body: unknown): void };
   /** The setup as the overlay's page gets it, with what only the scene on stream needs; `show.get` when unset. */
   overlayShow?(): unknown;
+  /** One finished game with its story and builds, for the match report; null for the match last shown. */
+  report?(game: number | null): unknown;
   /** The pre-show check (check.ts). */
   check?(): Promise<unknown>;
   /** What the replay scene's page draws after `after`, once there is something new (replayPage.ts); null when too many ask. */
@@ -57,6 +60,8 @@ export interface ControlOptions {
   pages?: string | null;
   /** Hero portraits for the page (`portraits.ts`); null or unset serves none, and the page shows letters instead. */
   portraits?: PortraitSource | null;
+  /** The folder of large hero pictures (renders.ts), for the control room's Hero pictures; unset has none. */
+  renders?: Pick<HeroRenders, 'list' | 'save' | 'remove' | 'open'> | null;
   /** Ability and item icons for the overlay's player card, by live-events ID; unset serves none. */
   icons?: (id: number) => Promise<Portrait | null>;
   /** The overlay's minimap picture; unset serves none. */
@@ -81,6 +86,10 @@ const PAGES: Record<string, { file: string; type: string }> = {
   '/app.js': { file: 'app.js', type: 'text/javascript; charset=utf-8' },
   '/qr.js': { file: 'qr.js', type: 'text/javascript; charset=utf-8' },
   '/auto.js': { file: 'auto.js', type: 'text/javascript; charset=utf-8' },
+  '/look.js': { file: 'look.js', type: 'text/javascript; charset=utf-8' },
+  '/report.js': { file: 'report.js', type: 'text/javascript; charset=utf-8' },
+  '/report.css': { file: 'report.css', type: 'text/css; charset=utf-8' },
+  '/heroes.js': { file: 'heroes.js', type: 'text/javascript; charset=utf-8' },
   '/style.css': { file: 'style.css', type: 'text/css; charset=utf-8' },
   '/overlay': { file: 'overlay.html', type: 'text/html; charset=utf-8' },
   '/overlay.js': { file: 'overlay.js', type: 'text/javascript; charset=utf-8' },
@@ -96,6 +105,9 @@ const PAGE_POLICY = "default-src 'none'; script-src 'self'; style-src 'self'; co
 /** A hero's portrait: `/hero/<hero id>/icon`, `card`, `gloat` or `render`. */
 const PORTRAIT_PATH = /^\/hero\/(\d{1,4})\/(icon|card|gloat|render)$/;
 
+/** One hero's large picture: `/api/renders/<hero id>`, and `/remove` after it. */
+const RENDER_PATH = /^\/api\/renders\/(\d{1,4})(\/remove)?$/;
+
 /** An ability's or item's icon: `/icon/<id>`. */
 const ICON_PATH = /^\/icon\/(\d{1,10})$/;
 
@@ -104,7 +116,7 @@ export const CONTROL_HOST = '127.0.0.1';
 /** Command bodies are a line of text; anything longer is refused. */
 const MAX_BODY = 4096;
 /** The match setup's, which holds two logos. */
-const MAX_SHOW_BODY = 1 << 20;
+const MAX_SHOW_BODY = 1 << 22;
 const MAX_LINE = 200;
 /** How long a join code (and the invite link carrying it) lets people ask to join. The host still approves each one. */
 const JOIN_CODE_MS = 30 * 60_000;
@@ -331,7 +343,7 @@ export class ControlServer {
     const origins = remote === 'internet' ? [this.tunnel?.url] : local.map((h) => `http://${h}`);
     if (origin !== undefined && !origins.includes(origin)) return this.json(res, 403, { error: 'requests from other sites are refused' });
     const path = (req.url ?? '/').split('?')[0] ?? '/';
-    if (remote && (path.startsWith('/api/remote') || path === '/api/internet' || path === '/api/participants' || path.startsWith('/api/obs') || path === '/api/show' || path === '/api/game' || path === '/api/scene' || path === '/api/check' || path.startsWith('/overlay') || path.startsWith('/icon/') || path === '/map' || path.startsWith('/api/overlay'))) return this.json(res, 403, { error: 'Only the host PC can change this.' });
+    if (remote && (path.startsWith('/api/remote') || path === '/api/internet' || path === '/api/participants' || path.startsWith('/api/obs') || path === '/api/show' || path === '/api/game' || path === '/api/report' || path.startsWith('/api/renders') || path === '/api/scene' || path === '/api/check' || path.startsWith('/overlay') || path.startsWith('/icon/') || path === '/map' || path.startsWith('/api/overlay'))) return this.json(res, 403, { error: 'Only the host PC can change this.' });
     if (remote && path === '/api/pair' && req.method === 'POST') {
       if (Date.now() > this.pairUntil || this.pairAttempts >= 10) return this.json(res, 429, { error: 'Join code expired or locked. Ask the host for a new code.' });
       if (!this.pairCode || req.headers.authorization !== `Bearer ${this.pairCode}`) { this.pairAttempts++; return this.json(res, 401, { error: 'Incorrect pairing code.' }); }
@@ -349,7 +361,7 @@ export class ControlServer {
     const hero = PORTRAIT_PATH.exec(path);
     if (hero && req.method === 'GET') {
       const source = this.o.portraits;
-      return this.picture(res, source ? source(Number(hero[1]), hero[2] as PortraitSize) : null, `portrait for hero ${hero[1]}`);
+      return this.picture(res, source ? source(Number(hero[1]), hero[2] as PortraitSize) : null, `portrait for hero ${hero[1]}`, hero[2] === 'render' ? req.headers['if-none-match'] ?? '' : null);
     }
     const icon = ICON_PATH.exec(path);
     if (icon && req.method === 'GET') return this.picture(res, this.o.icons?.(Number(icon[1])) ?? null, `icon ${icon[1]}`);
@@ -395,6 +407,11 @@ export class ControlServer {
         try { kept.set(body); this.json(res, 200, kept.get()); } catch (e) { this.json(res, 400, { error: (e as Error).message }); }
       }, MAX_SHOW_BODY);
     }
+    if (!remote && path === '/api/report' && this.o.handlers.report) {
+      if (req.method !== 'GET') return this.json(res, 405, { error: `not with ${req.method}` });
+      const game = new URL(req.url ?? '/', 'http://localhost').searchParams.get('game');
+      try { return this.json(res, 200, this.o.handlers.report(game === null ? null : Number(game))); } catch (e) { return this.json(res, 404, { error: (e as Error).message }); }
+    }
     if (!remote && path === '/api/check' && this.o.handlers.check) {
       if (req.method !== 'POST') return this.json(res, 405, { error: `not with ${req.method}` });
       this.o.handlers.check().then((items) => { if (!res.destroyed) this.json(res, 200, { items }); },
@@ -418,6 +435,7 @@ export class ControlServer {
       try { this.guests.manage(String(body.id ?? ''), String(body.action)); this.json(res, 200, this.remoteInfo()); }
       catch (e) { this.json(res, 400, { error: (e as Error).message }); }
     });
+    if (!remote && path.startsWith('/api/renders')) return this.renders(req, res, path);
     if (!remote && path === '/api/obs' && req.method === 'POST') return this.readJson(req, res, ({ address, password }) => {
       if (!this.o.handlers.obs) return this.json(res, 404, { error: 'not found' });
       if ((address !== null && typeof address !== 'string') || (password !== undefined && typeof password !== 'string')) return this.json(res, 400, { error: 'send {"address": "host:port", "password": "…"}, or "address": null to disconnect' });
@@ -506,14 +524,38 @@ export class ControlServer {
     res.end(body);
   }
 
-  private picture(res: ServerResponse, from: Promise<Portrait | null> | null, what: string) {
+  /** The Hero pictures screen: what is there, one more, one less, or the folder itself. */
+  private renders(req: IncomingMessage, res: ServerResponse, path: string) {
+    const { renders } = this.o; const one = RENDER_PATH.exec(path);
+    if (!renders || (path !== '/api/renders' && path !== '/api/renders/open' && !one)) return this.json(res, 404, { error: 'not found' });
+    if (req.method !== (path === '/api/renders' ? 'GET' : 'POST')) return this.json(res, 405, { error: `not with ${req.method}` });
+    const answer = (work: Promise<unknown>) => work.then(async () => { const list = await renders.list(); if (!res.destroyed) this.json(res, 200, list); }, (e: Error) => {
+      if (!res.destroyed) this.json(res, e instanceof RenderError ? e.status : 500, { error: e instanceof RenderError ? e.message : `The picture folder could not be changed: ${e.message}` });
+    }).catch((e: Error) => { if (!res.destroyed && !res.headersSent) this.json(res, e instanceof RenderError ? e.status : 500, { error: e.message }); });
+    if (path === '/api/renders') return void answer(Promise.resolve());
+    if (path === '/api/renders/open') return void answer(renders.open());
+    if (one![2]) return void answer(renders.remove(Number(one![1])));
+    // A picture's own type: a page elsewhere can't send one without asking first, which is refused.
+    if (!/^image\/(png|webp|jpeg)$/i.test(req.headers['content-type'] ?? '')) return this.json(res, 415, { error: 'send a PNG, WebP or JPEG picture' });
+    const parts: Buffer[] = []; let size = 0;
+    req.on('data', (c: Buffer) => { size += c.length; if (size <= MAX_RENDER) parts.push(c); else parts.length = 0; });
+    req.on('end', () => {
+      if (size > MAX_RENDER) return this.json(res, 413, { error: 'That picture is over 12 MB.' });
+      void answer(renders.save(Number(one![1]), Buffer.concat(parts), new URL(req.url ?? '/', 'http://localhost').searchParams.get('replace') === '1'));
+    });
+  }
+
+  /** `known`: the version the browser has, for a picture that can change while the page is open; null for one that can't. */
+  private picture(res: ServerResponse, from: Promise<Portrait | null> | null, what: string, known: string | null = null) {
     if (!from) return this.json(res, 404, { error: 'no pictures on this server' });
     from.then((p) => {
       if (!p) return this.json(res, 404, { error: `no ${what}` });
       if (res.headersSent) return;
+      const tag = known === null ? null : `"${createHash('sha1').update(p.body).digest('base64url')}"`;
+      if (tag) { res.setHeader('ETag', tag); if (known === tag) { res.writeHead(304, { 'Cache-Control': 'private, no-cache' }); return res.end(); } }
       // The browser keeps it for the run, so a log full of heroes doesn't ask again for each line.
       res.writeHead(200, {
-        'Content-Type': p.type, 'Content-Length': p.body.length, 'Cache-Control': 'private, max-age=86400',
+        'Content-Type': p.type, 'Content-Length': p.body.length, 'Cache-Control': tag ? 'private, no-cache' : 'private, max-age=86400',
         'Content-Security-Policy': "default-src 'none'",
       });
       res.end(p.body);

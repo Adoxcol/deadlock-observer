@@ -1,7 +1,7 @@
 // The stream overlay: a browser source in OBS on the observer PC. It draws what /api/overlay says, which holds only what
 // the picture has already reached. It goes on stream, so it never shows an error: without a fresh answer it shows nothing.
 
-import { breakable, overStage, sceneStage, unit } from './scenes.js';
+import { breakable, overStage, plated, sceneStage, turning, unit, wear } from './scenes.js';
 
 const POLL_MS = 250;
 /** Without an answer for this long, everything goes: an old score is worse than none. */
@@ -337,6 +337,17 @@ function showScene() {
 /** The souls lead or two players side by side, for as long as the server says, in the place of the card and the map. */
 const drawStrip = overStage($('strip'));
 
+/** The tournament's logo and its sponsors' in turn, over the player card. A strip needs the room, so they wait until it has gone. */
+let turn = null;
+function dressUp() {
+  const brand = setup?.brand; const kids = [];
+  wear($('stage'), setup); turn = null;
+  if (brand?.live && brand.logo) kids.push(plated(brand.logo));
+  if (brand?.live && brand.sponsors.length) { const t = turning(brand.sponsors); turn = t.tick; kids.push(t.node); }
+  $('brand').replaceChildren(...kids);
+}
+function showBrand(on) { $('brand').hidden = !on; turn?.(); }
+
 let freshAt = 0;
 async function get(path) {
   const res = await fetch(path, { headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(1500) });
@@ -347,14 +358,14 @@ async function poll() {
   try {
     const view = await get('/api/overlay');
     // Before anything is drawn: the bar must not start with the wrong names.
-    if (view.show !== setupIs) { setup = await get('/api/overlay/show'); setupIs = view.show; }
+    if (view.show !== setupIs) { setup = await get('/api/overlay/show'); setupIs = view.show; dressUp(); }
     stage = { scene: view.stage.scene, endsAt: view.stage.left === null ? null : Date.now() + view.stage.left * 1000 };
     const strip = view.strip ?? null;
-    drawBar(view.bar); drawStrip(strip, setup); drawCard(strip ? null : view.card); drawPopups(view.popups ?? []); drawFight(view.fight ?? null); drawBought(view.items ?? []); drawFeed(view.feed ?? []); drawMap(strip ? null : view.map); drawMapBase(view.mapBase); drawNames(!!view.stage.names);
+    drawBar(view.bar); drawStrip(strip, setup); showBrand(!!view.bar && !strip); drawCard(strip ? null : view.card); drawPopups(view.popups ?? []); drawFight(view.fight ?? null); drawBought(view.items ?? []); drawFeed(view.feed ?? []); drawMap(strip ? null : view.map); drawMapBase(view.mapBase); drawNames(!!view.stage.names);
     freshAt = Date.now();
   } catch {
     // The observer is off, and comes back on the same address.
-    if (Date.now() - freshAt > STALE_MS) { drawBar(null); drawStrip(null); drawCard(null); drawPopups([]); drawFight(null); drawBought([]); drawFeed([]); drawMap(null); drawNames(false); }
+    if (Date.now() - freshAt > STALE_MS) { drawBar(null); showBrand(false); drawStrip(null); drawCard(null); drawPopups([]); drawFight(null); drawBought([]); drawFeed([]); drawMap(null); drawNames(false); }
   }
   showScene();
   setTimeout(poll, POLL_MS);

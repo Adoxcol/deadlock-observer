@@ -3,7 +3,10 @@
 
 import { qrMatrix } from './qr.js';
 import { autoLength, autoView, autoWhen } from './auto.js';
-import { bestPlayer, camSpaces, countdown, gameNumber, mmss, overStage, sceneStage, seriesWinner } from './scenes.js';
+import { bestPlayer, camSpaces, countdown, gameNumber, mmss, overStage, readable, sceneStage, seriesWinner } from './scenes.js';
+import { colourField, colourNotes, yourLook } from './look.js';
+import { matchReport } from './report.js';
+import { heroPictures } from './heroes.js';
 
 const TOKEN_KEY = 'observer-control-token';
 const QUIET = /^:(status|roster|help)$/; // answered to the asker only, so their replies are shown here
@@ -945,11 +948,14 @@ $('obs-dialog').addEventListener('close', () => { $('obs-password').value = ''; 
 const SIDES = ['amber', 'sapphire'];
 /** The logos in the form, as PNG data URLs; the other fields hold their own values. */
 const logos = { amber: null, sapphire: null };
+/** The teams' colours in the form. */
+const noteColours = () => { for (const side of SIDES) $(`ms-${side}-logo`).parentElement.style.background = colours[side].get() ? readable(colours[side].get()) : ''; $('ms-note').textContent = colourNotes({ amber: colours.amber.get(), sapphire: colours.sapphire.get() }); };
+const colours = Object.fromEntries(SIDES.map((side) => [side, colourField($(`ms-${side}-colour`), side, () => noteColours())]));
 /** The list of finished games as the open form has it, and whether its sides were swapped: the server swaps its own list. */
 let setupGames = []; let setupSwapped = false; let hadGames = false;
 const won = (side) => setupGames.filter((g) => g.winner === side).length;
 const setupCall = async (init = {}, path = '/api/show') => {
-  const res = await fetch(path, { signal: AbortSignal.timeout(8000), ...init, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' } });
+  const res = await fetch(path, { signal: AbortSignal.timeout(8000), ...init, headers: { Authorization: `Bearer ${token}`, 'Content-Type': init.type ?? 'application/json' } });
   const answer = await res.json();
   if (!res.ok) throw new Error(answer.error ?? 'Could not reach the observer.');
   return answer;
@@ -968,20 +974,21 @@ function limitWins() {
 function fillSetup(s) {
   setupGames = s.games ?? setupGames;
   $('ms-bestof').value = s.bestOf === null ? '' : String(s.bestOf);
-  for (const side of SIDES) { $(`ms-${side}-name`).value = s[side].name ?? ''; $(`ms-${side}-wins`).value = String(s[side].wins); setLogo(side, s[side].logo); }
+  for (const side of SIDES) { $(`ms-${side}-name`).value = s[side].name ?? ''; $(`ms-${side}-wins`).value = String(s[side].wins); setLogo(side, s[side].logo); colours[side].set(s[side].colour); }
+  noteColours();
   limitWins();
 }
 const readSetup = () => ({
   bestOf: $('ms-bestof').value ? Number($('ms-bestof').value) : null,
-  ...Object.fromEntries(SIDES.map((side) => [side, { name: $(`ms-${side}-name`).value, wins: Number($(`ms-${side}-wins`).value), logo: logos[side] }])),
+  ...Object.fromEntries(SIDES.map((side) => [side, { name: $(`ms-${side}-name`).value, wins: Number($(`ms-${side}-wins`).value), logo: logos[side], colour: colours[side].get() }])),
 });
-/** A picture file as a small PNG, whatever kind it was: the overlay shows it at 46 px. */
-async function logoFrom(file) {
+/** A picture file as a PNG no larger than it is ever shown, whatever kind it was. */
+async function logoFrom(file, sizes = [256, 128]) {
   const img = new Image();
   img.src = await new Promise((resolve, reject) => { const r = new FileReader(); r.onload = () => resolve(r.result); r.onerror = reject; r.readAsDataURL(file); });
   await img.decode();
   const w = img.naturalWidth || 256; const h = img.naturalHeight || 256;
-  for (const box of [256, 128]) {
+  for (const box of sizes) {
     const k = Math.min(1, box / Math.max(w, h));
     const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
     c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
@@ -999,7 +1006,7 @@ $('ms-swap').addEventListener('click', () => {
   const s = readSetup(); setupSwapped = !setupSwapped;
   fillSetup({ ...s, amber: s.sapphire, sapphire: s.amber, games: setupGames.map((g) => ({ ...g, winner: g.winner === 'amber' ? 'sapphire' : 'amber' })) });
 });
-$('ms-reset').addEventListener('click', () => { const none = { name: null, logo: null, wins: 0 }; fillSetup({ bestOf: null, amber: none, sapphire: none, games: [] }); });
+$('ms-reset').addEventListener('click', () => { const none = { name: null, logo: null, colour: null, wins: 0 }; fillSetup({ bestOf: null, amber: none, sapphire: none, games: [] }); });
 $('ms-new').addEventListener('click', () => { const s = readSetup(); fillSetup({ ...s, amber: { ...s.amber, wins: 0 }, sapphire: { ...s.sapphire, wins: 0 }, games: [] }); });
 $('ms-close').addEventListener('click', () => $('setup-dialog').close());
 for (const side of SIDES) {
@@ -1057,6 +1064,9 @@ const typedMinutes = () => ($('sd-minutes').value === '' ? null : Number($('sd-m
 let putting = false;
 const shown = () => localRoom && document.body.dataset.view === 'stream' && !document.hidden;
 const toWidth = (stage, box) => { stage.style.transform = `scale(${box.clientWidth / 1920})`; };
+heroPictures({ $, setupCall });
+matchReport({ $, setupCall, bench: $('rp-bench') });
+yourLook({ $, setupCall, logoFrom, current: () => ({ lineup }), toWidth });
 const storyNow = () => (seen ? seen.story : sceneShow?.story);
 
 // ---------- Automatic show (autoShow.ts) ----------
@@ -1126,7 +1136,7 @@ function nextFrame() {
   framesTimer = undefined;
   if (!sceneShow || !shown()) return;
   const all = [...($('auto-dialog').open ? ROWS : []), ...(showView() ? ORDER : [])];
-  const typed = JSON.stringify([sceneShow.event, sceneShow.round, sceneShow.amber, sceneShow.sapphire, sceneShow.bestOf, sceneShow.games, sceneShow.casters, seen?.ended]);
+  const typed = JSON.stringify([sceneShow.event, sceneShow.round, sceneShow.amber, sceneShow.sapphire, sceneShow.bestOf, sceneShow.games, sceneShow.casters, sceneShow.brand, seen?.ended]);
   const f = all.find((x) => x.draw && x.pic.clientWidth && (x.is !== typed + x.pic.clientWidth || Date.now() - x.at > TILE_MS));
   if (!f) return;
   const show = foresee(f.scene);
@@ -1276,7 +1286,7 @@ function showFor(scene, missing) {
   return show;
 }
 /** Another version is drawn anew, so only what the scene shows counts. */
-const versionOf = (scene, show) => JSON.stringify([show.event, show.round, show.amber, show.sapphire, show.bestOf, show.games, { matchup: show.lineup, key: show.key, casters: show.casters, story: show.story, fight: show.fight }[scene] ?? (BUILDS.includes(scene) && show.builds)]) + sceneShow.opened;
+const versionOf = (scene, show) => JSON.stringify([show.event, show.round, show.amber, show.sapphire, show.bestOf, show.games, show.brand, { matchup: show.lineup, key: show.key, casters: show.casters, story: show.story, fight: show.fight }[scene] ?? (BUILDS.includes(scene) && show.builds)]) + sceneShow.opened;
 
 /** The picture on each button: what that scene would show, redrawn at most every 20 s and one at a time, since a match goes on beside it. */
 const TILES = [...document.querySelectorAll('.tile')].map((b) => {
@@ -1298,7 +1308,7 @@ function nextTile() {
   tileTimer = undefined;
   if (!sceneShow || !shown() || showView()) return;
   // What the crew typed or confirmed shows at once; the match's own numbers can wait.
-  const typed = JSON.stringify([sceneShow.event, sceneShow.round, sceneShow.amber, sceneShow.sapphire, sceneShow.bestOf, sceneShow.games.length, sceneShow.casters]);
+  const typed = JSON.stringify([sceneShow.event, sceneShow.round, sceneShow.amber, sceneShow.sapphire, sceneShow.bestOf, sceneShow.games.length, sceneShow.casters, sceneShow.brand]);
   const t = TILES.find((x) => x.draw && !lacks(x.scene) && (x.is !== typed || Date.now() - x.at > TILE_MS));
   if (!t) return;
   toWidth(t.root, t.root.parentElement);

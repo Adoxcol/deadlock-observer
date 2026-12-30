@@ -13,10 +13,11 @@
 .sc-souls { color: var(--soul); }
 .sc-lit { color: var(--side); }
 .sc[data-scene="live"] { visibility: hidden; }
-.sc-amber { background: #e8a33a; color: var(--ink); }
-.sc-sapphire { background: #7fb0f5; color: var(--ink); }
-.sc-of-amber { --side: #e8a33a; --deep: #b56f16; --low: #7c4708; }
-.sc-of-sapphire { --side: #7fb0f5; --deep: #4a7fce; --low: #234c8c; }
+/* A team's own colour, when one is chosen (`wear` in scenes.js), or its side's. */
+.sc-amber { background: var(--team-amber, #e8a33a); color: var(--ink); }
+.sc-sapphire { background: var(--team-sapphire, #7fb0f5); color: var(--ink); }
+.sc-of-amber { --side: var(--team-amber, #e8a33a); --deep: var(--team-amber-deep, #b56f16); --low: var(--team-amber-low, #7c4708); }
+.sc-of-sapphire { --side: var(--team-sapphire, #7fb0f5); --deep: var(--team-sapphire-deep, #4a7fce); --low: var(--team-sapphire-low, #234c8c); }
 .sc-logo { flex: none; object-fit: contain; }
 /* The box has the size and the name its foot or middle, so any length sits right. */
 .sc-namebox { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; justify-content: center; }
@@ -109,8 +110,8 @@
 .sc-info { margin-top: auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
 .sc-rows { position: absolute; left: 860px; right: 0; top: 0; bottom: 0; display: flex; flex-direction: column; }
 .sc-row { flex: 1; min-height: 0; padding: 50px 80px; display: flex; align-items: center; gap: 50px; }
-.sc-row.sc-amber { background: linear-gradient(90deg, #e8a33a 30%, transparent), var(--dots), #e8a33a; }
-.sc-row.sc-sapphire { background: linear-gradient(90deg, #7fb0f5 30%, transparent), var(--dots), #7fb0f5; }
+.sc-row.sc-amber { background: linear-gradient(90deg, var(--team-amber, #e8a33a) 30%, transparent), var(--dots), var(--team-amber, #e8a33a); }
+.sc-row.sc-sapphire { background: linear-gradient(90deg, var(--team-sapphire, #7fb0f5) 30%, transparent), var(--dots), var(--team-sapphire, #7fb0f5); }
 .sc-row .sc-logo { width: 220px; height: 220px; }
 .sc-row .sc-namebox { align-self: stretch; }
 .sc-score { flex: none; font-size: 230px; line-height: 1; }
@@ -191,9 +192,9 @@
 .sc-less { color: #a89d8b; }
 .sc-tug { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 .sc-tug .sc-bar { height: 26px; }
-.sc-tug .sc-bar:first-child { display: flex; justify-content: flex-end; --side: #e8a33a; }
+.sc-tug .sc-bar:first-child { display: flex; justify-content: flex-end; --side: var(--team-amber, #e8a33a); }
 .sc-tug .sc-bar:first-child .sc-fill { border-radius: 4px 0 0 4px; }
-.sc-tug .sc-bar:last-child { --side: #7fb0f5; }
+.sc-tug .sc-bar:last-child { --side: var(--team-sapphire, #7fb0f5); }
 .sc-when { font-size: 28px; }
 
 /* The souls lead over a match */
@@ -327,8 +328,8 @@
 .sc-both { position: absolute; left: 490px; top: 820px; width: 940px; height: 220px; padding: 7px 22px 0; background: radial-gradient(rgb(255 255 255 / .05) 3.5px, transparent 4px) 0 0 / 22px 22px, var(--dark); }
 .sc-versus { height: 51px; display: grid; grid-template-columns: 120px 1fr 270px 1fr 120px; gap: 14px; align-items: center; font-size: 42px; }
 .sc-versus > .sc-num:first-child { text-align: right; }
-.sc-versus .sc-bar { height: 16px; --side: #7fb0f5; }
-.sc-versus > .sc-num:first-child + .sc-bar { display: flex; justify-content: flex-end; --side: #e8a33a; }
+.sc-versus .sc-bar { height: 16px; --side: var(--team-sapphire, #7fb0f5); }
+.sc-versus > .sc-num:first-child + .sc-bar { display: flex; justify-content: flex-end; --side: var(--team-amber, #e8a33a); }
 .sc-versus > .sc-num:first-child + .sc-bar .sc-fill { border-radius: 4px 0 0 4px; }
 .sc-in-souls > .sc-num { color: var(--soul); }
 .sc-what { display: flex; justify-content: center; align-items: baseline; gap: 10px; }
@@ -550,3 +551,49 @@
 @keyframes sc-rise { from { opacity: 0; transform: translateY(70px); } }
 @keyframes sc-grow { from { width: 0; } }
 @keyframes sc-turn { from { stroke-dasharray: 0 100; } }
+
+/* The tournament's logo and its sponsors, each on a plate that its own colours stand out on (`plated`). Every scene has its own
+   places for them, clear of names and faces: `translate` for the left and top, then the width and height. */
+.sc-brand { position: absolute; z-index: 3; display: flex; }
+.sc-plated { flex: none; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); box-sizing: border-box; background: #fff; overflow: hidden; }
+.sc-plated.sc-on-dark { background: var(--ink); }
+.sc-plated.sc-whole { background: none; }
+.sc-plated img { width: 100%; height: 100%; object-fit: contain; }
+.sc-brand .sc-plated { width: 100%; height: 100%; padding: 12px 18px; }
+.sc-brand .sc-whole { padding: 0; }
+.sc-turning .sc-plated { position: absolute; inset: 0; opacity: 0; transition: opacity .5s; }
+.sc-turning .sc-plated.sc-now { opacity: 1; }
+.sc-every { justify-content: center; gap: 18px; }
+.sc-every .sc-plated { flex: 0 1 260px; width: auto; }
+.sc[data-scene="casters"] .sc-tourney { left: 40px; top: 8px; width: 130px; height: 80px; }
+.sc[data-scene="casters"] .sc-sponsors { left: 1750px; top: 8px; width: 130px; height: 80px; }
+.sc[data-scene="matchup"] .sc-tourney { left: 792px; top: 160px; width: 164px; height: 90px; }
+.sc[data-scene="matchup"] .sc-sponsors { left: 964px; top: 160px; width: 164px; height: 90px; }
+.sc[data-scene="key"] .sc-tourney { left: 760px; top: 962px; width: 190px; height: 92px; }
+.sc[data-scene="key"] .sc-sponsors { left: 970px; top: 962px; width: 190px; height: 92px; }
+.sc[data-scene="break"] .sc-tourney { left: 80px; top: 270px; width: 230px; height: 150px; }
+.sc[data-scene="break"] .sc-sponsors { left: 880px; top: 992px; width: 1020px; height: 76px; }
+.sc[data-scene="soon"] .sc-tourney { left: 80px; top: 796px; width: 230px; height: 230px; }
+.sc[data-scene="soon"] .sc-sponsors { left: 1290px; top: 972px; width: 600px; height: 84px; }
+.sc[data-scene="result"] .sc-tourney { left: 1540px; top: 364px; width: 170px; height: 92px; }
+.sc[data-scene="result"] .sc-sponsors { left: 1726px; top: 364px; width: 170px; height: 92px; }
+.sc[data-scene="story"] .sc-tourney { left: 1528px; top: 18px; width: 180px; height: 92px; }
+.sc[data-scene="story"] .sc-sponsors { left: 1722px; top: 18px; width: 180px; height: 92px; }
+.sc[data-scene="fight"] .sc-tourney { left: 18px; top: 146px; width: 215px; height: 88px; }
+.sc[data-scene="fight"] .sc-sponsors { left: 247px; top: 146px; width: 215px; height: 88px; }
+.sc[data-scene="builds"] .sc-tourney { left: 556px; top: 10px; width: 150px; height: 80px; }
+.sc[data-scene="builds"] .sc-sponsors { left: 1214px; top: 10px; width: 150px; height: 80px; }
+.sc[data-scene="versus"] .sc-tourney { left: 440px; top: 12px; width: 150px; height: 90px; }
+.sc[data-scene="versus"] .sc-sponsors { left: 1330px; top: 12px; width: 150px; height: 90px; }
+.sc[data-scene="timeline"] .sc-tourney { left: 1446px; top: 20px; width: 150px; height: 88px; }
+.sc[data-scene="timeline"] .sc-sponsors { left: 1608px; top: 20px; width: 150px; height: 88px; }
+.sc[data-scene="mvp"] .sc-tourney { left: 1500px; top: 110px; width: 180px; height: 104px; }
+.sc[data-scene="mvp"] .sc-sponsors { left: 1696px; top: 110px; width: 180px; height: 104px; }
+.sc[data-scene="winner"] .sc-tourney { left: 1500px; top: 372px; width: 190px; height: 110px; }
+.sc[data-scene="winner"] .sc-sponsors { left: 1706px; top: 372px; width: 190px; height: 110px; }
+.sc-has-logo[data-scene="soon"] .sc-words { padding-left: 350px; }
+.sc-has-sponsors[data-scene="soon"] .sc-time { box-sizing: border-box; padding-bottom: 96px; }
+:is(.sc-has-logo, .sc-has-sponsors)[data-scene="key"] .sc-duel { box-sizing: border-box; padding-bottom: 130px; }
+.sc-has-sponsors[data-scene="break"] .sc-rows { box-sizing: border-box; padding-bottom: 92px; }
+.sc-has-logo[data-scene="builds"] .sc-buyers.sc-of-amber .sc-namebox { padding-right: 160px; }
+.sc-has-sponsors[data-scene="builds"] .sc-buyers.sc-of-sapphire .sc-namebox { padding-left: 160px; }

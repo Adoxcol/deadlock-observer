@@ -1,7 +1,7 @@
 // The full-screen scenes, drawn the same on the stream (overlay.js) and in the control room's preview (app.js). They show
 // only what the staff typed or chose, on a 1920×1080 page. The strips that lie over the live match are here too.
 
-const el = (cls, ...kids) => { const e = document.createElement('div'); e.className = cls; e.append(...kids); return e; };
+export const el = (cls, ...kids) => { const e = document.createElement('div'); e.className = cls; e.append(...kids); return e; };
 const SIDES = [['amber', 'Amber'], ['sapphire', 'Sapphire']];
 
 /** 9:05, or 1:05:00 from an hour up. Rounded up, so it says 5:00 for the whole first second and never 0:00 with time left. */
@@ -11,7 +11,7 @@ export function countdown(sec) {
 }
 
 /** The largest text that fits its width and `tall` px, over as many lines as that takes. Only words break, unless even `min` is too large. */
-function fit(node, max, min, tall) {
+export function fit(node, max, min, tall) {
   node.style.overflowWrap = 'normal';
   for (let px = max; px >= min; px -= 2) {
     node.style.fontSize = `${px}px`;
@@ -24,10 +24,10 @@ function logo(team) {
   const img = new Image(); img.alt = ''; img.className = 'sc-logo'; img.src = team.logo;
   return img;
 }
-const nameOf = (show, side, own) => show[side].name ?? own;
+export const nameOf = (show, side, own) => show[side].name ?? own;
 const other = (side) => (side === 'amber' ? 'sapphire' : 'amber');
-const souls = (n) => (n === null ? '–' : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(Math.round(n)));
-const whole = (n) => (n === null ? '–' : String(n));
+export const souls = (n) => (n === null ? '–' : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(Math.round(n)));
+export const whole = (n) => (n === null ? '–' : String(n));
 /** A number's parts: its k or % is set smaller. */
 export function unit(value) {
   const m = /^(.*\d)([k%])$/.exec(value);
@@ -35,7 +35,7 @@ export function unit(value) {
   const small = document.createElement('small'); small.textContent = m[2];
   return [m[1], small];
 }
-const num = (cls, value) => el(`sc-num ${cls}`, ...unit(value));
+export const num = (cls, value) => el(`sc-num ${cls}`, ...unit(value));
 /** A name that may go on at a second line after an underscore, not only at a space. The mark it adds is invisible. */
 export const breakable = (name) => name.replace(/_(?=[^_\u200b])/g, '_\u200b');
 export const mmss = (sec) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
@@ -47,7 +47,7 @@ function face(p) {
   img.addEventListener('load', () => e.replaceChildren(img)); img.src = `/hero/${p.heroId}/icon`;
   return e;
 }
-const detail = (...parts) => parts.filter(Boolean).join('  ·  ');
+export const detail = (...parts) => parts.filter(Boolean).join('  ·  ');
 const inSeries = (show) => show.bestOf > 1;
 const winsNeeded = (show) => Math.ceil(show.bestOf / 2);
 /** The next game's number; null without a series, or once it's won. */
@@ -188,7 +188,7 @@ let graphs = 0;
  * The souls lead over the match: Amber's above the middle line, Sapphire's below it. `box`: the room left around the plot. `marks`:
  * numbers or dots on the moments given. The axis starts where the lead was first known, which is mid-match when the observer joined then.
  */
-function leadGraph(story, { w, h, box, size, rows, marks, numbered, rejuv }) {
+export function leadGraph(story, { w, h, box, size, rows, marks, numbered, rejuv }) {
   const NS = 'http://www.w3.org/2000/svg'; const id = `sc-lead-${++graphs}`;
   const put = (tag, at, text) => { const n = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(at)) n.setAttribute(k, v); if (text !== undefined) n.textContent = text; return n; };
   const { points } = story; const from = points[0][0]; const span = Math.max(1, points.at(-1)[0] - from);
@@ -267,7 +267,7 @@ const MOMENTS = {
   rejuv: () => 'take the Rejuvenator', steal: () => 'steal the Rejuvenator', rift: () => 'win the Rift', urn: () => 'deliver the Soul Urn',
   walker: (n) => (n > 1 ? `destroy ${n} Walkers` : 'destroy a Walker'), base: (n) => (n > 1 ? `destroy ${n} Base Guardians` : 'destroy a Base Guardian'), shrine: (n) => (n > 1 ? `destroy ${n} Shrines` : 'destroy a Shrine'),
 };
-function momentName(m, team) {
+export function momentName(m, team) {
   const score = m.kills && `${m.kills[m.side]}\u2060–\u2060${m.kills[other(m.side)]}`; // kept on one line
   return m.kind !== 'fight' ? `${team} ${MOMENTS[m.kind](m.count)}` : m.last ? `${team} win the last fight ${score}` : `${team} win a fight ${score}`;
 }
@@ -281,7 +281,7 @@ const leadNum = (cls, lead) => num(`${cls} ${lead > 0 ? 'sc-of-amber sc-lit' : l
 const KINDS = [['weapon', 'Gun'], ['vitality', 'Vitality'], ['spirit', 'Spirit']];
 const costOf = (items, kind) => items.reduce((a, i) => a + (kind && i.kind !== kind ? 0 : i.cost), 0);
 /** The dearest first, then by kind. */
-const dearest = (items) => { const at = (i) => KINDS.findIndex(([k]) => k === i.kind); return [...items].sort((a, b) => b.cost - a.cost || at(a) - at(b)); };
+export const dearest = (items) => { const at = (i) => KINDS.findIndex(([k]) => k === i.kind); return [...items].sort((a, b) => b.cost - a.cost || at(a) - at(b)); };
 /** An item's picture with a foot in its kind's colour; the foot alone until it loads. */
 function tile(i) {
   const e = el(`sc-item sc-${i.kind}`); const img = new Image(); img.alt = '';
@@ -289,11 +289,11 @@ function tile(i) {
   return e;
 }
 /** What was spent on each kind, as one bar in three colours. */
-const kindBar = (items) => el('sc-kindbar', ...KINDS.flatMap(([kind]) => { const n = costOf(items, kind); if (!n) return []; const e = el(`sc-${kind}`); e.style.flexGrow = n; return [e]; }));
+export const kindBar = (items) => el('sc-kindbar', ...KINDS.flatMap(([kind]) => { const n = costOf(items, kind); if (!n) return []; const e = el(`sc-${kind}`); e.style.flexGrow = n; return [e]; }));
 const kindSums = (items) => el('sc-kinds', ...KINDS.map(([kind, label]) => el(`sc-kind sc-${kind}`, el('sc-line', label), num('', souls(costOf(items, kind))))));
 const worth = (p) => el('sc-worth', num('sc-souls', souls(p.spent)), el('sc-line', 'in items'));
 const record = (p) => num('sc-record', [p.kills, p.deaths, p.assists].map(whole).join(' / '));
-const called = (p) => p.name ?? p.hero ?? '–';
+export const called = (p) => p.name ?? p.hero ?? '–';
 
 /** Each builds its scene and returns [what to fit: node, largest, smallest, height], and what to do with the countdown. */
 const BUILD = {
@@ -630,12 +630,70 @@ export function overStage(root) {
   let is = '';
   root.classList.add('sc-over');
   return function draw(strip, show) {
-    const want = strip && show && OVER[strip.kind] ? JSON.stringify([strip, SIDES.map(([side]) => show[side].name)]) : '';
+    const want = strip && show && OVER[strip.kind] ? JSON.stringify([strip, SIDES.map(([side]) => [show[side].name, show[side].colour])]) : '';
     if (want === is) return;
     is = want;
     if (root.dataset.kind !== (want && strip.kind)) { root.replaceChildren(); delete root.dataset.is; root.dataset.kind = want && strip.kind; }
-    if (want) OVER[strip.kind](root, strip, show);
+    if (want) { wear(root, show); OVER[strip.kind](root, strip, show); }
   };
+}
+
+// ---- the broadcast's own look
+
+const INK = 0x0a0805;
+const rgb = (n) => [n >> 16, (n >> 8) & 255, n & 255];
+const light = (c) => c.map((v) => v / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0);
+const hex = (c) => `#${c.map((v) => Math.round(v).toString(16).padStart(2, '0')).join('')}`;
+/** The colour, made lighter until the scenes' black text is easy to read on it. */
+export function readable(colour) {
+  const c = rgb(parseInt(colour.slice(1), 16)); const ink = light(rgb(INK)) + 0.05;
+  for (let k = 0; k <= 1; k += 0.02) { const t = c.map((v) => v + (255 - v) * k); if ((light(t) + 0.05) / ink >= 6) return hex(t); }
+  return '#ffffff';
+}
+/** Two teams' colours that are hard to tell apart on stream. */
+export function alike(a, b) {
+  const [x, y] = [a, b].map((v) => { // OKLab
+    const [r, g, l] = rgb(parseInt(v.slice(1), 16)).map((n) => n / 255).map((n) => (n <= 0.04045 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4));
+    const [p, q, s] = [0.4122 * r + 0.5363 * g + 0.0515 * l, 0.2119 * r + 0.6807 * g + 0.1074 * l, 0.0883 * r + 0.2817 * g + 0.63 * l].map(Math.cbrt);
+    return [0.2105 * p + 0.7936 * q - 0.0041 * s, 1.978 * p - 2.4286 * q + 0.4506 * s, 0.0259 * p + 0.7828 * q - 0.8087 * s];
+  });
+  return Math.hypot(...x.map((v, i) => v - y[i])) < 0.1;
+}
+/** Gives everything drawn inside `node` the teams' colours. */
+export function wear(node, show) {
+  for (const [side] of SIDES) {
+    const c = show?.[side].colour ? readable(show[side].colour) : null; const dark = (k) => hex(rgb(parseInt(c.slice(1), 16)).map((v) => v * k));
+    for (const [name, value] of [['', c], ['-deep', c && dark(0.7)], ['-low', c && dark(0.42)]]) {
+      if (value) node.style.setProperty(`--team-${side}${name}`, value); else node.style.removeProperty(`--team-${side}${name}`);
+    }
+  }
+}
+/** A logo on a white or a black plate, whichever it stands out on; one without a clear background needs neither. */
+export function plated(src) {
+  const img = new Image(); img.alt = ''; const e = el('sc-plated', img);
+  img.addEventListener('load', () => {
+    const c = document.createElement('canvas'); c.width = c.height = 32; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0, 32, 32);
+    const { data } = g.getImageData(0, 0, 32, 32); let sum = 0; let seen = 0;
+    for (let i = 0; i < data.length; i += 4) { const a = data[i + 3] / 255; seen += a; sum += a * light([data[i], data[i + 1], data[i + 2]]); }
+    e.classList.toggle('sc-whole', seen > 1020); e.classList.toggle('sc-on-dark', seen > 0 && sum / seen > 0.45);
+  });
+  img.src = src;
+  return e;
+}
+const SPONSOR_MS = 8000;
+/** Sponsors in one place, each for a while. */
+export function turning(list) {
+  const each = list.map(plated); const node = el('sc-brand sc-sponsors sc-turning', ...each);
+  const tick = () => { const now = Math.floor(Date.now() / SPONSOR_MS) % each.length; each.forEach((e, i) => e.classList.toggle('sc-now', i === now)); };
+  tick(); return { node, tick };
+}
+/** Scenes with time to look around show every sponsor at once. */
+const ALL_SPONSORS = ['soon', 'break'];
+function brandOf(root, scene, brand) {
+  if (brand?.logo) root.append(el('sc-brand sc-tourney', plated(brand.logo)));
+  if (!brand?.sponsors.length) return null;
+  if (ALL_SPONSORS.includes(scene)) { root.append(el('sc-brand sc-sponsors sc-every', ...brand.sponsors.map(plated))); return null; }
+  const t = turning(brand.sponsors); root.append(t.node); return t.tick;
 }
 
 /** The countdown's text; measured again only when its length changes, so the digits don't jump. */
@@ -651,17 +709,20 @@ function set(node, value, max, tall) {
  * (null: none), and another `version` draws it anew. The root must be laid out: names are measured.
  */
 export function sceneStage(root) {
-  let is = null; let built = null;
+  let is = null; let built = null; let turn = null;
   root.classList.add('sc');
   return function draw(scene, show, left, version) {
     const want = BUILD[scene] && show ? `${scene}/${version}` : '';
     if (want !== is) {
       is = want;
       root.replaceChildren(); root.dataset.scene = want ? scene : 'live';
-      built = want ? BUILD[scene](root, show) : null;
+      if (want) wear(root, show);
+      // Before the names are measured: some make room for it.
+      root.classList.toggle('sc-has-logo', !!(want && show.brand?.logo)); root.classList.toggle('sc-has-sponsors', !!(want && show.brand?.sponsors.length));
+      built = want ? BUILD[scene](root, show) : null; turn = want ? brandOf(root, scene, show.brand) : null;
       // A name's height is what its box leaves it, known only now.
       for (const [node, max, min, tall] of built?.fits ?? []) fit(node, max, min, typeof tall === 'number' ? tall : tall.clientHeight);
     }
-    built?.time?.(left); built?.tick?.();
+    built?.time?.(left); built?.tick?.(); turn?.();
   };
 }

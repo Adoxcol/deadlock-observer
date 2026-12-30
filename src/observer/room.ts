@@ -2,12 +2,13 @@ import { createHash } from 'node:crypto';
 import { AutoShow, autoDefaults, parseAuto, type AutoSettings } from './autoShow.js';
 import { runCheck, type CheckFacts, type CheckItem } from './check.js';
 import { CONTROL_ROOM, ControlServer, type ControlHandlers } from './control.js';
-import { gameArt, portraitSource, type GameArt } from './portraits.js';
+import { gameArt, playableHeroes, portraitSource, type GameArt } from './portraits.js';
+import { HeroRenders } from './renders.js';
 import type { MatchScore } from './overlay.js';
 import { OBS_DEFAULT_ADDRESS, obsAddress } from './obs.js';
 import { notReached, reachObs, setUpObs, type Login, type SetupResult } from './obsSetup.js';
 import { ReplayPage } from './replayPage.js';
-import { addGame, bestPlayer, emptyShow, liveStage, parseCasters, parseGame, parseShow, parseStage, pickOne, pickVersus, removeGame, sceneProblem, seriesWinner, setMvp, showVersion, stageLeft, swapBuilds, swapFight, swapGame, swapKey, swapSides, swapStory, turnGame, type Builds, type Fight, type GameTeam, type Scene, type Show, type Side, type Stage, type Story } from './show.js';
+import { addGame, bestPlayer, emptyShow, liveStage, other, parseCasters, parseGame, parseShow, parseStage, pickOne, pickVersus, removeGame, sceneProblem, seriesWinner, setMvp, showVersion, stageLeft, swapBuilds, swapFight, swapGame, swapKey, swapSides, swapStory, turnGame, withoutReports, type Builds, type Fight, type Game, type GameTeam, type Scene, type Show, type Side, type Stage, type Story } from './show.js';
 
 /** What a match's spectator adds to the room while it runs. */
 export type RoomSession = Pick<ControlHandlers, 'state' | 'command'> & Required<Pick<ControlHandlers, 'obs' | 'overlay'>> & {
@@ -113,12 +114,13 @@ export class Room {
       port: o.port, token: o.token, overlayKey: o.overlayKey, pages: CONTROL_ROOM,
       // Fetched from deadlock-api only when a screen shows a hero.
       portraits: portraitSource(o.apiUrl, undefined, undefined, o.renders ?? null), icons: this.art.icon, map: this.art.map,
+      renders: o.renders ? new HeroRenders(o.renders, playableHeroes(o.apiUrl)) : null,
       handlers: {
         state: () => ({ ...(this.session ? this.session.state() as object : { at: Date.now(), gate: null, idle: true, ...this.kept?.state() }), stage: this.stageAuto() }),
         // Under a full-screen scene nothing of the match is sent at all.
         overlay: () => { this.overlayAsked = Date.now(); return { ...(this.session && this.stage.scene === 'live' ? { ...this.session.overlay() as object, strip: this.stripNow() } : NOTHING), show: this.version(), stage: this.stageNow() }; },
         check: () => (this.checking ??= this.check().finally(() => { this.checking = null; })),
-        overlayShow: () => ({ ...this.show, lineup: this.stage.scene === 'matchup' ? this.lineup() : null }),
+        overlayShow: () => ({ ...withoutReports(this.show), lineup: this.stage.scene === 'matchup' ? this.lineup() : null }),
         replay: (after) => this.replayPage.next(after),
         command: (line) => {
           if (!this.session) return this.kept?.command(line) ?? ['No match is being observed right now.'];
@@ -128,7 +130,8 @@ export class Room {
         },
         obs: (login) => { if (!this.session) throw new Error('OBS connects once a match is being observed.'); this.session.obs(login); },
         obsSetup: (login) => this.setUpObs(login),
-        show: { get: () => this.show, set: (body) => { this.setShow(body); this.say(this.setupLine()); } },
+        show: { get: () => withoutReports(this.show), set: (body) => { this.setShow(body); this.say(this.setupLine()); } },
+        report: (game) => this.report(game),
         game: { get: () => this.games(), set: (body) => this.setGames(body as Record<string, unknown>) },
         scene: (body) => this.byPerson(body as Record<string, unknown>),
       },
@@ -270,7 +273,16 @@ export class Room {
 
   private games() {
     const lineup = this.lineup();
-    return { show: this.show, lineup, pool: this.pool(), builds: this.buildsNow(), fights: this.fightsNow(), seen: this.seen && { ...this.seen.score, builds: undefined, fights: undefined, recorded: this.seen.recorded } };
+    return { show: withoutReports(this.show), lineup, pool: this.pool(), builds: this.buildsNow(), fights: this.fightsNow(), seen: this.seen && { ...this.seen.score, builds: undefined, fights: undefined, recorded: this.seen.recorded } };
+  }
+
+  /** One game with all the match report shows: number `game` of the list, or the match last shown. */
+  private report(game: number | null) {
+    if (game !== null) { const g = this.show.games[game]; if (!g) throw new Error('That game is no longer in the list.'); return g; }
+    this.look();
+    if (!this.seen) throw new Error('No match has been shown since the observer started.');
+    const { winner, time, amber, sapphire, story, builds } = this.seen.score;
+    return { winner, time, stats: { amber, sapphire }, mvp: null, story, builds };
   }
 
   /**
@@ -284,7 +296,7 @@ export class Room {
     this.look();
     const { seen } = this;
     if (body.stats && !seen) throw new Error('No match has been shown since the observer started, so there are no stats to add.');
-    const game = parseGame({ winner: body.winner, time: body.time, stats: body.stats ? { amber: seen!.score.amber, sapphire: seen!.score.sapphire } : null });
+    const game = parseGame({ winner: body.winner, time: body.time, stats: body.stats ? { amber: seen!.score.amber, sapphire: seen!.score.sapphire } : null, ...(body.stats ? { story: seen!.score.story, builds: seen!.score.builds } : {}) });
     this.keep(addGame(this.show, game));
     if (seen && body.stats) seen.recorded = true;
     if (seen && (body.stats || seen.score.ended)) this.counted = seen.from;
@@ -341,7 +353,18 @@ export class Room {
     // Each form sends its own fields only: the setup's leaves the event and round as they are, and the scenes' the teams.
     // `swapped`: the teams changed sides, so the games they won change with them.
     const { swapped, ...typed } = body as Record<string, unknown>;
-    this.keep({ ...this.show, ...(swapped ? { games: this.show.games.map(swapGame), key: swapKey(this.show.key), story: swapStory(this.show.story), builds: swapBuilds(this.show.builds), fight: swapFight(this.show.fight) } : {}), ...typed });
+    // A team sent without a colour keeps the one it has, on whichever side it had it.
+    for (const side of ['amber', 'sapphire'] as const) {
+      const t = typed[side];
+      if (t && typeof t === 'object' && !('colour' in t)) typed[side] = { ...t, colour: this.show[swapped ? other(side) : side].colour };
+    }
+    const games = swapped ? this.show.games.map(swapGame) : this.show.games;
+    // Answers leave the match report's part of each game out, so a list that comes back gets it back.
+    if (Array.isArray(typed.games)) typed.games = typed.games.map((g: Partial<Game> | null) => {
+      const own = games.find((x) => x.winner === g?.winner && x.time === g.time && !!x.stats === !!g.stats);
+      return own ? { ...(own.story ? { story: own.story } : {}), ...(own.builds ? { builds: own.builds } : {}), ...g } : g;
+    });
+    this.keep({ ...this.show, ...(swapped ? { games, key: swapKey(this.show.key), story: swapStory(this.show.story), builds: swapBuilds(this.show.builds), fight: swapFight(this.show.fight) } : {}), ...typed });
     // Between matches the last one's score belongs to the teams as they were; during one the setup is put right for it.
     if (swapped && !this.session) { this.look(); this.score = null; }
     if (swapped && this.seen && (!this.session || this.seen.from !== this.match)) this.seen = { ...this.seen, score: { ...swapSides(this.seen.score), story: swapStory(this.seen.score.story ?? null), builds: swapBuilds(this.seen.score.builds ?? null), fights: this.seen.score.fights?.map((f) => swapFight(f)!) } };

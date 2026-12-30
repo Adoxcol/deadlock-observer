@@ -14,8 +14,12 @@ export interface ShowTeam {
   name: string | null;
   /** A PNG data URL, made small by the control room page. */
   logo: string | null;
+  /** `#rrggbb`, on every scene; null for the side's own. The pages make a dark one lighter, so black text stays readable on it. */
+  colour: string | null;
   wins: number;
 }
+/** The broadcast's own look: the tournament's logo and its sponsors', as PNG data URLs. `live`: over the match too. */
+export interface Brand { logo: string | null; sponsors: string[]; live: boolean }
 export type Side = 'amber' | 'sapphire';
 export interface GamePlayer { name: string | null; heroId: number | null; hero: string | null; kills: number | null; deaths: number | null; assists: number | null; heroDamage: number | null; souls: number | null }
 export interface GameTeam { souls: number | null; kills: number | null; players: GamePlayer[] }
@@ -23,7 +27,7 @@ export interface GameTeam { souls: number | null; kills: number | null; players:
  * A finished game, its winner confirmed by a person. The sides are the ones the teams have in the setup now, not in that
  * game: swapping sides swaps them here too, so a game stays with its team. `time`: its length in seconds.
  */
-export interface Game { winner: Side; time: number | null; stats: Record<Side, GameTeam> | null; mvp: Pick | null }
+export interface Game { winner: Side; time: number | null; stats: Record<Side, GameTeam> | null; mvp: Pick | null; story?: Story; builds?: Builds }
 /** A player by place in the game's stats. */
 export interface Pick { side: Side; player: number }
 /** One player of each team, as they stood `time` seconds into their match. */
@@ -71,14 +75,16 @@ export interface Caster { name: string; role: string | null; cam: boolean }
  * the games won can be more than are listed, when they were typed. `key`: the players last put on stream as key players; `story`: the
  * match last put there as Turning points; `builds`: the one last put there with its items; `fight`: the last one shown there.
  */
-export interface Show { event: string | null; round: string | null; amber: ShowTeam; sapphire: ShowTeam; bestOf: BestOf | null; games: Game[]; key: KeyPlayers | null; story: Story | null; builds: Builds | null; fight: Fight | null; casters: Caster[] }
+export interface Show { event: string | null; round: string | null; amber: ShowTeam; sapphire: ShowTeam; bestOf: BestOf | null; games: Game[]; key: KeyPlayers | null; story: Story | null; builds: Builds | null; fight: Fight | null; casters: Caster[]; brand: Brand }
 
 const MAX_NAME = 40;
 const MAX_EVENT = 60;
 /** Characters in a logo's data URL (about 300 kB of picture). */
 export const MAX_LOGO = 400_000;
+export const MAX_SPONSORS = 4;
+export const emptyBrand = (): Brand => ({ logo: null, sponsors: [], live: true });
 
-export const emptyShow = (): Show => ({ event: null, round: null, amber: { name: null, logo: null, wins: 0 }, sapphire: { name: null, logo: null, wins: 0 }, bestOf: null, games: [], key: null, story: null, builds: null, fight: null, casters: [] });
+export const emptyShow = (): Show => ({ event: null, round: null, amber: { name: null, logo: null, colour: null, wins: 0 }, sapphire: { name: null, logo: null, colour: null, wins: 0 }, bestOf: null, games: [], key: null, story: null, builds: null, fight: null, casters: [], brand: emptyBrand() });
 export const winsNeeded = (bestOf: BestOf) => Math.ceil(bestOf / 2);
 
 /** One line of typed text, tidied; null when there is none. */
@@ -92,7 +98,9 @@ function line(v: unknown, label: string, what: string, max: number): string | nu
 
 const swap = <T>(o: Record<Side, T>): Record<Side, T> => ({ amber: o.sapphire, sapphire: o.amber });
 export const swapSides = <T extends { winner: Side | null }>(g: T & Partial<Record<Side, GameTeam>>): T => ({ ...g, winner: g.winner && other(g.winner), ...(g.amber && g.sapphire ? swap({ amber: g.amber, sapphire: g.sapphire }) : {}) });
-export const swapGame = (g: Game): Game => ({ ...g, winner: other(g.winner), stats: g.stats && swap(g.stats), mvp: g.mvp && { ...g.mvp, side: other(g.mvp.side) } });
+export const swapGame = (g: Game): Game => ({ ...g, winner: other(g.winner), stats: g.stats && swap(g.stats), mvp: g.mvp && { ...g.mvp, side: other(g.mvp.side) }, ...(g.story ? { story: swapStory(g.story)! } : {}), ...(g.builds ? { builds: swapBuilds(g.builds)! } : {}) });
+/** The show without the parts of its games that only the match report needs: they are asked for one game at a time. */
+export const withoutReports = (s: Show): Show => ({ ...s, games: s.games.map(({ story, builds, ...g }) => g) });
 export const swapKey = (k: KeyPlayers | null): KeyPlayers | null => k && { ...k, ...swap(k) };
 export const swapBuilds = (b: Builds | null): Builds | null => b && { ...b, ...swap(b), versus: b.versus && swap(b.versus), one: b.one && { ...b.one, side: other(b.one.side) } };
 export const swapFight = (f: Fight | null): Fight | null => {
@@ -171,7 +179,8 @@ export function parseGame(v: unknown): Game {
   if (time !== null && (typeof time !== 'number' || !(time >= 0 && time <= MAX_GAME_SEC))) throw new Error('Length: minutes and seconds, for example 38:05.');
   const stats = g.stats as Record<Side, unknown> | null | undefined;
   const read = stats ? { amber: gameTeam(stats.amber), sapphire: gameTeam(stats.sapphire) } : null;
-  return { winner: g.winner, time, stats: read, mvp: read && pick(g.mvp, read) };
+  const story = read && parseStory(g.story); const builds = read && parseBuilds(g.builds);
+  return { winner: g.winner, time, stats: read, mvp: read && pick(g.mvp, read), ...(story ? { story } : {}), ...(builds ? { builds } : {}) };
 }
 const num = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? x : null);
 function gamePlayer(v: unknown): GamePlayer {
@@ -267,6 +276,19 @@ export function parseCasters(v: unknown): Caster[] {
   });
 }
 
+function picture(v: unknown, label: string): string | null {
+  const logo = v ?? null;
+  if (logo === null) return null;
+  if (typeof logo !== 'string' || !/^data:image\/png;base64,[A-Za-z0-9+/]+=*$/.test(logo)) throw new Error(`${label}: that logo isn't a picture this can show.`);
+  if (logo.length > MAX_LOGO) throw new Error(`${label}: that logo is too large.`);
+  return logo;
+}
+export function parseBrand(v: unknown): Brand {
+  const b = (v ?? {}) as Record<string, unknown>; const list = b.sponsors ?? [];
+  if (!Array.isArray(list) || list.length > MAX_SPONSORS) throw new Error(`Sponsors: at most ${MAX_SPONSORS} logos.`);
+  return { logo: picture(b.logo, 'Tournament'), sponsors: list.flatMap((x, i) => picture(x, `Sponsor ${i + 1}`) ?? []), live: b.live !== false };
+}
+
 /** Checks a setup from the page or the file; throws what's wrong, in words for the person who typed it. */
 export function parseShow(v: unknown): Show {
   const o = (v ?? {}) as Record<string, unknown>;
@@ -277,17 +299,16 @@ export function parseShow(v: unknown): Show {
     const label = side === 'amber' ? 'Amber side' : 'Sapphire side';
     const t = o[side] as Record<string, unknown> | null | undefined;
     if (!t || typeof t !== 'object') throw new Error(`${label}: missing.`);
-    const name = line(t.name, label, 'the team name', MAX_NAME); const logo = t.logo ?? null;
-    if (logo !== null && (typeof logo !== 'string' || !/^data:image\/png;base64,[A-Za-z0-9+/]+=*$/.test(logo))) throw new Error(`${label}: that logo isn't a picture this can show.`);
-    if (logo !== null && logo.length > MAX_LOGO) throw new Error(`${label}: that logo is too large.`);
+    const name = line(t.name, label, 'the team name', MAX_NAME); const logo = picture(t.logo, label); const colour = t.colour ?? null;
+    if (colour !== null && (typeof colour !== 'string' || !/^#[0-9a-f]{6}$/i.test(colour))) throw new Error(`${label}: that isn't a colour.`);
     // Without a series there is no score to keep.
     const wins = bestOf === null ? 0 : t.wins ?? 0;
     if (typeof wins !== 'number' || !Number.isInteger(wins) || wins < 0 || wins > most) throw new Error(`${label}: games won must be 0 to ${most} in a best of ${bestOf}.`);
-    return { name, logo, wins };
+    return { name, logo, colour: colour && colour.toLowerCase(), wins };
   };
   const list = o.games ?? [];
   if (!Array.isArray(list) || list.length > MAX_GAMES) throw new Error("The list of games can't be read.");
-  const show: Show = { event: line(o.event, 'Event', 'it', MAX_EVENT), round: line(o.round, 'Round', 'it', MAX_NAME), amber: team('amber'), sapphire: team('sapphire'), bestOf: bestOf as BestOf | null, games: list.map(parseGame), key: keyPlayers(o.key), story: parseStory(o.story), builds: parseBuilds(o.builds), fight: parseFight(o.fight), casters: parseCasters(o.casters) };
+  const show: Show = { event: line(o.event, 'Event', 'it', MAX_EVENT), round: line(o.round, 'Round', 'it', MAX_NAME), amber: team('amber'), sapphire: team('sapphire'), bestOf: bestOf as BestOf | null, games: list.map(parseGame), key: keyPlayers(o.key), story: parseStory(o.story), builds: parseBuilds(o.builds), fight: parseFight(o.fight), casters: parseCasters(o.casters), brand: parseBrand(o.brand) };
   if (most && show.amber.wins === most && show.sapphire.wins === most) throw new Error(`Only one team can win ${most} games in a best of ${bestOf}.`);
   if (bestOf === null) {
     if (show.games.length > 1) throw new Error(`${show.games.length} games are listed, so this is a series. New series clears them.`);

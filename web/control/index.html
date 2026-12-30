@@ -10,6 +10,7 @@
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 2 4 8v9c0 6.5 5 11.5 12 13 7-1.5 12-6.5 12-13V8Z' fill='%2315120e' stroke='%23d4a24c' stroke-width='2'/%3E%3Cpath d='M8 16.5s3-4.5 8-4.5 8 4.5 8 4.5-3 4.5-8 4.5-8-4.5-8-4.5Z' fill='none' stroke='%23ece2cc' stroke-width='1.8'/%3E%3Ccircle cx='16' cy='16.5' r='2.4' fill='%23d4a24c'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/scenes.css">
+  <link rel="stylesheet" href="/report.css">
   <script type="module" src="/app.js"></script>
 </head>
 <body data-view="camera">
@@ -53,6 +54,8 @@
         <button type="button" class="btn os-open">Set up OBS</button>
         <button type="button" id="check-open" class="btn">Pre-show check</button>
         <button type="button" id="ms-open" class="btn">Match setup</button>
+        <button type="button" id="lk-open" class="btn">Your look</button>
+        <button type="button" id="hp-open" class="btn">Hero pictures</button>
         <button type="button" id="ov-copy" class="btn">Copy OBS link</button>
         <button type="button" id="phone-open" class="btn" hidden>Remote room</button>
       </div>
@@ -121,6 +124,7 @@
     </div>
     <div class="show-head"><h2 id="show-h">Scenes</h2>
       <button type="button" id="au-view" class="chip-btn" hidden>All scenes</button>
+      <button type="button" id="rp-open" class="chip-btn">Match report</button>
       <button type="button" id="au-open" class="chip-btn">Automatic show</button>
       <button type="button" id="au-stop" class="chip-btn btn-danger" title="Scenes stop changing by themselves. What is on stream stays" hidden>Stop show</button>
     </div>
@@ -390,6 +394,79 @@
     <p id="au-error" class="obs-error" role="alert"></p>
     <ol id="au-steps" class="au-steps"></ol>
   </dialog>
+  <dialog id="heroes-dialog" aria-labelledby="hp-h">
+    <div class="hp-top"><h2 id="hp-h">Hero pictures</h2><button type="button" id="hp-close" class="btn btn-ghost">Close</button></div>
+    <p>Large pictures make Match-up, Game result, MVP and the other scenes sharper. A hero without one shows their smaller card picture. The pictures stay on this PC.</p>
+    <div class="hp-drop"><strong>Drop pictures here</strong><span>Any number at once. A file named after its hero finds its own place.</span>
+      <button type="button" id="hp-choose" class="btn btn-primary">Choose pictures</button><button type="button" id="hp-folder" class="btn">Open folder</button></div>
+    <input id="hp-file" type="file" accept="image/*" multiple hidden>
+    <p id="hp-note" role="status"></p>
+    <div id="hp-asks" hidden></div>
+    <div class="hp-bar"><strong id="hp-count"></strong><button type="button" id="hp-all" class="chip-btn" aria-pressed="true">All</button><button type="button" id="hp-missing" class="chip-btn" aria-pressed="false">Missing</button></div>
+    <div class="hp-line" aria-hidden="true"><div id="hp-fill"></div></div>
+    <ul id="hp-grid"></ul>
+    <p id="hp-other" class="muted" hidden></p>
+  </dialog>
+  <dialog id="report-dialog" aria-labelledby="rp-h">
+    <h2 id="rp-h">Match report</h2>
+    <p>One picture of a finished game to post on Discord or anywhere else. Nothing is posted for you.</p>
+    <div class="rp-bar">
+      <label class="label" for="rp-game">Game</label><select id="rp-game" class="input"></select>
+      <label class="label" for="rp-mvp">MVP</label><select id="rp-mvp" class="input"></select>
+      <button type="button" id="rp-copy" class="btn btn-primary" disabled>Copy picture</button>
+      <button type="button" id="rp-save" class="btn" disabled>Save picture</button>
+      <button type="button" id="rp-close" class="btn btn-ghost">Close</button>
+    </div>
+    <p id="rp-note" role="status"></p>
+    <img id="rp-picture" alt="" hidden>
+  </dialog>
+  <div id="rp-bench" class="rp-bench" aria-hidden="true" inert></div>
+  <dialog id="look-dialog" aria-labelledby="lk-h">
+    <form id="look-form" autocomplete="off">
+      <h2 id="lk-h">Your look</h2>
+      <p>Team colours, your tournament's logo and your sponsors, on every scene. Nothing changes on stream until you press Update stream.</p>
+      <div class="look">
+        <div class="look-form">
+          <fieldset class="side-form amber">
+            <legend>Amber side colour</legend>
+            <div id="lk-amber-choices" class="swatches"></div>
+            <div id="lk-amber" class="logo-form"></div>
+          </fieldset>
+          <fieldset class="side-form sapphire">
+            <legend>Sapphire side colour</legend>
+            <div id="lk-sapphire-choices" class="swatches"></div>
+            <div id="lk-sapphire" class="logo-form"></div>
+          </fieldset>
+          <p id="lk-note" class="muted" role="status"></p>
+          <section>
+            <h3>Tournament logo</h3>
+            <div class="lk-row"><div id="lk-logo" class="lk-logos"></div>
+              <span class="logo-form"><label class="chip-btn" for="lk-logo-file">Choose logo</label><input id="lk-logo-file" class="sr" type="file" accept="image/*"></span></div>
+          </section>
+          <section>
+            <h3>Sponsors</h3>
+            <p class="muted">Up to four. Starting soon and Break show them all; other scenes show one at a time.</p>
+            <div class="lk-row"><div id="lk-sponsors" class="lk-logos"></div>
+              <span id="lk-sponsor-add" class="logo-form"><label class="chip-btn" for="lk-sponsor-file">Add sponsors</label><input id="lk-sponsor-file" class="sr" type="file" accept="image/*" multiple></span></div>
+          </section>
+          <label class="lk-check"><input id="lk-live" type="checkbox" checked> Show the logos over the live match too</label>
+        </div>
+        <div class="look-side">
+          <div id="lk-preview" class="screen"><div id="lk-stage" aria-hidden="true" inert></div></div>
+          <div id="lk-scenes" class="lk-scenes" role="group" aria-label="Scene to look at">
+            <button type="button" class="chip-btn" data-scene="soon" aria-pressed="true">Starting soon</button>
+            <button type="button" class="chip-btn" data-scene="break" aria-pressed="false">Break</button>
+            <button type="button" class="chip-btn" data-scene="matchup" aria-pressed="false">Match-up</button>
+          </div>
+        </div>
+      </div>
+      <p id="lk-error" class="obs-error" role="alert"></p>
+      <div class="setup-row">
+        <button type="submit" id="lk-save" class="btn btn-primary">Update stream</button>
+        <button type="button" id="lk-close" class="btn btn-ghost">Close</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="setup-dialog" aria-labelledby="ms-h">
     <form id="setup-form" autocomplete="off">
       <h2 id="ms-h">Match setup</h2>
@@ -407,6 +484,8 @@
             <input id="ms-amber-file" class="sr" type="file" accept="image/*">
             <button type="button" id="ms-amber-clear" class="chip-btn" hidden>Remove</button>
           </div>
+          <span class="label">Team colour</span>
+          <div id="ms-amber-colour" class="logo-form"></div>
         </fieldset>
         <fieldset class="side-form sapphire">
           <legend>Sapphire side</legend>
@@ -420,6 +499,8 @@
             <input id="ms-sapphire-file" class="sr" type="file" accept="image/*">
             <button type="button" id="ms-sapphire-clear" class="chip-btn" hidden>Remove</button>
           </div>
+          <span class="label">Team colour</span>
+          <div id="ms-sapphire-colour" class="logo-form"></div>
         </fieldset>
       </div>
       <div class="setup-row">
@@ -431,6 +512,7 @@
         <button type="button" id="ms-new" class="chip-btn" title="Games won back to 0 and the list of games emptied; names and logos stay">New series</button>
         <button type="button" id="ms-reset" class="chip-btn">Clear all</button>
       </div>
+      <p id="ms-note" class="muted" role="status"></p>
       <p id="ms-error" class="obs-error" role="alert"></p>
       <div class="setup-row">
         <button type="submit" id="ms-save" class="btn btn-primary">Update stream</button>
