@@ -39,7 +39,6 @@
     <nav class="tabs" aria-label="Screens">
       <button type="button" data-view="camera" aria-current="page">Camera</button>
       <button type="button" data-view="stream" id="tab-stream">Stream</button>
-      <button type="button" data-view="clips" id="tab-clips">Clips</button>
     </nav>
     <div id="status" class="status" role="status" data-kind="wait"><span id="status-text">Connecting…</span></div>
     <div id="on-stream" class="on-stream" hidden><span class="dot" aria-hidden="true"></span><span class="sr">On stream:</span> <span id="st-name" role="status">Live match</span> <span id="st-left" class="st-left"></span></div>
@@ -51,16 +50,20 @@
     <section id="menu-host" aria-labelledby="mn-h">
       <h2 id="mn-h">Before the show</h2>
       <div class="menu-list">
-        <button type="button" class="btn os-open">Set up OBS</button>
-        <button type="button" id="check-open" class="btn">Pre-show check</button>
-        <button type="button" id="ms-open" class="btn">Match setup</button>
-        <button type="button" id="lk-open" class="btn">Your look</button>
-        <button type="button" id="hp-open" class="btn">Hero pictures</button>
-        <button type="button" id="ov-copy" class="btn">Copy OBS link</button>
-        <button type="button" id="phone-open" class="btn" hidden>Remote room</button>
+        <button type="button" class="btn os-open"><b>Set up OBS</b><small>Scenes, overlay and clips</small></button>
+        <button type="button" id="ms-open" class="btn"><b>Match setup</b><small>Teams, logos and series</small></button>
+        <button type="button" id="lk-open" class="btn"><b>Your look</b><small>Colours and shapes</small></button>
+        <button type="button" id="hp-open" class="btn"><b>Hero pictures</b><small>Large renders for scenes</small></button>
+        <button type="button" id="check-open" class="btn"><b>Pre-show check</b><small>Is everything ready?</small></button>
+        <button type="button" class="btn cp-open"><b>Caster page</b><small>Facts to talk about</small></button>
+        <button type="button" id="phone-open" class="btn" hidden><b>Remote room</b><small>Let others help</small></button>
       </div>
-      <p class="muted">Set up OBS adds the scenes, the overlay and clip saving for you. To do it by hand, copy the OBS link into a Browser source, 1920 wide and 1080 high.</p>
+      <details class="by-hand"><summary>Add the overlay to OBS by hand</summary>
+        <p class="muted">Set up OBS does this for you. By hand: copy the link into a Browser source, 1920 wide and 1080 high.</p>
+        <button type="button" id="ov-copy" class="btn">Copy OBS link</button>
+      </details>
     </section>
+    <section aria-label="Help"><button type="button" id="tour-open" class="btn wide">Take the tour</button></section>
     <section aria-labelledby="mn-cuts">
       <h2 id="mn-cuts">Cuts reach the screen</h2>
       <div class="menu-list">
@@ -91,6 +94,7 @@
   <div id="replay-row" class="replay-row" hidden><b>Replay</b><span id="replay-what" class="replay-what"></span><button type="button" id="b-replay-back" class="btn" data-cmd=":replay back" title="Go back to the scene before the replay (:replay back)">Back to live</button></div>
 
   <section id="stream-bar" class="stream" aria-label="Stream" hidden>
+    <div id="need-obs" class="need-obs" hidden><p><b>OBS isn't set up yet,</b> so your viewers don't see these scenes.</p><button type="button" class="btn btn-primary os-open">Set up OBS</button></div>
     <div class="screens">
       <section class="screen-now" aria-labelledby="now-h">
         <h2 id="now-h"><span class="dot" aria-hidden="true"></span>On stream now: <span id="now-name">Live match</span> <span id="now-left"></span></h2>
@@ -192,6 +196,7 @@
             <label class="label" for="sd-fight-which">Fight</label>
             <select id="sd-fight-which" class="input"></select>
           </div>
+          <button type="button" id="sd-facts" class="btn cp-open">Facts for the casters</button>
           <div id="sd-casters" role="group" aria-label="Casters">
             <div class="caster-row"><input class="input" maxlength="40" placeholder="Name" aria-label="Caster 1, name" spellcheck="false"><input class="input" maxlength="40" placeholder="Role" aria-label="Caster 1, role" spellcheck="false"><label class="gr-check"><input type="checkbox" checked aria-label="Caster 1, webcam"> Webcam</label></div>
             <div class="caster-row"><input class="input" maxlength="40" placeholder="Name" aria-label="Caster 2, name" spellcheck="false"><input class="input" maxlength="40" placeholder="Role" aria-label="Caster 2, role" spellcheck="false"><label class="gr-check"><input type="checkbox" checked aria-label="Caster 2, webcam"> Webcam</label></div>
@@ -222,8 +227,18 @@
 
   <div id="gate" class="gate" role="status" hidden>
     <h2 id="gate-h">Roster check</h2><p id="gate-text"></p><p id="gate-more" class="muted"></p>
-    <button type="button" id="gate-obs" class="btn btn-primary os-open" hidden>Set up OBS</button>
   </div>
+
+  <section id="ready" class="ready" aria-labelledby="ready-h" hidden>
+    <h2 id="ready-h">Get ready for the show</h2>
+    <ol class="ready-steps">
+      <li id="rd-obs"><span class="rd-mark" aria-hidden="true">1</span><div><b>Set up OBS</b><span class="rd-text"></span></div><button type="button" class="btn os-open">Set up OBS</button></li>
+      <li id="rd-teams"><span class="rd-mark" aria-hidden="true">2</span><div><b>Name the teams</b><span class="rd-text"></span></div><button type="button" id="rd-match" class="btn">Match setup</button></li>
+      <li id="rd-scene"><span class="rd-mark" aria-hidden="true">3</span><div><b>Put a scene on stream</b><span class="rd-text"></span></div><button type="button" class="btn" data-view="stream">Go to Stream</button></li>
+      <li id="rd-game"><span class="rd-mark" aria-hidden="true">4</span><div><b>Open a match in Deadlock</b><span class="rd-text">Watch any match. This screen turns into the camera by itself.</span></div></li>
+    </ol>
+    <p class="ready-tour">New here? <button type="button" id="rd-tour" class="chip-btn">Take the tour</button></p>
+  </section>
 
   <section id="remote-banner" class="remote-banner" data-kind="wait" hidden>
     <p id="remote-state" role="status">Join the room to connect.</p>
@@ -270,18 +285,24 @@
     </div>
 
     <section id="clips-card" class="clips" aria-labelledby="clips-h" hidden>
-      <header class="sec-head">
+      <header class="clip-bar">
         <h2 id="clips-h">Clips</h2>
+        <p id="clip-now" class="clip-now" role="status"></p>
         <div class="clips-tools">
-          <button type="button" id="b-replay-setup" class="chip-btn" data-cmd=":replay setup" title="Adds one scene to OBS, called Observer Replay, that plays clips on stream. Your own scenes stay as they are (:replay setup)" hidden>Set up replays</button>
           <button type="button" id="b-replay-last" class="chip-btn" data-cmd=":replay last" title="Play the newest clip on stream, without sound, then go back to this scene (:replay last)" hidden>Play last</button>
+          <button type="button" id="b-replay-fight" class="chip-btn" data-cmd=":replay last fight" title="Play the newest fight's clip, then its Team fight scene for 12 seconds, then go back to the live match (:replay last fight)" hidden>Fight replay</button>
           <button type="button" id="b-autoclips" class="chip-btn sw" data-cmd=":clips auto on" aria-pressed="false" title="Save each fight the camera shows, once it's over on screen (:clips auto on / off)" hidden>Clip fights</button>
           <button type="button" id="os-clips" class="chip-btn btn-primary os-open" hidden>Set up OBS</button>
-          <button type="button" id="obs-open" class="chip-btn" hidden>Connect OBS</button>
+          <button type="button" id="b-clips-all" class="chip-btn" aria-expanded="false" aria-controls="clips-more">All clips</button>
         </div>
       </header>
+      <div id="clips-more" hidden>
+      <div class="clips-tools clips-set">
+          <button type="button" id="b-replay-setup" class="chip-btn" data-cmd=":replay setup" title="Adds one scene to OBS, called Observer Replay, that plays clips on stream. Your own scenes stay as they are (:replay setup)" hidden>Set up replays</button>
+          <button type="button" id="obs-open" class="chip-btn" hidden>Connect OBS</button>
+      </div>
       <p id="replay-quiet" class="clips-note" hidden></p>
-      <p id="clips-note" class="clips-note" role="status"></p>
+      <p id="clips-note" class="clips-note"></p>
       <div id="reel-row" class="reel" role="group" aria-labelledby="reel-h" hidden>
         <div class="reel-head">
           <span id="reel-h" class="lab">Reel</span><span id="reel-sum" class="clips-note"></span>
@@ -296,6 +317,7 @@
         <ol id="reel" class="reel-list"></ol>
       </div>
       <ol id="clips" class="clip-list"></ol>
+      </div>
     </section>
 
     <section class="log" aria-labelledby="log-h">
@@ -335,6 +357,20 @@
       <button id="token-submit" type="submit" class="btn btn-primary">Connect</button>
     </form>
   </dialog>
+  <dialog id="tour" class="tour" aria-labelledby="tour-h" aria-describedby="tour-text">
+    <div id="tour-hole" class="tour-hole" aria-hidden="true"></div>
+    <div id="tour-card" class="tour-card">
+      <p id="tour-step" class="tour-step"></p>
+      <h2 id="tour-h" tabindex="-1"></h2>
+      <p id="tour-text" class="tour-text"></p>
+      <div class="tour-buttons">
+        <button type="button" id="tour-skip" class="btn btn-ghost">Skip the tour</button>
+        <button type="button" id="tour-back" class="btn">Back</button>
+        <button type="button" id="tour-do" class="btn btn-go" hidden></button>
+        <button type="button" id="tour-next" class="btn btn-primary">Next</button>
+      </div>
+    </div>
+  </dialog>
   <dialog id="obs-dialog">
     <form method="dialog" id="obs-form" autocomplete="off">
       <h2>Connect OBS</h2>
@@ -371,10 +407,20 @@
         <input id="os-password" class="input" type="password" autocomplete="off" maxlength="500">
       </div>
       <div class="obs-buttons">
+        <button type="button" id="os-next" class="btn btn-go" hidden>Go to Stream</button>
         <button type="submit" id="os-go" class="btn btn-primary">Set up OBS</button>
         <button type="button" id="os-close" class="btn btn-ghost">Close</button>
       </div>
     </form>
+  </dialog>
+  <dialog id="cp-dialog" aria-labelledby="cp-h">
+    <h2 id="cp-h">Caster page</h2>
+    <p>Facts to talk about and every player's numbers, for whoever is casting. It only knows what has already been on screen, and nothing can be changed from it.</p>
+    <p id="cp-off" role="status"></p>
+    <div class="cp-row"><b>On this PC</b><a id="cp-go" class="btn btn-primary" target="_blank" rel="noopener">Open the page</a><button type="button" id="cp-copy" class="btn">Copy link</button></div>
+    <div id="cp-far" class="cp-row"></div>
+    <p id="cp-note" class="muted"></p>
+    <button type="button" id="cp-close" class="btn">Close</button>
   </dialog>
   <dialog id="check-dialog" aria-labelledby="ck-h">
     <h2 id="ck-h">Pre-show check</h2>

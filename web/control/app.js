@@ -7,6 +7,7 @@ import { bestPlayer, camSpaces, countdown, gameNumber, mmss, overStage, readable
 import { colourField, colourNotes, yourLook } from './look.js';
 import { matchReport } from './report.js';
 import { heroPictures } from './heroes.js';
+import { sampleMatch, tour, tourSeen, tourSteps } from './tour.js';
 
 const TOKEN_KEY = 'observer-control-token';
 const QUIET = /^:(status|roster|help)$/; // answered to the asker only, so their replies are shown here
@@ -40,7 +41,7 @@ const localRoom = ['127.0.0.1', 'localhost'].includes(location.hostname);
 // ---------- Screens ----------
 
 const VIEW_KEY = 'observer-control-view';
-/** Camera, Stream or Clips by the tabs; the log from the menu or `/`. Kept through a reload. */
+/** Camera (with the clips) or Stream by the tabs; the log from the menu or `/`. Kept through a reload. */
 function setView(view) {
   document.body.dataset.view = view; sessionStorage.setItem(VIEW_KEY, view);
   for (const b of document.querySelectorAll('.tabs button')) { if (b.dataset.view === view) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); }
@@ -50,14 +51,14 @@ function setView(view) {
 }
 for (const b of document.querySelectorAll('button[data-view]')) b.addEventListener('click', () => setView(b.dataset.view));
 $('tab-stream').hidden = !localRoom; $('menu-host').hidden = !localRoom;
-{ const was = sessionStorage.getItem(VIEW_KEY); if (['clips', 'log'].includes(was) || (was === 'stream' && localRoom)) setView(was); }
+{ const was = sessionStorage.getItem(VIEW_KEY); if (was === 'log' || (was === 'stream' && localRoom)) setView(was); }
 
 let saidTimer;
 /** An answer to a press, shown for a few seconds on any screen: the log has its own. */
-function say(text, kind = '') {
+function say(text, kind = '', ms = kind === 'bad' ? 8000 : 4000) {
   if (document.body.dataset.view === 'log') return;
   const p = $('said'); p.hidden = false; p.dataset.kind = kind; p.textContent = String(text).split('\n')[0];
-  clearTimeout(saidTimer); saidTimer = setTimeout(() => { p.hidden = true; p.textContent = ''; }, kind === 'bad' ? 8000 : 4000);
+  clearTimeout(saidTimer); saidTimer = setTimeout(() => { p.hidden = true; p.textContent = ''; }, ms);
 }
 
 // ---------- Token ----------
@@ -318,7 +319,7 @@ function syncRemoteControls() {
   if (localRoom) return;
   const enabled = remoteConnected && remoteSession?.approved && remoteSession.controller === remoteSession.self;
   for (const b of document.querySelectorAll('button[data-cmd], #cmd button, #cmd-line')) b.disabled = !enabled;
-  if (state?.obs?.replay?.playing) $('b-replay-last').disabled = true;
+  if (state && replayBusy(state)) $('b-replay-last').disabled = true;
 }
 async function remoteAction(path) {
   const response = await fetch(path, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(8000) });
@@ -507,20 +508,24 @@ const takeLine = (s, c) => { const r = rowOf(s, c); return r && r.slot !== null 
 function render(s) {
   state = s;
   if (s.stage) renderStream(s.stage);
+  $('need-obs').hidden = !localRoom || !!s.gate || obsReady(s);
+  // The tour shows an example match while there is none.
+  if (guide.on && (s.idle || s.gate)) { drawExample(); return; }
   if (!s.obs) for (const id of ['replay-row', 'scenes-row', 'overlay-row']) $(id).hidden = true;
-  document.body.classList.toggle('idle', !!s.idle); $('gate-obs').hidden = !localRoom || !s.idle || !!s.obs;
+  document.body.classList.toggle('idle', !!s.idle); $('ready').hidden = !localRoom || !s.idle;
   if (s.idle || s.gate || s.error) {
     $('f-clock').textContent = '–:––'; $('f-delay').textContent = '';
     for (const id of ['f-picture', 'f-ahead', 'f-console', 'f-cuts']) $(id).textContent = '–';
   }
   if (s.error) { setStatus(`Spectator error: ${s.error}`, 'bad'); return; }
   if (s.idle) {
-    $('gate').hidden = false; $('gate-h').textContent = 'No match right now';
-    $('gate-text').textContent = 'The camera controls come up when a match is being observed.';
-    $('gate-more').textContent = localRoom ? 'Scenes and match setup work already.' : '';
+    $('gate').hidden = localRoom; $('gate-h').textContent = 'No match right now';
+    $('gate-text').textContent = 'The camera comes up here by itself when the host opens a match.'; $('gate-more').textContent = '';
+    if (localRoom) renderReady(s);
     $('room').hidden = !s.obs; setStatus('Waiting for a match', 'wait');
     // The last match's clips, for a reel until the next one.
     if (s.obs) renderClips(s);
+    offerTour(s);
     return;
   }
   if (s.gate) {
@@ -535,6 +540,10 @@ function render(s) {
   else setStatus('Driving the camera', 'ok');
   $('status').title = s.hold ? s.hold.note : '';
 
+  renderMatch(s);
+  offerTour(s);
+}
+function renderMatch(s) {
   renderFacts(s);
   renderProgram(s);
   renderControls(s);
@@ -543,6 +552,54 @@ function render(s) {
   renderFights(s);
   renderClips(s);
 }
+
+// ---------- Getting ready, and the tour ----------
+
+/** Whether OBS has been set up or connected before. During a match its own connection says so. */
+const obsReady = (s) => (!s.idle && s.obs ? s.obs.state !== 'off' : !!s.obsSet);
+
+/** Between matches: what is left to do before the show, the next thing lit. */
+function renderReady(s) {
+  const names = sceneShow && (sceneShow.amber.name || sceneShow.sapphire.name) ? teamNames() : null;
+  const scene = s.stage && s.stage.scene !== 'live' ? SCENES[s.stage.scene] : null;
+  const steps = [
+    ['rd-obs', obsReady(s), 'Done. Open OBS before the show.', 'Adds the scenes, the overlay and clip saving for you.'],
+    ['rd-teams', !!names, names ? `${names.amber} v ${names.sapphire}` : '', 'Names, logos and the series score, shown on every scene.'],
+    ['rd-scene', !!scene, scene ? `${scene} is on stream.` : '', 'Viewers can see Starting soon while they wait.'],
+  ];
+  const next = steps.find(([, done]) => !done)?.[0] ?? 'rd-game';
+  steps.forEach(([id, done, yes, no], i) => {
+    const li = $(id); li.dataset.done = String(done); li.querySelector('.rd-mark').textContent = done ? '✓' : String(i + 1);
+    const text = li.querySelector('.rd-text'); if (text.textContent !== (done ? yes : no)) text.textContent = done ? yes : no;
+    li.querySelector('.btn').classList.toggle('btn-primary', id === next);
+  });
+  for (const li of document.querySelectorAll('.ready-steps li')) li.classList.toggle('next', li.id === next);
+}
+$('rd-match').addEventListener('click', () => $('ms-open').click());
+
+function drawExample() {
+  document.body.classList.remove('idle');
+  $('ready').hidden = $('gate').hidden = true; $('room').hidden = false; setStatus('Example match', 'wait');
+  renderMatch(sampleMatch());
+}
+const guide = tour({
+  go: (view) => { if (document.body.dataset.view !== view) setView(view); },
+  act: (what) => (what === 'obs' ? document.querySelector('.os-open') : $('ms-open')).click(),
+  end: () => { setView('camera'); if (state) render(state); },
+});
+function startTour() {
+  if (!state) return;
+  if ($('menu').matches(':popover-open')) $('menu').hidePopover();
+  guide.start(tourSteps({ host: localRoom, obs: obsReady(state) })); render(state);
+}
+let tourOffered = false;
+/** By itself once, for someone new: a host before their first show, and a guest once they are let in. Never over a running show's controls. */
+function offerTour(s) {
+  if (tourOffered || document.querySelector('dialog[open]') || (!localRoom && s.idle)) return;
+  tourOffered = true;
+  if (!tourSeen() && (!localRoom || s.idle || !obsReady(s))) startTour();
+}
+for (const id of ['tour-open', 'rd-tour']) $(id).addEventListener('click', startTour);
 
 function renderFacts(s) {
   const p = s.picture; const guess = p.delayFrom === 'estimated';
@@ -737,19 +794,24 @@ function quietNote(r) {
   return [`${first} The newest replay takes up to ${q.takes} s, or ${2 * q.takes} s slow.`, q.fight && q.sec < q.takes ? 'warn' : ''];
 }
 
+/** A clip is on stream, or the Team fight scene after it. */
+const replayBusy = (s) => !!s.obs?.replay?.playing || typeof s.stage?.recap === 'number';
+
 function makeClip() {
   const li = el('li', 'clip');
   const when = el('span', 'clip-when'); const main = el('div', 'clip-main'); const title = el('span', 'clip-title');
   const who = el('span', 'clip-who'); const file = el('span', 'clip-file'); const tags = el('div', 'clip-tags');
   const play = el('button', 'chip-btn clip-play', 'Play replay'); play.type = 'button';
-  const slow = el('button', 'chip-btn', 'Slow'); slow.type = 'button'; const pick = el('button', 'chip-btn'); pick.type = 'button'; const plays = el('div', 'clip-plays'); plays.append(play, slow, pick);
+  const fight = el('button', 'chip-btn', 'Fight replay'); fight.type = 'button';
+  const slow = el('button', 'chip-btn', 'Slow'); slow.type = 'button'; const pick = el('button', 'chip-btn'); pick.type = 'button'; const plays = el('div', 'clip-plays'); plays.append(play, fight, slow, pick);
   main.append(title, who, file); li.append(when, main, tags, plays);
   return {
     el: li,
     update({ s, c }) {
       li.dataset.state = c.state;
       const r = s.obs.replay;
-      plays.hidden = !localRoom || !r?.ready || c.state !== 'saved' || !c.file; play.disabled = slow.disabled = !!r?.playing;
+      plays.hidden = !localRoom || !r?.ready || c.state !== 'saved' || !c.file; play.disabled = fight.disabled = slow.disabled = replayBusy(s);
+      fight.hidden = !c.fight; fight.dataset.cmd = `:replay ${c.id} fight`; fight.title = `Play this clip, then its Team fight scene for 12 seconds, then go back to the live match (:replay ${c.id} fight)`; fight.setAttribute('aria-label', `Fight replay: ${c.title}`);
       slow.dataset.cmd = `:replay ${c.id} slow`; slow.title = `The same at half speed, which takes twice as long (:replay ${c.id} slow)`; slow.setAttribute('aria-label', `Play slow replay: ${c.title}`);
       play.dataset.cmd = `:replay ${c.id}`; play.title = `Play this clip on stream, without sound, then go back to the scene before it (:replay ${c.id})`; play.setAttribute('aria-label', `Play replay: ${c.title}`);
       const picked = !!s.obs.reel?.clips.some((x) => x.id === c.id);
@@ -771,17 +833,38 @@ function makeClip() {
   };
 }
 
+/** The newest clip, or what stops the next one: the clips' line under the camera. */
+function clipLine(s, note, kind) {
+  const c = s.obs.clips[0];
+  if (kind === 'bad' || kind === 'warn' || s.obs.state !== 'connected' || !c) return [note, kind];
+  if (c.state === 'saving') return [`Saving: ${c.title}`, ''];
+  return [`${c.state === 'failed' ? 'Not saved' : 'Newest'}: ${c.title}${c.kills ? `, ${c.kills} kill${c.kills === 1 ? '' : 's'}` : ''}`, c.state === 'failed' ? 'bad' : ''];
+}
+const CLIPS_KEY = 'observer-control-clips';
+let clipsOpen = sessionStorage.getItem(CLIPS_KEY) === '1';
+$('b-clips-all').addEventListener('click', () => {
+  clipsOpen = !clipsOpen; sessionStorage.setItem(CLIPS_KEY, clipsOpen ? '1' : '0');
+  if (state) render(state);
+  if (clipsOpen) $('clips-card').scrollIntoView({ block: 'start' }); else scrollTo(0, 0);
+});
+
 function renderClips(s) {
   const o = s.obs;
   const none = !o || (!localRoom && o.state === 'off');
-  $('clips-card').hidden = none; $('tab-clips').hidden = none;
-  if (none && document.body.dataset.view === 'clips') setView('camera');
+  $('clips-card').hidden = none;
   $('b-clip').hidden = !o || o.state === 'off';
   if (!o) return;
   const [note, kind] = s.idle && o.state === 'connected' ? ['The clips of the last match. They leave this list when the next one starts; the files stay.', ''] : clipsNote(o);
   const n = $('clips-note'); if (n.textContent !== note) n.textContent = note;
   n.dataset.kind = kind;
   n.hidden = !kind && !s.idle && o.clips.length > 0; // all is well: the room goes to the clips
+  // After a match the clips are all there is on this screen, so they are open.
+  const open = clipsOpen || !!s.idle; const count = o.clips.length; const all = $('b-clips-all');
+  $('clips-more').hidden = !open; document.body.classList.toggle('clips-open', open && !s.idle);
+  all.hidden = !!s.idle; all.setAttribute('aria-expanded', String(open)); all.textContent = open ? 'Hide clips' : count ? `All clips (${count})` : 'All clips';
+  const [line, look] = open ? ['', ''] : clipLine(s, note, kind);
+  if ($('clip-now').textContent !== line) $('clip-now').textContent = line;
+  $('clip-now').dataset.kind = look; $('clip-now').title = line;
   $('obs-open').hidden = !localRoom || !!s.idle; $('obs-open').textContent = o.state === 'off' ? 'Connect OBS' : 'OBS settings';
   $('os-clips').hidden = !localRoom || o.state === 'connected' || !!s.idle;
   const auto = $('b-autoclips');
@@ -790,12 +873,14 @@ function renderClips(s) {
   $('b-replay-setup').hidden = !on || !r || r.ready;
   // A guest: only while they have the camera and the host allows it.
   const guest = !localRoom && o.state === 'connected' && !!remoteSession?.replays && remoteSession.controller === remoteSession.self;
-  $('b-replay-last').hidden = !(on || guest) || !r?.ready || !o.clips.some((c) => c.state === 'saved' && c.file); $('b-replay-last').disabled = !!r?.playing;
-  renderReel(o, on);
-  $('replay-row').hidden = !r?.playing; $('b-replay-back').hidden = !localRoom && !guest;
+  $('b-replay-last').hidden = !(on || guest) || !r?.ready || !o.clips.some((c) => c.state === 'saved' && c.file); $('b-replay-last').disabled = replayBusy(s);
+  $('b-replay-fight').hidden = !on || !r?.ready || !o.clips.some((c) => c.fight); $('b-replay-fight').disabled = replayBusy(s);
+  renderReel(o, on, replayBusy(s));
+  $('replay-row').hidden = !replayBusy(s); $('b-replay-back').hidden = !localRoom && !guest;
   const quiet = localRoom ? quietNote(r) : null; $('replay-quiet').hidden = !quiet;
   if (quiet) { if ($('replay-quiet').textContent !== quiet[0]) $('replay-quiet').textContent = quiet[0]; $('replay-quiet').dataset.kind = quiet[1]; }
-  if (r?.playing) $('replay-what').textContent = `${r.playing.reel ? `Reel ${r.playing.reel.at} of ${r.playing.reel.of} · ` : ''}${r.playing.opening ? 'opening' : r.playing.left === null ? 'starting' : r.playing.left > 0 ? `${r.playing.left} s left` : r.playing.reel && r.playing.reel.at < r.playing.reel.of ? 'next clip' : 'going back'}${r.playing.slow ? ' · half speed' : ''} · ${r.playing.title}`;
+  if (r?.playing) $('replay-what').textContent = `${r.playing.reel ? `Reel ${r.playing.reel.at} of ${r.playing.reel.of} · ` : ''}${r.playing.opening ? 'opening' : r.playing.left === null ? 'starting' : r.playing.left > 0 ? `${r.playing.left} s left` : r.playing.reel && r.playing.reel.at < r.playing.reel.of ? 'next clip' : 'going back'}${r.playing.slow ? ' · half speed' : ''} · ${r.playing.title}${r.playing.fight ? ' · then its Team fight scene' : ''}`;
+  else if (typeof s.stage?.recap === 'number') $('replay-what').textContent = `Team fight scene · ${s.stage.recap} s left, then the live match`;
   // The replay scene has its own buttons: picked by hand it would only show the last clip's end.
   const scenes = o.scenes.filter((name) => name !== r?.scene);
   $('scenes-row').hidden = !localRoom || scenes.length < 2;
@@ -808,13 +893,13 @@ function renderClips(s) {
 }
 
 /** The clips to play in a row, in their order. */
-function renderReel(o, on) {
+function renderReel(o, on, busy) {
   const r = o.replay; const reel = o.reel; const saved = o.clips.filter((c) => c.state === 'saved' && c.file).length;
   $('reel-row').hidden = !on || !r?.ready || !reel || (saved < 2 && !reel.clips.length);
   if ($('reel-row').hidden) return;
   const n = reel.clips.length;
   $('reel-sum').textContent = n ? `${n} clip${n === 1 ? '' : 's'}, up to ${reel.takes} s` : 'Add clips to play them in a row.';
-  $('b-reel-play').hidden = $('b-reel-slow').hidden = $('b-reel-clear').hidden = !n; $('b-reel-play').disabled = $('b-reel-slow').disabled = !!r.playing;
+  $('b-reel-play').hidden = $('b-reel-slow').hidden = $('b-reel-clear').hidden = !n; $('b-reel-play').disabled = $('b-reel-slow').disabled = busy;
   $('b-reel-all').hidden = n >= saved;
   $('b-reel-top').hidden = !o.clips.some((c) => c.state === 'saved' && c.file && c.kills > 0);
   sync($('reel'), reel.clips.map((c, i) => ({ c, i, n, on: !!r.playing?.reel && r.playing.id === c.id })), (x) => x.c.id, () => {
@@ -860,6 +945,32 @@ $('ov-copy').addEventListener('click', async () => {
   b.textContent = said; setTimeout(() => { b.textContent = 'Copy OBS link'; }, 2000);
 });
 
+// ---------- Caster page ----------
+
+/** Its links: always one for this PC, and one for each way in while the Remote room is open. */
+async function casterLinks() {
+  let links = null;
+  try {
+    const res = await fetch('/api/caster/link', { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(8000) });
+    if (res.ok) links = await res.json();
+  } catch { /* said below */ }
+  $('cp-off').textContent = links ? '' : 'The link could not be read. Is the observer running?'; $('cp-off').hidden = !!links;
+  if (links) $('cp-go').href = links.url; else $('cp-go').removeAttribute('href');
+  const far = links ? [...(links.internet ? [['Copy internet link', links.internet]] : []), ...links.wifi.map((url, i) => [i ? `Copy link (${new URL(url).hostname})` : 'Copy Wi-Fi link', url])] : [];
+  const copies = (b, name, url) => { b.type = 'button'; b.textContent = name; b.onclick = async () => { b.textContent = await copyText(url) ? 'Copied' : 'Could not copy'; setTimeout(() => { b.textContent = name; }, 2000); }; return b; };
+  copies($('cp-copy'), 'Copy link', links?.url ?? ''); $('cp-copy').disabled = !links;
+  const buttons = far.map(([name, url]) => copies(el('button', 'btn'), name, url));
+  if (!buttons.length) {
+    const b = el('button', 'btn', 'Open the Remote room'); b.type = 'button';
+    b.addEventListener('click', () => { $('cp-dialog').close(); $('phone-open').click(); }); buttons.push(b);
+  }
+  $('cp-far').replaceChildren(el('b', '', 'Somewhere else'), ...buttons);
+  $('cp-note').textContent = far.length ? 'Anyone with the link can read the page until the match ends or you close the Remote room. Then send a new one.'
+    : 'For a phone, a tablet or a caster at home, open the Remote room first. Then their link is here.';
+}
+for (const b of document.querySelectorAll('.cp-open')) b.addEventListener('click', () => { void casterLinks(); $('cp-dialog').showModal(); });
+$('cp-close').addEventListener('click', () => $('cp-dialog').close());
+
 // ---------- Pre-show check ----------
 
 const CHECK_MARKS = { ok: ['✓', 'Ready'], warn: ['!', 'Look at this'], bad: ['✕', 'Not ready'], off: ['–', 'Not checked'] };
@@ -896,9 +1007,21 @@ $('ck-close').addEventListener('click', () => $('check-dialog').close());
 
 // ---------- Set up OBS ----------
 
+/** Once connected, going on is the next step; before that, setting up is. */
+function osButtons(connected) {
+  $('os-next').hidden = !connected; $('os-next').textContent = guide.at('obs') ? 'Go on' : 'Go to Stream';
+  $('os-go').textContent = connected ? 'Check again' : 'Set up OBS'; $('os-go').classList.toggle('btn-primary', !connected);
+}
+/** OBS is ready: on to the Stream screen, or to the tour's next step, which is there too. */
+function afterObs(text) {
+  $('os-dialog').close();
+  if (state?.idle) render({ ...state, obsSet: true }); // before the next state says so
+  if (guide.at('obs')) { guide.next(`${text} `); return; }
+  setView('stream'); $('tab-stream').focus(); say(`${text} Choose a scene, then press Put on stream.`, '', 7000);
+}
 function sayObsSetup(text, kind) { $('os-sum').textContent = text; $('os-sum').dataset.kind = kind; }
 for (const b of document.querySelectorAll('.os-open')) b.addEventListener('click', () => {
-  $('os-before').hidden = false; $('os-pass').hidden = true; $('os-list').replaceChildren(); sayObsSetup('', ''); $('os-go').textContent = 'Set up OBS';
+  $('os-before').hidden = false; $('os-pass').hidden = true; $('os-list').replaceChildren(); sayObsSetup('', ''); osButtons(false);
   $('os-dialog').showModal(); $('os-go').focus();
 });
 $('os-form').addEventListener('submit', async (e) => {
@@ -910,13 +1033,15 @@ $('os-form').addEventListener('submit', async (e) => {
     const { connected, refused, items } = await setupCall({ method: 'POST', body: JSON.stringify(password ? { password } : {}), signal: AbortSignal.timeout(60_000) }, '/api/obs/setup');
     $('os-before').hidden = connected; $('os-list').replaceChildren(...items.map(checkRow));
     const left = items.filter((i) => i.state === 'bad' || i.state === 'warn').length;
+    if (connected && !left && $('os-dialog').open) { afterObs('OBS is ready.'); return; }
     if (connected) sayObsSetup(left ? `OBS is set up, but ${left} ${left === 1 ? 'thing needs' : 'things need'} you.` : 'OBS is ready.', left ? 'warn' : 'ok');
     else sayObsSetup(password && refused ? 'OBS refused that password.' : 'OBS is not set up yet.', 'bad');
     $('os-pass').hidden = !refused; if (refused) $('os-password').focus();
-    go.textContent = connected ? 'Run it again' : 'Set up OBS';
+    osButtons(connected); if (connected) $('os-next').focus();
   } catch (err) { sayObsSetup(err.name === 'TimeoutError' ? 'OBS took too long. Look at what it has now, then press Set up OBS again.' : err.message, 'bad'); }
   finally { go.disabled = false; }
 });
+$('os-next').addEventListener('click', () => afterObs('OBS is connected.'));
 $('os-close').addEventListener('click', () => $('os-dialog').close());
 $('os-dialog').addEventListener('close', () => { $('os-password').value = ''; });
 
@@ -1253,7 +1378,7 @@ function preview() {
   if ($('sd-name').textContent !== NEXT[picked]) $('sd-name').textContent = NEXT[picked];
   $('sd-fields').hidden = picked === 'live' || picked === 'result'; $('gr').hidden = picked !== 'result';
   $('sd-timer').hidden = !TIMED.includes(picked); $('sd-hint').textContent = HINTS[picked] ?? '';
-  $('sd-casters').hidden = picked !== 'casters';
+  $('sd-casters').hidden = $('sd-facts').hidden = picked !== 'casters';
   const casters = readCasters().filter((c) => c.name);
   if (picked === 'casters') $('sd-hint').textContent = camHint(casters);
   $('sd-mvp').hidden = picked !== 'mvp'; $('sd-key').hidden = !['key', 'duel', 'versus'].includes(picked); $('sd-one').hidden = picked !== 'timeline' && picked !== 'build'; $('sd-fight').hidden = picked !== 'fight'; $('sd-words').hidden = picked === 'fight' || STRIPS.includes(picked) || BUILDS.includes(picked);

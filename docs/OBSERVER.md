@@ -997,7 +997,7 @@ spectator tool is fine. That's for the observer account's owner to decide.
 Type, then Enter: Enter alone or `:mark` (kill on screen), `:pause`, `:resume`, `:take <slot|name|hero|#entity>`, `:release`, `:lock`, `:unlock`,
 `:stay on|off` (a taken or locked hero who dies: stay on them, or let the director step in), `:cuts late|early|reset` (How it times the cuts),
 `:cue <fight>|off` (follow a coming fight; the control room below lists them),
-`:clip [title]`, `:clips`, `:clips auto on|off`, `:replay <n>|last [slow]`, `:replay back|setup`, `:reel add|remove|up|down <n>`, `:reel top [n]`, `:reel all|clear|play [slow]` and `:scene <name>` (OBS, below),
+`:clip [title]`, `:clips`, `:clips auto on|off`, `:replay <n>|last [slow|fight]`, `:replay back|setup`, `:reel add|remove|up|down <n>`, `:reel top [n]`, `:reel all|clear|play [slow]` and `:scene <name>` (OBS, below),
 `:lead <sec|auto>`, `:offset <n>` and `:target entity|topbar|name` (when the camera shows a different player than the one named ON AIR),
 `:watch broadcast|lobby` (where the picture comes from), `:frame close|far` (zoom on the hero on air now; works without
 `--framing`, for the live test), `:overview` (a free camera above the director's fight now, then back as above; works without
@@ -1035,6 +1035,8 @@ setup and the scenes go on working. Remote access and the log lines still end wi
 - `GET /api/events`: server-sent events, `state` (the snapshot above) every second and `log` (`{at, line}`) for each line
   the run prints. Send the token as a header: read it with `fetch`, not `EventSource`, which can't send one. At most 8 at once.
 - `GET /overlay` (with its files), `GET /api/overlay` and `GET /api/overlay/show`: the stream overlay (below), with its own key.
+- `GET /caster` (with its files) and `GET /api/caster`: the caster page (below), with a key of its own that opens nothing else. `GET /api/caster/link` gives its links,
+  with the control token and on this PC only: `url`, `internet` (null when that is off) and `wifi`.
 - `GET /icon/<id>`: an ability's or item's icon for the overlay, without a key, this PC only. `GET /map`: the minimap's picture, the same way.
 - `GET` and `POST /api/show`: the match setup for the overlay (below), this PC only.
 - `GET /api/game`: the setup, the match-up's players (`lineup`) and the match last shown (`seen`: its score at the picture, whether it has
@@ -1082,7 +1084,8 @@ The spectator can save OBS's replay buffer after each fight the camera showed. I
 and later (`obs.ts`; what was checked is in [API_FEASIBILITY.md](API_FEASIBILITY.md) §9). **Tested with a real
 OBS on a made-up match (32.2.1) and during one live match (33.0.3).**
 
-**Set up OBS** (`obsSetup.ts`), in the control room's **Menu**, on the waiting page and on the Clips tab, does the steps below for you.
+**Set up OBS** (`obsSetup.ts`), in the control room's **Menu**, on the waiting page, on the Stream screen and in the clips line, does the steps below for you.
+Once everything is ready the control room goes on to **Stream** by itself. If something is left for you to do, it says what, with **Go to Stream** beside it.
 It works between matches too. Open OBS first, with its server on (Tools > WebSocket Server Settings > Enable WebSocket server). It then:
 
 - connects, with the login kept from before or the port and password in this PC's own OBS settings
@@ -1106,8 +1109,8 @@ By hand:
    (OBS's default is 20 s). It starts on a video keyframe, so it can be shorter: a 20 s buffer gave clips of 14 and 15 s.
    A keyframe interval of 1 or 2 s (Settings > Output, Advanced mode) keeps it close to the full length. The spectator starts the buffer when it connects. Stopped in OBS afterwards, it stays stopped.
    A new length counts only once the buffer is stopped and started in OBS. Until then the spectator goes on with the old one, and the
-   Clips tab says so. If the length was changed before the spectator connected, it can't tell: restart the buffer to be sure.
-3. In the control room: **Connect OBS** on the Clips tab. Or `"obsAddress"` and `"obsPassword"` in the launcher's settings, or
+   clips line says so. If the length was changed before the spectator connected, it can't tell: restart the buffer to be sure.
+3. In the control room: **Connect OBS**, on the Camera screen under **All clips**. Or `"obsAddress"` and `"obsPassword"` in the launcher's settings, or
    `--obs <host:port>` with the password in `OBS_PASSWORD`. OBS may be on another PC; the connection isn't encrypted, so keep it
    on your own network.
 
@@ -1120,7 +1123,7 @@ saved if at least 2 kills were on camera (`"clipKills"`, `--clip-kills`). When a
 - With only an **estimated** picture delay it waits 3 s longer, and the clip is marked "estimated timing": it can start or end a few
   seconds off. A `:mark` or measured delay fixes that.
 - Nothing is saved by itself while the delay is unknown or assumed (a dry run), on a lobby spectator slot, while the camera is
-  paused, or before the roster check passes. The Clips tab says which.
+  paused, or before the roster check passes. The clips line says which.
 - When telemetry ends, the clock carries on for 5 s only, so unless the client's own playback lines place the picture, a fight in
   the match's last seconds can be missed. Use **Clip that**.
 - **Clip that** (C, or `:clip [title]`) saves the buffer now, whatever is on screen. A guest with camera control can use it. Its kills
@@ -1133,6 +1136,12 @@ saved if at least 2 kills were on camera (`"clipKills"`, `--clip-kills`). When a
   REPLAY label, and changes no other scene. **Play replay** on a clip (`:replay <n>`) or **Play last** (`:replay last`) then shows it on
   stream, without sound, and goes back to the scene before it. **Back to live** (`:replay back`) ends it early. Host only, unless Phone replays is on; nothing plays by itself.
   - It starts about 3 s before the fight, or up to 8 s earlier than that, because OBS starts at a video keyframe.
+  - **Fight replay** beside it (`:replay <n> fight`), or in the clips line for the newest one (`:replay last fight`), plays the clip, shows
+    that fight's Team fight scene for 12 seconds and goes back to the live match. The scene goes on while the clip still hides the game.
+    It is there for a saved clip of a fight of three kills or more, from 12 s after the fight's last kill on stream, when its
+    numbers are known. The clip's own kills say which fight it is. **Back to live** ends it at any point, and during the clip
+    leaves the scene out. It needs Live match on stream. Another scene put on meanwhile stays, the automatic show waits for it, and no
+    clip is made of it. Host only. The change from clip to scene was tried on made-up OBS data only, not yet in a real OBS.
   - **Slow** beside it (`:replay <n> slow`) plays it at half speed. It takes twice as long, and from a 30 fps clip it shows 15 new
     pictures a second.
   - The line above the clips says whether a fight comes meanwhile ("Fight in 9 s. The newest replay takes up to 23 s, or 46 s slow.").
@@ -1306,6 +1315,18 @@ source list (and above the game capture), where it shows through its space. The 
 webcam, Transform, Edit Transform) for a 1920×1080 canvas; they change with the number of casters. The spaces are 16:9. Untick **Webcam** for
 someone without one and a hero stands in. A space with nothing under it shows the game.
 **Caster names**, under **Show for a moment**, shows the names over the live match, beside the player card, for 12 s; press it again to take them off sooner.
+
+**Caster page** (`caster.ts`, `web/control/caster.html`), in the menu and under **Casters**: a page for whoever is casting, beside the game or on a tablet. **Talk about** has up to 10
+facts, the most telling first: the last fight, how the lead moved in 3 minutes, a comeback, a big purchase, kills since an item, a kill streak, who keeps
+killing whom, who does the most damage and with how few souls, what this game means for the series, the last game's MVP. Tick one when you have said it, and it stays away
+until there is more to say. Beside them are both teams' numbers and items (press a player for their whole build) and the souls lead.
+- Like the overlay it only knows what the picture has reached, so it can't spoil a fight for a caster who watches **your** picture. Someone who watches the
+  public stream instead is behind it, and would read things early.
+- What telemetry didn't show is left out. Joined late, streaks start after a player's next death and rivals count "since" the time watching began.
+- The page only reads. Its key is new each time the observer starts. Casters elsewhere need the **Remote room** open: then the dialog has an internet or Wi-Fi link,
+  which works until the room closes. Item pictures only show on the host's PC; elsewhere an item has its first letter and its colour.
+- It has been tried on recorded matches, not yet during a live one.
+
 **Souls lead** and **Head to head** show over the live match for 20 s, in the place of the player card and the map; press again to take them off
 sooner. Souls lead is the graph so far, both teams' biggest leads and how often the lead changed. For Head to head you pick a player of each team
 first: souls, hero damage, part in the team's kills, and kills, deaths and assists. The numbers go on with the picture. Only one of these and
@@ -1455,12 +1476,17 @@ of the address after `#`, which a browser never sends to a server, keeps it for 
 bar; it asks for the token when it has none or the server refuses it. Its content security policy lets it load only its own
 files and talk only to this server, and every name on it goes in as text.
 
-- **Top bar**: the game time on screen, the tabs (**Camera**, **Stream** for the host, **Clips**), the scene on stream, the
+- **Top bar**: the game time on screen, the tabs (**Camera**, and **Stream** for the host), the scene on stream, the
   picture delay (yellow with "About" while it's only estimated) and **Menu**. When the camera isn't driving, a coloured label
   says why (paused, holding, disconnected). An answer to a press shows over the bar for a few seconds.
-- **Menu**: **Set up OBS**, **Pre-show check**, **Match setup**, **Your look**, **Hero pictures**, **Copy OBS link** and **Remote room** (host only); **Too late** / **Too early**
+- **Menu**: **Set up OBS**, **Match setup**, **Your look**, **Hero pictures**, **Pre-show check**, **Remote room** and, under **Add the overlay to OBS by hand**, **Copy OBS link** (host only); **Take the tour**; **Too late** / **Too early**
   (`:cuts`); what the camera is doing, where the delay came from, how far telemetry runs ahead, the console, the cuts; and
   **Log and commands**.
+- **Get ready for the show** (host, while no match runs): OBS, the teams' names, a scene on stream and opening a match, with what is done ticked and the
+  next one lit. "Done" for OBS means it was set up or connected before, not that it is open now.
+- **The tour** (`tour.js`): nine short steps for the host and five for a guest, each pointing at the real screen; while no match runs it draws a made-up one,
+  marked "Example match". It opens by itself once per browser: for the host between matches or while OBS isn't set up, for a guest once they are in and a match runs.
+  Nothing under it can be pressed. The step for OBS runs **Set up OBS** and goes on when it is done.
 - **Camera, heroes** by team, from the newest telemetry: portrait, souls, ultimate ready, health. Each team's strip has its
   souls, its lead, who is alive and how many ultimates are ready. The hero on air fills with the team's colour; a label says
   On air, Next (the hero the director wants) or Your pick (a take). Telemetry runs ahead of the picture, so a death still to
@@ -1475,6 +1501,8 @@ files and talk only to this server, and every name on it goes in as text.
   marks the hero **Follow** shows. **Follow** (`:cue <fight>`) takes the fight's hero worth showing most (the planner's values
   where it starts) `plan.leadInSec` (3.5 s) before it reaches the picture, and hands back to the director `plan.aftermathSec`
   (2 s) after the picture last held it. A take, a release, the lock, unlock or pause end a cue, as does `:cue off`.
+- **Camera, clips**: one line under the camera with the newest clip, or what stops the next one, **Play last** and **Clip fights**. **All clips** opens the
+  list, the reel and the OBS connection under it. After a match the list stays open until the next one.
 - **Stream**: what viewers see now beside what comes next, every scene as a small picture by when it's used, what can show for a
   moment over the match, and OBS's own scenes.
 - **Log and commands** (Menu, or `/` on any screen): the run's lines, and a box for any command above except raw console
@@ -1675,7 +1703,7 @@ Settled: an `-insecure` client can't use a lobby's spectator slot (the fourth ru
 
 `src/observer/` — `frames.ts`, `engagements.ts`, `scoring.ts`, `director.ts`, `planner.ts`, `camera.ts`, `profiles.ts`, `metrics.ts`,
 `run.ts`, `replay.ts`, `service.ts`, `access.ts`, the spectator agent's `netcon.ts`, `sync.ts`, `agent.ts`, `framing.ts`, `spectate.ts`, its control
-API `control.ts` with `upcoming.ts` for the coming fights and the cue (the control room page is `web/control`), `obs.ts` and `clips.ts` for OBS, `overlay.ts` for the stream overlay (its page is there too, and the scenes' drawing, `scenes.js`), `room.ts` for what stays up between matches, `story.ts` for the turning points, `fights.ts` for the fights, `show.ts` for its match setup, `renders.ts` for the hero pictures, and its
+API `control.ts` with `upcoming.ts` for the coming fights and the cue (the control room page is `web/control`), `obs.ts` and `clips.ts` for OBS, `caster.ts` for the caster page, `overlay.ts` for the stream overlay (its page is there too, and the scenes' drawing, `scenes.js`), `room.ts` for what stays up between matches, `story.ts` for the turning points, `fights.ts` for the fights, `show.ts` for its match setup, `renders.ts` for the hero pictures, and its
 launcher `start.ts` (with `gamelog.ts` for the game's log, `steam.ts` for Steam's folders and accounts, and `keybinds.ts` for the
 numpad fallback), `fetchtest.ts` for the broadcast download test, `relayproxy.ts` for download-ahead, and the `replay`,
 `spectate`, `start`, `keybinds`, `fetchtest` and `ahead` commands in `cli.ts`. `observer.cmd` at the repo root runs `start`, and `observer-fetchtest.cmd` runs `fetchtest`. The listener hook is in

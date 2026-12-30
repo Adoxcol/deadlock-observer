@@ -37,6 +37,8 @@ export interface ControlHandlers {
   check?(): Promise<unknown>;
   /** What the replay scene's page draws after `after`, once there is something new (replayPage.ts); null when too many ask. */
   replay?(after: string): Promise<unknown>;
+  /** What the caster page draws: only what the picture has reached (room.ts). */
+  caster?(): unknown;
   /** The match just shown, and the list of finished games (room.ts). `set` throws what's wrong. Host only. */
   game?: { get(): unknown; set(body: unknown): void };
   /** Puts a full-screen scene or the live match on stream (room.ts); throws what's wrong with it. Host only. */
@@ -89,6 +91,7 @@ const PAGES: Record<string, { file: string; type: string }> = {
   '/look.js': { file: 'look.js', type: 'text/javascript; charset=utf-8' },
   '/report.js': { file: 'report.js', type: 'text/javascript; charset=utf-8' },
   '/report.css': { file: 'report.css', type: 'text/css; charset=utf-8' },
+  '/tour.js': { file: 'tour.js', type: 'text/javascript; charset=utf-8' },
   '/heroes.js': { file: 'heroes.js', type: 'text/javascript; charset=utf-8' },
   '/style.css': { file: 'style.css', type: 'text/css; charset=utf-8' },
   '/overlay': { file: 'overlay.html', type: 'text/html; charset=utf-8' },
@@ -97,6 +100,9 @@ const PAGES: Record<string, { file: string; type: string }> = {
   '/overlay/replay': { file: 'replay.html', type: 'text/html; charset=utf-8' },
   '/overlay/replay.js': { file: 'replay.js', type: 'text/javascript; charset=utf-8' },
   '/overlay/replay.css': { file: 'replay.css', type: 'text/css; charset=utf-8' },
+  '/caster': { file: 'caster.html', type: 'text/html; charset=utf-8' },
+  '/caster.js': { file: 'caster.js', type: 'text/javascript; charset=utf-8' },
+  '/caster.css': { file: 'caster.css', type: 'text/css; charset=utf-8' },
   '/scenes.js': { file: 'scenes.js', type: 'text/javascript; charset=utf-8' },
   '/scenes.css': { file: 'scenes.css', type: 'text/css; charset=utf-8' },
 };
@@ -150,6 +156,8 @@ function lanAddresses(): string[] {
  * - `GET /overlay`: the stream overlay's page, for OBS on this PC, and `GET /api/overlay` what it draws. That takes the
  *   overlay's own key instead of the token, and the key opens nothing else. `GET /api/overlay/link`: its address (token).
  * - `GET /overlay/replay` and `GET /api/overlay/replay?after=<version>` (the overlay's key): the replay scene's page.
+ * - `GET /caster` and `GET /api/caster`: the casters' page and what it draws, with a key of its own that opens nothing else. It
+ *   also works over the remote listeners while the host has them on. `GET /api/caster/link` (token, this PC only): its addresses.
  * - `POST /api/check` (token, this PC only): the pre-show check, check.ts.
  * - `GET /api/overlay/show` (the overlay's key), `GET` and `POST /api/show` (token, this PC only): the match setup, show.ts.
  * - `GET` and `POST /api/game` (token, this PC only): the match just shown, and the list of finished games, room.ts.
@@ -162,6 +170,8 @@ function lanAddresses(): string[] {
 export class ControlServer {
   readonly token: string;
   private readonly overlayKey: string;
+  /** The caster page's: it is given to people elsewhere, so it reads `/api/caster` and nothing else. New with every run. */
+  private readonly casterKey = randomBytes(24).toString('base64url');
   private server: Server | null = null;
   private streams = new Set<ServerResponse>();
   /** Answers to remote screens: guests get file names, never this PC's folders. */
@@ -384,6 +394,11 @@ export class ControlServer {
         () => { if (!res.destroyed) this.json(res, 500, { error: 'no answer' }); });
       return;
     }
+    if (path === '/api/caster' && this.o.handlers.caster) {
+      if (req.method !== 'GET') return this.json(res, 405, { error: `not with ${req.method}` });
+      if (!this.authorized(req.headers.authorization, this.casterKey)) return this.json(res, 401, { error: "send the caster page's key" });
+      return this.json(res, 200, this.o.handlers.caster());
+    }
     const guest = remote ? this.guests.authenticate(req.headers.authorization, remote) : null;
     if (remote ? !guest : !this.authorized(req.headers.authorization, this.token)) {
       res.setHeader('WWW-Authenticate', 'Bearer');
@@ -399,6 +414,12 @@ export class ControlServer {
     if (guest && !guest.approved) return this.json(res, 403, { error: 'Waiting for host approval.' });
     if (!remote && (path === '/api/remote' || path === '/api/internet')) { void this.manageRemote(req, res, path === '/api/internet'); return; }
     if (!remote && path === '/api/overlay/link' && this.o.handlers.overlay && req.method === 'GET') return this.json(res, 200, { url: this.overlayUrl });
+    if (path === '/api/caster/link' && this.o.handlers.caster) {
+      if (remote) return this.json(res, 403, { error: 'Only the host PC can change this.' });
+      if (req.method !== 'GET') return this.json(res, 405, { error: `not with ${req.method}` });
+      const page = (base: string) => `${base}/caster#key=${this.casterKey}`;
+      return this.json(res, 200, { url: page(this.url), internet: this.tunnel ? page(this.tunnel.url) : null, wifi: this.remoteHosts.map((h) => page(`http://${h}`)) });
+    }
     const kept = path === '/api/show' ? this.o.handlers.show : path === '/api/game' ? this.o.handlers.game : undefined;
     if (!remote && kept) {
       if (req.method === 'GET') return this.json(res, 200, kept.get());

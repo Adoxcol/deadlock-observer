@@ -5,7 +5,7 @@ import { gameClock } from './analyze.js';
 import { SpectatorAgent, type AgentLink, type AgentNote, type Picture } from './agent.js';
 import { TOPBAR_COMMAND, type Targeting } from './camera.js';
 import { onThisPc } from './check.js';
-import { ClipDesk, DEFAULT_BUFFER_SEC, topPlays } from './clips.js';
+import { ClipDesk, DEFAULT_BUFFER_SEC, topPlays, type Clip } from './clips.js';
 import { briefCommand, CleanFeed, GameDisplay, parseRestoreCfg, RESTORE_CFG, SHOW_DISPLAY } from './framing.js';
 import { CUT_KEY, KEYBINDS_CFG, keyFor, writeCut } from './keybinds.js';
 import { cueHeldAt, cueStep, deadInPicture, upcomingFights, type Cue } from './upcoming.js';
@@ -224,6 +224,7 @@ export const SPECTATE_KEYS = `Keys (type, then Enter):
   :clips               the clips saved so far                    :scene <name>        switch OBS to that scene
   :replay <n>|last     play a saved clip on stream, then go back :replay back          back to live now   (:replay setup makes its scene in OBS)
   :replay <n> slow     the same at half speed (also :replay last slow)
+  :replay <n> fight    play it, then show its Team fight scene for a few seconds, then go back to live (also :replay last fight)
   :reel add|remove <n> pick clips for the reel (:reel all, :reel clear) :reel up|down <n>    change their order
   :reel top [n]        fill the reel with the match's best clips: most kills first, then fights at an objective
   :reel play [slow]    play the reel on stream, then go back; also under a full-screen scene and after the match (:reel shows it)
@@ -515,7 +516,7 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
     if (agent.picture === 'lobby') return "a lobby spectator slot runs ahead of telemetry, so fights can't be timed";
     const lead = agent.clock.lead(now);
     if (!lead || lead.source === 'assumed') return 'the picture delay is unknown';
-    if (replays.onAir) return 'a replay is on stream';
+    if (replays.onAir || room?.recapOn) return 'a replay is on stream';
     if (agent.status(now).paused) return 'the camera is paused, so what it shows is unknown';
     return null;
   };
@@ -525,7 +526,7 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
     return {
       estimated,
       m: {
-        slots: agent.run.slots, picture: s.clientTime, now, onAir: s.paused || replays.onAir ? null : s.onAir?.controller ?? null,
+        slots: agent.run.slots, picture: s.clientTime, now, onAir: s.paused || replays.onAir || room?.recapOn ? null : s.onAir?.controller ?? null,
         // An estimate can be a few seconds off: saving later keeps the fight's end in.
         afterSec: o.profile.plan.aftermathSec + (estimated ? 4 : 1), bufferSec: obs?.status.bufferSec ?? null,
       },
@@ -534,23 +535,28 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
   const clipTick = (now: number) => {
     if (!obs || agent.gate) return;
     replays.tick(now);
+    if (room?.recapOn) replays.stillHides(now);
     const { m, estimated } = clipMoment(now);
     // While a replay is on stream nothing counts as seen; a fight after it waits until the buffer holds none of it.
-    desk.tick(m, { auto: obs.status.buffer === 'active' && (replays.onAir || clipsWait(now) === null), estimated, hold: replays.cleanAt(now, bufferSec()) !== null });
+    desk.tick(m, { auto: obs.status.buffer === 'active' && (replays.onAir || room?.recapOn || clipsWait(now) === null), estimated, hold: replays.cleanAt(now, bufferSec()) !== null });
   };
   const savedClip = (id: number) => {
     const c = desk.clips.find((x) => x.id === id); const path = desk.pathOf(id);
     if (!c || !path) throw new Error(c?.state === 'saving' ? `Clip #${id} is still being saved.` : `There is no saved clip #${id}.`);
     return { id, title: c.title, path, fightSec: c.fightSec, cleanSec: c.cleanSec, about: { time: c.time, team: c.team, heroId: c.star === null ? null : agent.hero(c.star)?.heroId ?? null } };
   };
-  const playReplay = async (ids: number[], slow: boolean) => {
+  /** The fight a saved clip shows, for its Team fight scene. */
+  const fightOf = (c: Clip) => (desk.pathOf(c.id) === null ? null : room?.fightOf(c.killsAt) ?? null);
+  /** `fight`: its Team fight scene comes after the clip. */
+  const playReplay = async (ids: number[], slow: boolean, fight: number | null = null) => {
+    const after = fight === null ? null : () => room!.showFight(fight);
     const clips = ids.map((id) => ({ ...savedClip(id), slow }));
     // After the match no fight is on camera.
-    if (keeping) return replays.play(clips);
+    if (keeping) return replays.play(clips, undefined, after);
     const now = Date.now(); const { m, estimated } = clipMoment(now);
     const auto = obs?.status.buffer === 'active' && clipsWait(now) === null;
     return replays.play(clips,
-      () => desk.cut({ ...m, now: Date.now() }, { auto, estimated, hold: replays.dirty(Date.now(), bufferSec()) }));
+      () => desk.cut({ ...m, now: Date.now() }, { auto, estimated, hold: replays.dirty(Date.now(), bufferSec()) }), after);
   };
   const lastClip = () => desk.clips.find((c) => desk.pathOf(c.id) !== null);
   // The reel: saved clips to play in a row, in the order the host chose.
@@ -565,11 +571,14 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
       case 'replay': {
         if (arg === 'setup') { out(`${wall()}  replays: making the replay scene in OBS`); replays.setup().then(() => log(`${wall()}  replays: ready`), failed); return true; }
         if (arg === 'back') { replays.back().catch(failed); out(`${wall()}  replay: back to live`); return true; }
-        const which = /^(last|#?\d+)( slow)?$/.exec(arg);
-        const id = which?.[1] === 'last' ? lastClip()?.id : which ? Number(which[1]!.replace('#', '')) : undefined;
-        if (id === undefined) { out(which ? 'No clip has been saved yet.' : 'usage: :replay <clip number>  or  :replay last  (add slow for half speed)  or  :replay back  or  :replay setup'); return true; }
-        out(`${wall()}  replay: opening clip #${id}${which![2] ? ' at half speed' : ''}`);
-        playReplay([id], !!which![2]).catch(failed);
+        const which = /^(last|#?\d+)( slow| fight)?$/.exec(arg);
+        const withFight = which?.[2] === ' fight';
+        const id = which?.[1] === 'last' ? (withFight ? desk.clips.find((c) => fightOf(c) !== null) : lastClip())?.id : which ? Number(which[1]!.replace('#', '')) : undefined;
+        if (id === undefined) { out(withFight ? 'No saved clip shows a fight of three kills or more that is over on stream.' : which ? 'No clip has been saved yet.' : 'usage: :replay <clip number>  or  :replay last  (add slow for half speed, or fight for its Team fight scene after it)  or  :replay back  or  :replay setup'); return true; }
+        const clip = desk.clips.find((c) => c.id === id); const fight = withFight && clip ? fightOf(clip) : null;
+        if (withFight && fight === null) { out(clip ? `Clip #${id} shows no fight of three kills or more that is over on stream.` : `There is no saved clip #${id}.`); return true; }
+        out(`${wall()}  replay: opening clip #${id}${withFight ? ', then its Team fight scene' : which![2] ? ' at half speed' : ''}`);
+        playReplay([id], which![2] === ' slow', fight).catch(failed);
         return true;
       }
       case 'reel': {
@@ -614,7 +623,7 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
   };
   const obsState = (now: number) => ({
     ...(obs ? obs.status : { state: 'off' as const, note: '', buffer: null, bufferSec: null, bufferNextSec: null, scene: null, scenes: [] }),
-    address: obsLogin?.address ?? null, autoClips, waiting: clipsWait(now), clips: desk.clips.slice(0, 20), replay: { ...replays.view(now), quiet: keeping ? null : quiet(now) }, reel: reelState(),
+    address: obsLogin?.address ?? null, autoClips, waiting: clipsWait(now), clips: desk.clips.slice(0, 20).map((c) => ({ ...c, fight: fightOf(c) !== null })), replay: { ...replays.view(now), quiet: keeping ? null : quiet(now) }, reel: reelState(),
   });
   /** What the room keeps between matches: OBS and this match's clips, for a reel in the break. The next match ends it. */
   const keepClips = (room: Room): RoomKept => {
@@ -920,7 +929,7 @@ export async function runSpectate(o: SpectateOptions): Promise<SpectateResult> {
         }
         case 'clip': {
           if (!obs) { out('OBS is not connected, so there is nothing to save a clip from (the control room connects it).'); break; }
-          if (replays.onAir) { out('A replay is on stream, so a clip would only show that again.'); break; }
+          if (replays.onAir || room?.recapOn) { out('A replay is on stream, so a clip would only show that again.'); break; }
           const { m, estimated } = clipMoment(Date.now());
           const c = desk.now(arg.slice(0, 80), m, estimated, replays.cleanAt(m.now, bufferSec()) === null ? null : replays.sinceSec(m.now));
           out(`${wall()}  clip #${c.id}: saving ${c.title}`);

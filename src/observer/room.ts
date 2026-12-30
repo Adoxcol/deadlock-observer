@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
 import { AutoShow, autoDefaults, parseAuto, type AutoSettings } from './autoShow.js';
+import { casterFacts } from './caster.js';
+import { fightIn } from './fights.js';
 import { runCheck, type CheckFacts, type CheckItem } from './check.js';
 import { CONTROL_ROOM, ControlServer, type ControlHandlers } from './control.js';
 import { gameArt, playableHeroes, portraitSource, type GameArt } from './portraits.js';
@@ -52,6 +54,9 @@ const AUTO_MS = 250;
 const NAMES_MS = 12_000;
 /** How long the souls lead or the head to head stays over the match. */
 const STRIP_MS = 20_000;
+/** How long a fight replay shows its Team fight scene, once the overlay's page has had a moment to draw it. */
+const FIGHT_MS = 12_000;
+const DRAW_MS = 900;
 const mmss = (sec: number) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
 const NOTHING = { bar: null, card: null, popups: [], items: [], fight: null, feed: [], map: null, mapBase: null, strip: null };
 /** Over the live match for a while: the souls lead so far, two players side by side, or one player's items. */
@@ -75,10 +80,14 @@ export class Room {
   /** Until when the casters' names show over the match, in ms since 1970. */
   private namesUntil = 0;
   private strip: Strip | null = null; private stripUntil = 0;
+  /** A fight replay's Team fight scene, until the live match is back: over early once another scene is on. */
+  private recap: { stage: Stage; until: number; timer: NodeJS.Timeout } | null = null;
   /** Reads the score: the match's while it runs, then what plays on in the picture after its telemetry ended. */
   private score: Score | null = null;
   /** The newest score the picture has shown, kept until another match has one. `recorded`: it's in the list of games. */
   private seen: { from: number; score: MatchScore; recorded: boolean } | null = null;
+  /** When `seen` was last read from the picture, in ms since 1970. */
+  private seenAt = 0;
   private match = 0;
   /** The match whose game was added to the list, also without its stats. */
   private counted: number | null = null;
@@ -105,7 +114,7 @@ export class Room {
       },
       counted: () => !!this.seen && (this.seen.recorded || this.counted === this.seen.from),
       can: (scene) => this.autoCan(scene), won: () => this.autoWon(),
-      busy: () => !!((this.session ? this.session.state() : this.kept?.state()) as { obs?: { replay?: { playing?: unknown } } } | undefined)?.obs?.replay?.playing,
+      busy: () => this.recapOn || !!((this.session ? this.session.state() : this.kept?.state()) as { obs?: { replay?: { playing?: unknown } } } | undefined)?.obs?.replay?.playing,
       onStream: () => this.stage.scene, put: (scene, sec) => this.autoPut(scene, sec),
       record: (winner) => { const s = this.seen!.score; this.setGames({ winner: winner ?? s.winner, time: s.time, stats: true }); },
       say: (l) => this.say(l),
@@ -116,13 +125,17 @@ export class Room {
       portraits: portraitSource(o.apiUrl, undefined, undefined, o.renders ?? null), icons: this.art.icon, map: this.art.map,
       renders: o.renders ? new HeroRenders(o.renders, playableHeroes(o.apiUrl)) : null,
       handlers: {
-        state: () => ({ ...(this.session ? this.session.state() as object : { at: Date.now(), gate: null, idle: true, ...this.kept?.state() }), stage: this.stageAuto() }),
+        state: () => ({ ...(this.session ? this.session.state() as object : { at: Date.now(), gate: null, idle: true, obsSet: !!this.o.obsLogin?.kept(), ...this.kept?.state() }), stage: this.stageAuto() }),
         // Under a full-screen scene nothing of the match is sent at all.
         overlay: () => { this.overlayAsked = Date.now(); return { ...(this.session && this.stage.scene === 'live' ? { ...this.session.overlay() as object, strip: this.stripNow() } : NOTHING), show: this.version(), stage: this.stageNow() }; },
         check: () => (this.checking ??= this.check().finally(() => { this.checking = null; })),
         overlayShow: () => ({ ...withoutReports(this.show), lineup: this.stage.scene === 'matchup' ? this.lineup() : null }),
         replay: (after) => this.replayPage.next(after),
+        caster: () => this.caster(),
         command: (line) => {
+          if (this.recapOn && /^:replay\s+back\s*$/.test(line)) { this.endRecap(); return ['Back to the live match.']; }
+          const fight = /^:replay\s+(last|#?\d+)\s+fight\s*$/.test(line);
+          if (fight && this.stage.scene !== 'live') return [`${SCENE_NAMES[this.stage.scene]} is on stream. Put Live match on before a replay.`];
           if (!this.session) return this.kept?.command(line) ?? ['No match is being observed right now.'];
           // A replay would take the full-screen scene off the stream. A reel is made for that: a break, or after a game.
           if (this.stage.scene !== 'live' && /^:replay\s+(last|#?\d+)(\s+slow)?\s*$/.test(line)) return [`${SCENE_NAMES[this.stage.scene]} is on stream. Put Live match on before a replay.`];
@@ -155,7 +168,7 @@ export class Room {
     }
   }
 
-  async close() { this.auto.stop(); const { kept } = this; this.kept = null; await kept?.close(); this.session = null; this.score = null; if (this.timer) clearInterval(this.timer); this.timer = null; if (this.autoTimer) clearInterval(this.autoTimer); this.autoTimer = null; this.isOpen = false; this.replayPage.url = null; await this.server.stop(); }
+  async close() { this.auto.stop(); if (this.recap) clearTimeout(this.recap.timer); this.recap = null; const { kept } = this; this.kept = null; await kept?.close(); this.session = null; this.score = null; if (this.timer) clearInterval(this.timer); this.timer = null; if (this.autoTimer) clearInterval(this.autoTimer); this.autoTimer = null; this.isOpen = false; this.replayPage.url = null; await this.server.stop(); }
 
   attach(session: RoomSession) {
     // A reel still on stream ends here: the next match brings its own OBS connection and clips.
@@ -176,9 +189,28 @@ export class Room {
     await this.server.endMatch();
   }
 
+  /** A fight replay's scene is on stream. */
+  get recapOn(): boolean { return !!this.recap && this.recap.stage === this.stage; }
+  /** When the fight between these two kills of this match began, once the Team fight scene has it; null before that and without one. */
+  fightOf(kills: readonly [number, number] | null): number | null { return kills && this.seen?.from === this.match ? fightIn(this.seen.score.fights ?? [], kills)?.t ?? null : null; }
+  /** Puts that fight's scene on for a few seconds, then the live match again. Not kept: after a restart the match is on. */
+  async showFight(fight: number) {
+    if (this.stage.scene !== 'live') throw new Error(`${SCENE_NAMES[this.stage.scene]} is on stream.`);
+    this.putOn({ scene: 'fight', fight }, false);
+    if (this.recap) clearTimeout(this.recap.timer);
+    const ms = DRAW_MS + FIGHT_MS;
+    this.recap = { stage: this.stage, until: Date.now() + ms, timer: setTimeout(() => this.endRecap(), ms).unref() };
+    await new Promise((r) => setTimeout(r, DRAW_MS));
+  }
+  private endRecap() {
+    const on = this.recapOn; if (this.recap) clearTimeout(this.recap.timer); this.recap = null;
+    if (on) this.putOn({ scene: 'live' }, false);
+  }
+
   private look(now = Date.now()) {
     const s = this.score?.(now);
     if (!s) return;
+    this.seenAt = now;
     this.seen = { from: this.match, score: s, recorded: this.seen?.from === this.match && this.seen.recorded };
     if (!this.session && s.ended) this.score = null;
   }
@@ -187,7 +219,8 @@ export class Room {
   private byPerson(body: Record<string, unknown>) {
     const { auto, scene } = body; const now = Date.now();
     if (auto === undefined) {
-      const was = this.stage.scene; const next = this.putOn(body);
+      // Ending a fight replay early is no other scene: the show was at the live match all along.
+      const was = this.recapOn ? 'live' : this.stage.scene; const next = this.putOn(body);
       if (body.scene !== undefined && this.stage.scene !== was) { this.auto.tookOver(now); }
       return { ...next, auto: this.auto.status(now) };
     }
@@ -273,7 +306,26 @@ export class Room {
 
   private games() {
     const lineup = this.lineup();
-    return { show: withoutReports(this.show), lineup, pool: this.pool(), builds: this.buildsNow(), fights: this.fightsNow(), seen: this.seen && { ...this.seen.score, builds: undefined, fights: undefined, recorded: this.seen.recorded } };
+    return { show: withoutReports(this.show), lineup, pool: this.pool(), builds: this.buildsNow(), fights: this.fightsNow(), seen: this.seen && { ...this.seen.score, builds: undefined, fights: undefined, form: undefined, recorded: this.seen.recorded } };
+  }
+
+  /**
+   * The caster page (caster.ts): the match last shown, and only as far as the picture has got. Never the session's own state, which
+   * runs ahead of it. `state`: 'live', 'waiting' while the moment on screen isn't known (the numbers are the last ones it showed),
+   * 'over', or 'none'.
+   */
+  private caster(now = Date.now()) {
+    const { event, round, bestOf } = this.show; const { seen } = this;
+    const team = (side: Side) => { const { name, colour, wins } = this.show[side]; return { name, colour, wins }; };
+    const base = { event, round, bestOf, amber: team('amber'), sapphire: team('sapphire'), stage: { scene: SCENE_NAMES[this.stage.scene], live: this.stage.scene === 'live', left: stageLeft(this.stage) } };
+    // The last match's numbers go once the next one runs.
+    if (!seen || (this.session && seen.from !== this.match)) return { ...base, state: this.session ? 'waiting' : 'none', match: null };
+    const { score: s } = seen; const games = seen.recorded ? this.show.games.slice(0, -1) : this.show.games;
+    const side = (x: Side) => ({ souls: s[x].souls, kills: s[x].kills, players: s[x].players.map((p, i) => ({ ...p, ...(s.form?.[x][i] ?? { alive: true, ult: false, streak: null }), victim: undefined, items: s.builds?.[x][i]?.items ?? [] })) });
+    return {
+      ...base, state: s.ended || !this.session && !this.score ? 'over' : now - this.seenAt < 4 * LOOK_MS ? 'live' : 'waiting',
+      match: { id: seen.from, time: s.time, winner: s.winner, amber: side('amber'), sapphire: side('sapphire'), story: s.story ?? null, facts: casterFacts(s, this.show, games) },
+    };
   }
 
   /** One game with all the match report shows: number `game` of the list, or the match last shown. */
@@ -347,7 +399,7 @@ export class Room {
 
   private stageNow() { return { scene: this.stage.scene, left: stageLeft(this.stage), names: this.stage.scene === 'live' && Date.now() < this.namesUntil, casters: this.show.casters.length, match: !!this.session, strip: this.stage.scene === 'live' && this.session && Date.now() < this.stripUntil ? this.strip?.kind ?? null : null }; }
   /** For the control room; the overlay's page has no use for the show. */
-  private stageAuto() { return { ...this.stageNow(), auto: this.auto.status(Date.now()) }; }
+  private stageAuto() { return { ...this.stageNow(), recap: this.recapOn ? Math.max(0, Math.round((this.recap!.until - Date.now()) / 1000)) : null, auto: this.auto.status(Date.now()) }; }
 
   private setShow(body: unknown) {
     // Each form sends its own fields only: the setup's leaves the event and round as they are, and the scenes' the teams.
@@ -367,7 +419,7 @@ export class Room {
     this.keep({ ...this.show, ...(swapped ? { games, key: swapKey(this.show.key), story: swapStory(this.show.story), builds: swapBuilds(this.show.builds), fight: swapFight(this.show.fight) } : {}), ...typed });
     // Between matches the last one's score belongs to the teams as they were; during one the setup is put right for it.
     if (swapped && !this.session) { this.look(); this.score = null; }
-    if (swapped && this.seen && (!this.session || this.seen.from !== this.match)) this.seen = { ...this.seen, score: { ...swapSides(this.seen.score), story: swapStory(this.seen.score.story ?? null), builds: swapBuilds(this.seen.score.builds ?? null), fights: this.seen.score.fights?.map((f) => swapFight(f)!) } };
+    if (swapped && this.seen && (!this.session || this.seen.from !== this.match)) this.seen = { ...this.seen, score: { ...swapSides(this.seen.score), story: swapStory(this.seen.score.story ?? null), builds: swapBuilds(this.seen.score.builds ?? null), fights: this.seen.score.fights?.map((f) => swapFight(f)!), form: this.seen.score.form && { amber: this.seen.score.form.sapphire, sapphire: this.seen.score.form.amber } } };
   }
   /** `scene`: the one that will be on stream with it. */
   private keep(show: unknown, scene = this.stage.scene) {
@@ -409,7 +461,8 @@ export class Room {
     return this.stageNow();
   }
 
-  private putOn(body: Record<string, unknown>) {
+  /** `keep`: also after a restart. */
+  private putOn(body: Record<string, unknown>, keep = true) {
     if (body.strip !== undefined) return this.putStrip(body);
     if (typeof body.names === 'boolean') return this.putNames(body.names);
     const next = parseStage(body);
@@ -434,7 +487,7 @@ export class Room {
     const problem = sceneProblem(next.scene, show);
     if (problem) throw new Error(problem);
     if (event !== undefined || round !== undefined || show !== this.show) this.keep({ ...show, ...(event === undefined ? {} : { event }), ...(round === undefined ? {} : { round }) }, next.scene);
-    this.o.onStage?.(next);
+    if (keep) this.o.onStage?.(next);
     this.stage = next; this.namesUntil = 0; this.stripUntil = 0;
     const left = stageLeft(next);
     this.say(`on stream: ${SCENE_NAMES[next.scene]}${left === null ? '' : `, ${mmss(left)} on the countdown`}`);

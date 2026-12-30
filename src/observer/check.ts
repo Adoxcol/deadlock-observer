@@ -79,9 +79,9 @@ export function checkItems(f: CheckFacts, overlay: OverlaySource, overlayAsked: 
   const needs = (id: string, name: string): CheckItem => ({ id, name, state: 'off', text: 'Needs OBS connected first.' });
   const obs = (): CheckItem => {
     const base = { id: 'obs', name: 'OBS' };
-    if (!s) return { ...base, state: 'bad', text: 'Not set up.', fix: f.match ? 'Press Set up OBS under Clips.' : 'Press Set up OBS in the Menu.' };
+    if (!s) return { ...base, state: 'bad', text: 'Not set up.', fix: 'Press Set up OBS in the Menu.' };
     if (on) return { ...base, state: 'ok', text: 'Connected.' };
-    if (s.state === 'refused') return { ...base, state: 'bad', text: `${s.note}.`, fix: 'Type the password from OBS under Tools > WebSocket Server Settings into OBS settings here, under Clips.' };
+    if (s.state === 'refused') return { ...base, state: 'bad', text: `${s.note}.`, fix: 'Type the password from OBS under Tools > WebSocket Server Settings into OBS settings here, on the Camera screen under All clips.' };
     return { ...base, state: 'bad', text: "OBS doesn't answer.", fix: 'Open OBS, and turn on its server under Tools > WebSocket Server Settings.' };
   };
   const buffer = (): CheckItem => {

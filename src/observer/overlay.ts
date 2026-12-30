@@ -4,7 +4,7 @@ import { buildsAt, itemPops, type ItemLog, type ItemPop } from './items.js';
 import type { ObjectiveLog, Popup, Rejuv } from './objectives.js';
 import type { AbilityKit, ItemKind, LanePath } from './portraits.js';
 import type { Builds, Fight, GamePlayer, GameTeam, Side, Story } from './show.js';
-import { matchStory, type StoryLog } from './story.js';
+import { matchStory, playerForm, type PlayerForm, type StoryLog } from './story.js';
 import type { SyncSource } from './sync.js';
 
 /**
@@ -175,8 +175,8 @@ export function overlayMoment(history: OverlayHistory, i: OverlayInput): Overlay
   return t === null ? null : history.at(t);
 }
 
-/** How the match stands at a moment, for the match-up and the game's result. `ended`: the Patron has fallen, to `winner`. `story`: how it got there. `builds`: what everyone has bought. `fights`: the ones that are over, oldest first. */
-export interface MatchScore extends Record<Side, GameTeam> { time: number; ended: boolean; winner: Side | null; story?: Story | null; builds?: Builds | null; fights?: Fight[] }
+/** How the match stands at a moment, for the match-up and the game's result. `ended`: the Patron has fallen, to `winner`. `story`: how it got there. `builds`: what everyone has bought. `fights`: the ones that are over, oldest first. `form`: how each player is doing, in the teams' order. */
+export interface MatchScore extends Record<Side, GameTeam> { time: number; ended: boolean; winner: Side | null; story?: Story | null; builds?: Builds | null; fights?: Fight[]; form?: Record<Side, PlayerForm[]> }
 
 /**
  * The score at game time `t`. Telemetry goes on for about 40 s after the Patron falls, so from then on it's the score at
@@ -203,6 +203,8 @@ export function matchScore(history: OverlayHistory, wins: ObjectiveLog, t: numbe
   const players = m.heroes.map((h) => ({ controller: h.controller, team: h.team, name: h.name, heroId: h.heroId, hero: h.heroId === null ? null : heroName(h.heroId), souls: h.netWorth }));
   if (fights) score.fights = fightsAt(fights, { time, ended: score.ended, players });
   if (!log) return score;
+  const form = (n: number) => { const foes = ofTeam(5 - n).map((h) => h.controller); return ofTeam(n).map((h) => playerForm(log, time, { controller: h.controller, alive: h.alive, ult: ultUp(h), kills: h.stats.kills, deaths: h.stats.deaths }, foes)); };
+  score.form = { amber: form(2), sapphire: form(3) };
   return { ...score, story: matchStory(log, wins, { time, tick: fell?.tick ?? m.tick, souls: { amber: score.amber.souls, sapphire: score.sapphire.souls }, winner: score.winner, players }) };
 }
 

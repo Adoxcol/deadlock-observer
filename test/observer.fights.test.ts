@@ -1,8 +1,9 @@
-import { describe, expect, it } from 'vitest';
-import { fightRecap, RECAP_SEC, RECAP_WAIT_SEC, FightLog } from '../src/observer/fights.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { fightIn, fightRecap, RECAP_SEC, RECAP_WAIT_SEC, FightLog } from '../src/observer/fights.js';
 import { noStats, type HeroFrame, type KillEvent } from '../src/observer/frames.js';
 import { ObjectiveLog } from '../src/observer/objectives.js';
 import { OverlayHistory, matchScore, overlayView, type OverlayCatalog } from '../src/observer/overlay.js';
+import { Room } from '../src/observer/room.js';
 import { emptyShow, parseShow, sceneProblem, swapFight } from '../src/observer/show.js';
 import { StoryLog } from '../src/observer/story.js';
 
@@ -118,5 +119,54 @@ describe('the team fight on stream (show.ts)', () => {
     expect(s).toMatchObject({ winner: 'sapphire', best: { side: 'sapphire' }, lead: { before: 0, after: -2000 } });
     expect(s.points.at(-1)).toEqual([f.points.at(-1)![0], f.points.at(-1)![2], f.points.at(-1)![1]]);
     expect(Object.is(s.lead!.before, 0)).toBe(true); expect(swapFight(s)).toEqual(f); expect(swapFight(null)).toBeNull();
+  });
+});
+
+describe('a fight replay', () => {
+  const two = () => play(400, [...brawl, kill(200, 7, 1), kill(204, 8, 2), kill(209, 7, 1)]);
+  afterEach(() => { vi.useRealTimers(); });
+
+  it("finds a clip's fight by the kills in it", () => {
+    const fights = two().all(400); expect(fights.map((f) => f.t)).toEqual([100, 200]);
+    expect(fightIn(fights, [100, 110])!.t).toBe(100); expect(fightIn(fights, [204, 209])!.t).toBe(200);
+    expect(fightIn(fights, [110, 204])!.t).toBe(200); // most of its kills
+    expect(fightIn(fights, [150, 160])).toBeNull(); expect(fightIn([], [100, 110])).toBeNull();
+  });
+
+  const setup = async () => {
+    vi.useFakeTimers(); const stages: string[] = []; const score = two(); let t = 100;
+    const room = new Room({ port: 0, apiUrl: 'https://api.test', print: () => {}, onStage: (s) => stages.push(s.scene), show: emptyShow() });
+    room.attach({ state: () => ({}), overlay: () => ({}), obs: () => {}, command: () => ['played'], score: () => matchScore(score.history, new ObjectiveLog(), t, (id) => `hero ${id}`, score.story, null, score.log)! });
+    const r = room as any; const at = (to: number) => { t = to; r.look(); };
+    const press = (line: string): string => r.server.o.handlers.command(line)[0];
+    return { room, r, at, press, stages, scene: () => r.stageAuto() as { scene: string; recap: number | null } };
+  };
+
+  it('is offered once the fight is over on stream, and shows its scene for 12 seconds, then the live match', async () => {
+    const { room, r, at, stages, scene } = await setup();
+    at(over - 1); expect(room.fightOf([100, 110])).toBeNull(); at(300); expect(room.fightOf([100, 110])).toBe(100); expect(room.fightOf(null)).toBeNull();
+    const shown = room.showFight(100); expect(scene()).toMatchObject({ scene: 'fight', recap: 13 }); expect(r.show.fight.t).toBe(100); expect(room.recapOn).toBe(true);
+    await vi.advanceTimersByTimeAsync(900); await shown;
+    await vi.advanceTimersByTimeAsync(11_900); expect(scene().scene).toBe('fight');
+    await vi.advanceTimersByTimeAsync(200); expect(scene()).toMatchObject({ scene: 'live', recap: null });
+    expect(stages).toEqual([]); // a restart in between has the match on
+    await expect(room.showFight(150)).rejects.toThrow(/isn't in the list/); expect(scene().scene).toBe('live');
+    await room.close();
+  });
+
+  it('goes back early when asked, and leaves another scene someone put on', async () => {
+    const { room, r, at, press, scene } = await setup(); at(300);
+    void room.showFight(100); expect(press(':replay 2')).toMatch(/Team fight is on stream/);
+    expect(press(':replay back')).toMatch(/live match/); expect(scene()).toMatchObject({ scene: 'live', recap: null }); expect(press(':replay back')).toBe('played');
+    void room.showFight(100); r.byPerson({ scene: 'break' }); await vi.advanceTimersByTimeAsync(20_000); expect(scene()).toMatchObject({ scene: 'break', recap: null });
+    expect(press(':replay last fight')).toMatch(/Break is on stream/); await expect(room.showFight(100)).rejects.toThrow(/Break is on stream/);
+    await room.detach(); expect(press(':replay last fight')).toMatch(/Break is on stream/); // also after the match
+    await room.close();
+  });
+
+  it("doesn't stop the automatic show when it ends early", async () => {
+    const { room, r, at, scene } = await setup(); at(300); r.byPerson({ auto: 'start' });
+    void room.showFight(100); r.byPerson({ scene: 'live' }); expect(r.stageAuto().auto).toMatchObject({ on: true, mode: 'run' }); expect(scene().scene).toBe('live');
+    await room.close();
   });
 });

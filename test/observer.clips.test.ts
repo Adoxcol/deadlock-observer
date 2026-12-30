@@ -275,6 +275,7 @@ describe('clips in the spectator', () => {
       // A replay: its scene is made first, then the clip plays and OBS goes back to the scene before it.
       expect(await cmd(':replay')).toMatch(/usage: :replay/);
       expect((await api('/api/state')).body.obs.replay).toMatchObject({ ready: false, playing: null });
+      expect(await cmd(':replay 1 fight')).toMatch(/shows no fight of three kills/); expect(await cmd(':replay last fight')).toMatch(/No saved clip shows a fight/); expect(clip).toMatchObject({ fight: false, killsAt: [expect.any(Number), expect.any(Number)] });
       await cmd(':replay setup');
       await vi.waitFor(async () => expect((await api('/api/state')).body.obs.replay.ready).toBe(true), { timeout: 5000 });
       await cmd(':replay last');
@@ -289,7 +290,15 @@ describe('clips in the spectator', () => {
       expect(o.scene).toBe('Break');
       await cmd(':replay #1 slow');
       await vi.waitFor(async () => expect((await api('/api/state')).body.obs.replay.playing).toMatchObject({ id: 1, slow: true, opening: false }), { timeout: 5000 });
-      await cmd(':replay back'); await vi.waitFor(() => expect(o.scene).toBe('Break'));
+      await cmd(':replay back'); await vi.waitFor(async () => expect((await api('/api/state')).body.obs.replay.playing).toBeNull()); expect(o.scene).toBe('Break');
+      // A fight replay: the clip to its end, then its fight's scene, then back. Which fight it is, and its scene: observer.fights.test.ts.
+      const of = vi.spyOn(room, 'fightOf').mockImplementation((k) => (k ? 100 : null)); const shown: unknown[] = []; const long = o.clipMs; o.clipMs = 500;
+      const scene = vi.spyOn(room, 'showFight').mockImplementation(async (t) => { shown.push(t, o.scene); });
+      expect((await api('/api/state')).body.obs.clips).toMatchObject([{ id: 2, fight: true }, { id: 1, fight: true }]);
+      expect(await cmd(':replay last fight')).toMatch(/clip #2, then its Team fight scene/);
+      await vi.waitFor(() => expect(shown).toEqual([100, 'Observer Replay']), { timeout: 5000 });
+      await vi.waitFor(() => expect(o.scene).toBe('Break'), { timeout: 5000 });
+      of.mockRestore(); scene.mockRestore(); o.clipMs = long;
       // The reel: clips in the order chosen, and still there after the match.
       expect(await cmd(':reel')).toMatch(/empty/); expect(await cmd(':reel play')).toMatch(/empty/);
       expect(await cmd(':reel add 9')).toMatch(/no saved clip #9/); expect(await cmd(':reel all')).toMatch(/reel: #1, #2/);

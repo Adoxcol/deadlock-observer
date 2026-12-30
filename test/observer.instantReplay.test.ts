@@ -182,6 +182,20 @@ describe('replays (instantReplay.ts)', () => {
     await r.play(CLIP); await r.close(); expect(o.scene).toBe('Game');
   });
 
+  it('readies what comes after a clip while the clip still hides the game, and only after its end', async () => {
+    const { o, r, logs } = await desk({ clipMs: 600 }); const at: string[] = [];
+    const after = async () => { at.push(o.scene); await new Promise((f) => setTimeout(f, 200)); at.push(o.scene); };
+    await r.play(CLIP, undefined, after); expect(r.view(Date.now()).playing!.fight).toBe(true); expect(at).toEqual([]);
+    await live(r); expect(at).toEqual([REPLAY_SCENE, REPLAY_SCENE]); expect(o.scene).toBe('Game');
+    // Ended early, or by another scene chosen in OBS: straight to that.
+    await r.play(CLIP, undefined, after); await r.back(); expect(o.scene).toBe('Game');
+    await r.play(CLIP, undefined, after); o.switchTo('Break'); await live(r); await new Promise((f) => setTimeout(f, 800));
+    expect(at).toHaveLength(2); o.switchTo('Game');
+    // What can't be shown doesn't keep the stream on the clip.
+    await r.play(CLIP, undefined, async () => { throw new Error('that fight is gone'); }); await live(r);
+    expect(o.scene).toBe('Game'); expect(logs.join()).toMatch(/straight back to live: that fight is gone/);
+  }, 10_000);
+
   it('says from when on the replay buffer holds no replay', async () => {
     const { r } = await desk();
     expect(r.cleanAt(Date.now(), 45)).toBeNull();
